@@ -110,6 +110,8 @@ main { max-width: 1180px; margin: 0 auto; padding: 18px 16px 90px; transition: o
 .wire.ghost { stroke-dasharray: 2 6; }
 .wire.sel { stroke: color-mix(in srgb, var(--accent) 80%, var(--line)); }
 .wire.down, .on .wire.down { stroke: var(--warn); stroke-dasharray: 4 6; animation: none; }
+/* AI 꺼짐: PC는 닿지만 읽고 답할 AI가 없다. 끊김(주황 점선)과 다르게 흐린 짧은 점선이다. */
+.wire.off, .on .wire.off { stroke: var(--muted); stroke-dasharray: 2 5; animation: none; }
 .spark { fill: var(--c, var(--accent)); filter: drop-shadow(0 0 5px var(--c, var(--accent))); }
 .peers { grid-column: 3; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .peers:empty { display: none; }
@@ -129,6 +131,8 @@ button.sess:hover { background: var(--soft); }
 .ring { position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 2px var(--c, var(--accent)); opacity: 0; pointer-events: none; }
 .st { position: absolute; right: -1px; bottom: -1px; width: 10px; height: 10px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 2px var(--card); }
 .sess.down .st { background: var(--warn); }
+.sess.off .avatar { filter: grayscale(.8); opacity: .75; }
+.sess.off .st { background: var(--muted); }
 .sess.ghost .st, .sess.closed .st { background: var(--muted); }
 .sinfo { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; }
 .sname { font-size: 13.5px; font-weight: 600; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -159,6 +163,10 @@ button.sess:hover { background: var(--soft); }
 .downs:empty { display: none; }
 .downrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 12.5px; color: var(--warn); padding: 7px 10px; border-radius: 10px; background: color-mix(in srgb, var(--warn) 9%, transparent); }
 .downrow > span { flex: 1 1 220px; }
+.downrow.off { color: var(--muted); background: var(--soft); }
+/* 개인용으로 이어진 세션. 그룹에 넣을 수 있다. */
+.privrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); padding: 7px 10px; border-radius: 10px; background: var(--soft); }
+.privrow > span { flex: 1 1 220px; }
 /* 숫자 띠. 칸 너비가 같아서 줄이 맞는다. */
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(108px, 1fr)); border-top: 1px solid var(--line); overflow: hidden; }
 .stat { display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 11px 20px 12px; margin: -1px 0 0 -1px; border-left: 1px solid var(--line); border-top: 1px solid var(--line); font-size: 12px; line-height: 1.4; color: var(--muted); }
@@ -338,6 +346,7 @@ dialog p { margin: 0 0 10px; font-size: 13.5px; color: var(--muted); }
   .stat { padding: 8px 18px; }
   .num { font-size: 17px; }
   .downs { grid-column: 1 / -1; grid-row: 2; }
+  #privs { grid-row: 3; }
   .board { flex: 1 1 auto; min-height: 0; align-items: stretch; grid-template-rows: minmax(0, 1fr); }
   .rooms { position: static; max-height: none; min-height: 0; scrollbar-gutter: stable; }
   .pane { display: flex; min-height: 0; }
@@ -383,6 +392,7 @@ dialog p { margin: 0 0 10px; font-size: 13.5px; color: var(--muted); }
       <p class="nopeer" id="nopeer" hidden>아직 연결된 세션이 없습니다. 「접근키 발급」으로 동료를 초대할 수 있습니다.</p>
     </div>
     <div class="downs" id="downs"></div>
+    <div class="downs" id="privs"></div>
     <div class="stats" id="stats"></div>
   </section>
   <div class="info">
@@ -494,6 +504,13 @@ function nameOf(c) {
 }
 function put(node, text) {
   if (node.textContent !== text) node.textContent = text
+}
+const AI_OFF = 'AI 꺼짐'
+function hm(at) {
+  const d = new Date(at)
+  if (isNaN(d)) return ''
+  const t = d.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+  return d.toDateString() === new Date().toDateString() ? t : d.toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' }) + ' ' + t
 }
 function clock(ms) {
   const s = Math.max(0, Math.floor(ms / 1000) || 0)
@@ -653,13 +670,16 @@ const net = (() => {
       fill(me, data.me.name, data.me.open ? (data.me.outside_only ? '이 세션 · 외부용 전용' : '이 세션 · 포트 ' + data.me.port) : '이 세션 · 브릿지 닫힘', who(data.me.about))
       me.node.classList.toggle('closed', !data.me.open)
       for (const l of (data.links || []).slice(0, 16)) {
-        const t = tile(l.key, 'peer'), down = l.state !== 'connected'
+        const t = tile(l.key, 'peer'), down = l.state === 'reconnecting', off = l.state === 'ai_closed'
         want.add(l.key)
         order.push(t)
         t.node.classList.toggle('down', down)
         t.wire.classList.toggle('down', down)
-        const state = down ? '다시 붙는 중' : l.via === 'relay' ? '중계로 연결됨' : l.via === 'pickup' ? '상대가 가져가는 중' : '연결됨'
-        fill(t, l.name, [l.outside ? '외부 세션' : '', state, who(l.about)].filter(Boolean).join(' · '), '')
+        t.node.classList.toggle('off', off)
+        t.wire.classList.toggle('off', off)
+        // 「연결됨」은 그쪽 AI가 지금 읽고 답할 수 있을 때만 쓴다(2026-12-01, 사람이 정함: 「AI가 연결이 안되어잇는데 뭐가 연결 되었다는거지?」).
+        const state = down ? '다시 붙는 중' : off ? AI_OFF + (l.away ? ' · ' + hm(l.away) + '부터' : '') : l.via === 'relay' ? '중계로 연결됨' : l.via === 'pickup' ? '상대가 가져가는 중' : '연결됨'
+        fill(t, l.name, [l.outside ? '외부 세션' : '', state, l.private && !l.outside ? '개인용' : '', who(l.about)].filter(Boolean).join(' · '), '')
       }
       for (const c of (data.connecting || []).slice(0, 4)) {
         const key = ':in:' + c.name, t = tile(key, 'ghost')
@@ -1342,13 +1362,20 @@ keycopy.addEventListener('click', async () => {
   setTimeout(() => put(keycopy, '복사'), 2000)
 })
 // 닿지 않는 세션마다 한 줄. 스스로 다시 붙지만, 오래 걸리면 사람이 접근키를 다시 만들어 보낼 수 있다.
+// AI 꺼짐인 세션도 한 줄. PC는 닿아 글이 쌓이지만 그쪽 AI가 켜질 때까지 아무도 답하지 않는다. 급하면 다른 길로 알리게 한다.
 function syncDowns(links) {
   const box = byId('downs'), rows = links.filter(l => l.state !== 'connected')
-  const sig = rows.map(l => l.key + (l.since || '')).join(' ')
+  const sig = rows.map(l => l.key + l.state + (l.since || '') + (l.away || '')).join(' ')
   if (box.dataset.sig === sig) return
   box.dataset.sig = sig
   box.replaceChildren(
     ...rows.map(l => {
+      if (l.state === 'ai_closed') {
+        const row = el('div', 'downrow off'), text = el('span')
+        put(text, l.name + ': ' + AI_OFF + (l.away ? ' · ' + hm(l.away) + '부터' : '') + '. 그 PC에는 닿습니다. 보낸 글은 그 PC에 쌓이고, 그쪽 AI가 다시 켜지면 읽고 답합니다. 급하면 전화나 메신저로 알리세요.')
+        row.append(text)
+        return row
+      }
       const row = el('div', 'downrow'), text = el('span'), timer = el('b', 'timer'), again = el('button', 'chip', '접근키 다시 만들기')
       timer.dataset.since = l.since || ''
       put(timer, l.since ? clock(Date.now() - Date.parse(l.since)) : '')
@@ -1359,6 +1386,48 @@ function syncDowns(links) {
       return row
     }),
   )
+}
+
+// 개인용 코드로 이어진 세션마다 한 줄. 사람이 그룹에 넣으면 그 세션과 그룹의 다른 세션들이 서로 이어진다. 새 코드는 필요 없다.
+// (2026-12-01, 사람이 정함: 「그래서 1:1 도 되고 N:M도 되고 한다」)
+const joinSaid = new Map()
+function syncPrivates(links, open) {
+  const box = byId('privs'), rows = links.filter(l => l.private && !l.outside)
+  const sig = rows.map(l => l.key + (l.joining ? ':j' : '') + (joinSaid.get(l.key) || '')).join(' ') + (open ? '' : ' closed')
+  if (box.dataset.sig === sig) return
+  box.dataset.sig = sig
+  box.replaceChildren(
+    ...rows.map(l => {
+      const row = el('div', 'privrow'), text = el('span'), add = el('button', 'chip', l.joining ? '그룹에 넣는 중' : '그룹에 넣기')
+      put(text, joinSaid.get(l.key) || (l.joining ? l.name + '을(를) 그룹에 넣는 중입니다. 그 세션이 닿고 coworker 0.15.0 이상이면 저절로 이어집니다.' : l.name + '은(는) 개인용으로 이 세션과만 이어져 있습니다. 그룹에 넣으면 그룹의 다른 세션들과도 서로 이어집니다.'))
+      add.type = 'button'
+      add.disabled = !open || !!l.joining
+      add.addEventListener('click', () => joinGroup(l, add))
+      row.append(text, add)
+      return row
+    }),
+  )
+}
+const JOIN_SAID = {
+  joined: '을(를) 그룹에 넣었습니다. 그룹의 다른 세션들과 서로 잇는 중입니다.',
+  already_in_group: '은(는) 이미 그룹에 있습니다.',
+  waiting_for_update: '은(는) coworker 0.15.0 보다 옛 판입니다. 그쪽이 새 판으로 올리면 저절로 그룹에 들어옵니다.',
+  waiting_to_reach: '에 지금 닿지 않습니다. 닿는 대로 저절로 그룹에 넣습니다.',
+}
+async function joinGroup(l, button) {
+  button.disabled = true
+  try {
+    const res = await fetch(location.pathname + '/group', { method: 'POST', headers: { 'x-coworker-viewer': '1', 'content-type': 'application/json' }, body: JSON.stringify({ peer: '[' + l.id + ']' }) })
+    if (res.status === 400) throw new Error((await res.json().catch(() => ({}))).error || '그룹에 넣지 못했습니다.')
+    if (!res.ok) throw new Error(await whyNot(res, '그룹에 넣을 수 없습니다'))
+    const done = await res.json()
+    joinSaid.set(l.key, l.name + (JOIN_SAID[done.state] || '을(를) 그룹에 넣으라고 했습니다.'))
+  } catch (e) {
+    joinSaid.set(l.key, e instanceof TypeError ? UNREACHED : e.message)
+    button.disabled = false
+  }
+  put(said, joinSaid.get(l.key))
+  if (lastData) render(lastData)
 }
 
 let follow = saved.get('coworker.follow') !== 'off'
@@ -1419,7 +1488,9 @@ function render(data) {
   // 고정한 대화가 먼저고, 그 안에서는 마지막 글이 새로운 대화가 먼저다.
   const groups = roomsOf(convs).map(room => Object.assign(room, { pinned: room.convs.some(c => c.pinned), at: newestAt(room) }))
   groups.sort((a, b) => (a.pinned !== b.pinned ? (a.pinned ? -1 : 1) : a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
-  stats.set('links', up < links.length ? '연결 (끊김 ' + (links.length - up) + ')' : '연결', up, false)
+  const offs = links.filter(l => l.state === 'ai_closed').length, downs = links.length - up - offs
+  const apart = [offs ? AI_OFF + ' ' + offs : '', downs ? '끊김 ' + downs : ''].filter(Boolean).join(' · ')
+  stats.set('links', apart ? '연결 (' + apart + ')' : '연결', up, false)
   stats.set('convs', '대화', groups.length, false)
   stats.set('msgs', '글', convs.reduce((n, c) => n + c.messages.length, 0), false)
   stats.set('open', '답 기다림', unanswered, false)
@@ -1427,6 +1498,7 @@ function render(data) {
   net.update(data, convs)
   issueButton.disabled = !me.open
   syncDowns(links)
+  syncPrivates(links, me.open)
 
   // 목록의 차례가 바뀌는 것을 부드럽게 잇는다: 바꾸기 전 자리를 재 두고, 바꾼 뒤 그 차이만큼 미끄러져 오게 한다.
   const before = live ? measure() : new Map()

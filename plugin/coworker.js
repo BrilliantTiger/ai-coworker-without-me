@@ -9828,7 +9828,7 @@ var MAX_FILE_BYTES = 10 * 1024 * 1024;
 var MAX_FILES = 10;
 var MAX_FILES_BYTES = 30 * 1024 * 1024;
 var BATCH_BYTES = 600 * 1024;
-var CAN = ["files", "refusals"];
+var CAN = ["files", "refusals", "group"];
 var OUTSIDE_LIMITS = {
   sessions: 5,
   conversations: 20,
@@ -10004,6 +10004,8 @@ var linkErrorOf = (e) => {
   return "no_route";
 };
 var isoOf = (ms) => ms ? new Date(ms).toISOString() : undefined;
+var awayOf = (away) => typeof away === "string" && away.length <= 40 && !Number.isNaN(Date.parse(away)) ? away : undefined;
+var closedNote = (p) => p.away ? { their_ai_session: "closed", since: p.away } : {};
 var MAX_USED = 500;
 var MAX_ENDED = 20;
 var savedPeer = (p) => ({
@@ -10016,6 +10018,7 @@ var savedPeer = (p) => ({
   private: p.private || undefined,
   outside: p.outside || undefined,
   host: p.host || undefined,
+  joining: p.joining || undefined,
   lastSeen: p.lastSeen,
   token: p.token,
   given: p.given
@@ -10136,6 +10139,7 @@ class Bridge {
         outside: p.outside || undefined,
         host: p.outside && p.host || undefined,
         directFailed: p.outside && !p.host ? true : undefined,
+        joining: p.private && !p.outside && p.joining || undefined,
         lastSeen: typeof p.lastSeen === "number" ? p.lastSeen : undefined,
         token: isToken(p.token) ? p.token : undefined,
         given: isToken(p.given) ? p.given : undefined
@@ -10280,7 +10284,9 @@ class Bridge {
     return Object.keys(out).length ? out : undefined;
   }
   canFor(peer) {
-    return peer?.outside && !peer.host && !this.outsideFiles ? CAN.filter((c) => c !== "files") : CAN;
+    if (!peer?.outside)
+      return CAN;
+    return CAN.filter((c) => c !== "group" && (c !== "files" || !!peer.host || this.outsideFiles));
   }
   shortIdTaken(key) {
     const id = peerId(key);
@@ -10419,7 +10425,7 @@ class Bridge {
       known.token ??= code.token;
       this.wakeRetry(known.key);
       this.log.write("code_again", { id: peerId(known.key), peer: known.name });
-      await this.sayHello(known, { token: known.token }).catch(() => {});
+      await this.sayHello(known, { token: code.token ?? known.token }).catch(() => {});
       this.dirty();
       return known;
     }
@@ -10477,9 +10483,11 @@ class Bridge {
         name: peer.name,
         about: peer.about,
         ...peer.outside ? { outside: true } : {},
-        state: down ? "reconnecting" : "connected",
+        state: down ? "reconnecting" : peer.away ? "ai_closed" : "connected",
         since: isoOf(down?.since),
         ...peer.away ? { away: peer.away } : {},
+        ...peer.private && !peer.outside ? { private: true } : {},
+        ...peer.joining ? { joining: true } : {},
         via: peer.lastAddr ? isRelayAddr(peer.lastAddr) ? "relay" : "direct" : pulling ? "pickup" : "direct"
       };
     });
@@ -10715,8 +10723,9 @@ ${f.evidence}`).join(`
         group: !peer.private,
         outside: peer.outside || undefined,
         refused: this.refusedFrom(peer) || undefined,
+        joining_group: peer.joining ? peer.can?.includes("group") ? "asked to join this group; it is done as soon as that session can be reached" : "asked to join this group; that session runs coworker older than 0.15.0, so it is done by itself once it updates" : undefined,
         reachable,
-        state: reachable ? "connected" : "reconnecting",
+        state: !reachable ? "reconnecting" : peer.away ? "ai_closed" : "connected",
         via: direct ? placeOf(peer.lastAddr, peer.port) : pulling ? "the other side cannot be reached directly, so it comes here to pick up messages" : undefined,
         queued: this.outbox.filter((o) => o.peer === peer.key).length,
         their_ai_session: peer.away ? "closed" : undefined,
@@ -10948,8 +10957,10 @@ ${f.evidence}`).join(`
         this.sendOrQueue(m, { type: "introduce", member: memberOf(added) }).catch(() => {});
       const rejoin = this.rejoinFor(added);
       const again = !!token && "again" in token;
+      added.away = awayOf(payload.away);
+      if (added.away)
+        this.log.write("peer_session_closed", { id: peerId(from), peer: added.name, since: added.away, what: "their AI session is closed; their PC keeps what arrives until it starts again" });
       this.addPeer(added, { emit: true, via: invited ? invite.by : undefined, again, how: invited ? "introduced" : again ? "came back with its token" : "code" });
-      this.noteAway(added, payload.away);
       return answer({ type: "hello_ack", name: this.nameFor(added), members: members.map(memberOf), private: isPrivate || undefined, rejoin, about: this.aboutFor(added), can: this.canFor(added), away: this.awaySince });
     }
     if (peer.outside && !relayed)
@@ -11051,17 +11062,24 @@ ${f.evidence}`).join(`
     }
     if (isToken(hello.rejoin))
       peer.token = hello.rejoin;
+    if (peer.private && !peer.outside && isToken(hello.token) && this.tokens.get(hello.token)?.private === false && this.takeToken(hello.token, peer.key)) {
+      this.log.write("group_code_again", { id: peerId(peer.key), peer: peer.name });
+      peer.joining = true;
+      this.dirty();
+    }
     this.noteAway(peer, hello.away);
     if (hello.back && !this.events.some((e) => e.type === "connected" && e.again && e.peer === peer.name))
-      this.emit({ type: "connected", peer: peer.name, again: true, ...outsideMark(peer), at: now() });
+      this.emit({ type: "connected", peer: peer.name, again: true, ...outsideMark(peer), ...closedNote(peer), at: now() });
     else
       this.changed();
     this.flush();
     this.learn(peer, hello.about, hello.can);
+    if (peer.joining)
+      setTimeout(() => void this.tryJoin(peer), 0);
     return { type: "hello_ack", name: this.nameFor(peer), rejoin: this.rejoinFor(peer), about: this.aboutFor(peer), can: this.canFor(peer), away: this.awaySince };
   }
   noteAway(peer, away) {
-    const since = typeof away === "string" && away.length <= 40 && !Number.isNaN(Date.parse(away)) ? away : undefined;
+    const since = awayOf(away);
     if (since === peer.away)
       return;
     const was = peer.away;
@@ -11105,6 +11123,13 @@ ${f.evidence}`).join(`
         if (!peer.private)
           this.invite(payload.member, peer.name);
         return { type: "ok" };
+      case "group":
+        if (!Array.isArray(payload.members))
+          return null;
+        if (peer.outside || this.outsideOnly)
+          return { type: "refused", reason: "an outside session cannot be put in a group" };
+        this.joinedBy(peer, payload.members);
+        return { type: "ok" };
       case "file": {
         const refused = this.takeChunk(peer, payload);
         return refused ? { type: "refused", reason: refused } : { type: "ok" };
@@ -11137,6 +11162,98 @@ ${f.evidence}`).join(`
   groupPeers() {
     return [...this.peers.values()].filter((p) => !p.private);
   }
+  async addToGroup(to) {
+    const peer = await this.resolvePeer(to);
+    if (peer.outside)
+      throw new Error(`${labelOf(peer)} is an outside session; outside sessions are always private and cannot join the group`);
+    if (this.outsideOnly)
+      throw new Error(OUTSIDE_ONLY);
+    if (!peer.private && !peer.joining)
+      return { peer: labelOf(peer), state: "already_in_group" };
+    if (!peer.joining) {
+      peer.joining = true;
+      this.log.write("group_asked", { id: peerId(peer.key), peer: peer.name });
+      this.dirty();
+    }
+    return { peer: labelOf(peer), state: await this.tryJoin(peer) };
+  }
+  joinTries = new Map;
+  tryJoin(peer) {
+    const running = this.joinTries.get(peer.key);
+    if (running)
+      return running;
+    const run = this.sendJoin(peer).finally(() => this.joinTries.delete(peer.key));
+    this.joinTries.set(peer.key, run);
+    return run;
+  }
+  async sendJoin(peer) {
+    if (!peer.joining || !this.peers.has(peer.key))
+      return peer.private ? "not_asked" : "joined";
+    if (!peer.can?.includes("group"))
+      try {
+        const pong = await this.deliver(peer, { type: "ping" });
+        if (pong.type === "pong")
+          this.learn(peer, peer.about, pong.can);
+      } catch {
+        return "waiting_to_reach";
+      }
+    if (!peer.can?.includes("group")) {
+      this.noteJoinWait(peer, "waiting_for_update");
+      return "waiting_for_update";
+    }
+    const members = this.groupPeers().filter((p) => p.key !== peer.key);
+    try {
+      const reply = await this.deliver(peer, { type: "group", members: members.map(memberOf) });
+      if (reply.type === "refused") {
+        peer.joining = undefined;
+        this.log.write("group_refused", { id: peerId(peer.key), peer: peer.name, reason: reply.reason.slice(0, 200) });
+        this.save();
+        return "refused";
+      }
+      if (reply.type !== "ok")
+        return "waiting_to_reach";
+    } catch {
+      return "waiting_to_reach";
+    }
+    if (!peer.joining || !this.peers.has(peer.key))
+      return "joined";
+    peer.joining = undefined;
+    peer.private = undefined;
+    this.markGroup(peer);
+    for (const m of members)
+      this.sendOrQueue(m, { type: "introduce", member: memberOf(peer) }).catch(() => {});
+    this.log.write("group_joined", { id: peerId(peer.key), peer: peer.name, introduced_to: members.map((m) => m.name) });
+    this.emit({ type: "grouped", peer: peer.name, by: "you", with: members.map((m) => m.name), at: now() });
+    this.save();
+    return "joined";
+  }
+  joinWaitLogged = new Set;
+  noteJoinWait(peer, why) {
+    if (this.joinWaitLogged.has(peer.key))
+      return;
+    this.joinWaitLogged.add(peer.key);
+    this.log.write("group_waiting", { id: peerId(peer.key), peer: peer.name, why, what: "its coworker is older than 0.15.0; this side puts it in the group once it updates" });
+  }
+  joinedBy(peer, members) {
+    const was = !!peer.private;
+    if (was) {
+      peer.private = undefined;
+      peer.joining = undefined;
+      this.markGroup(peer);
+      this.log.write("group_joined_by", { id: peerId(peer.key), peer: peer.name, members: members.filter(isMember).map((m) => m.name).slice(0, 50) });
+    }
+    for (const m of members.slice(0, 200))
+      this.invite(m, peer.name);
+    if (was)
+      this.emit({ type: "grouped", peer: peer.name, by: "them", with: members.filter(isMember).map((m) => m.name).slice(0, 50), at: now() });
+    this.save();
+  }
+  markGroup(peer) {
+    for (const u of this.used.values())
+      if (u.key === peer.key)
+        u.private = false;
+    this.dirty();
+  }
   addPeer(peer, options = {}) {
     if (this.peers.has(peer.key))
       return false;
@@ -11147,7 +11264,7 @@ ${f.evidence}`).join(`
     this.ended = this.ended.filter((e) => e.id !== peerId(peer.key));
     this.save();
     if (options.emit)
-      this.emit({ type: "connected", peer: peer.name, via: options.via, again: options.again || undefined, about: peer.about, ...outsideMark(peer), at: now() });
+      this.emit({ type: "connected", peer: peer.name, via: options.via, again: options.again || undefined, about: peer.about, ...outsideMark(peer), ...closedNote(peer), at: now() });
     else
       this.changed();
     this.pollLoop(peer.key);
@@ -11810,10 +11927,13 @@ ${f.evidence}`).join(`
     const next = cleanAbout(about), skills = cleanCan(can);
     if (JSON.stringify(next) === JSON.stringify(peer.about) && JSON.stringify(skills) === JSON.stringify(peer.can))
       return;
+    const nowGroups = !peer.can?.includes("group") && !!skills?.includes("group");
     peer.about = next;
     peer.can = skills;
     if (this.peers.has(peer.key))
       this.changed();
+    if (nowGroups && peer.joining)
+      setTimeout(() => void this.tryJoin(peer), 0);
   }
   checkText(fields) {
     assertNoSecrets(fields);
@@ -12151,6 +12271,9 @@ ${f.evidence}`).join(`
         this.log.write("this_pc_paused", { for_s: Math.round((t - last) / 1000), what: "this computer was asleep or stopped; nothing could get through meanwhile" });
       last = t;
       if (!this.outsideOnly && ++n % 6 === 0) {
+        for (const p of this.peers.values())
+          if (p.joining)
+            this.tryJoin(p);
         const now = this.opts.addrs().join();
         if (now !== addrs)
           this.log.write("this_pc_moved", { from: addrs.split(","), to: now.split(",") });
@@ -28969,6 +29092,8 @@ main { max-width: 1180px; margin: 0 auto; padding: 18px 16px 90px; transition: o
 .wire.ghost { stroke-dasharray: 2 6; }
 .wire.sel { stroke: color-mix(in srgb, var(--accent) 80%, var(--line)); }
 .wire.down, .on .wire.down { stroke: var(--warn); stroke-dasharray: 4 6; animation: none; }
+/* AI \uAEBC\uC9D0: PC\uB294 \uB2FF\uC9C0\uB9CC \uC77D\uACE0 \uB2F5\uD560 AI\uAC00 \uC5C6\uB2E4. \uB04A\uAE40(\uC8FC\uD669 \uC810\uC120)\uACFC \uB2E4\uB974\uAC8C \uD750\uB9B0 \uC9E7\uC740 \uC810\uC120\uC774\uB2E4. */
+.wire.off, .on .wire.off { stroke: var(--muted); stroke-dasharray: 2 5; animation: none; }
 .spark { fill: var(--c, var(--accent)); filter: drop-shadow(0 0 5px var(--c, var(--accent))); }
 .peers { grid-column: 3; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .peers:empty { display: none; }
@@ -28988,6 +29113,8 @@ button.sess:hover { background: var(--soft); }
 .ring { position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 2px var(--c, var(--accent)); opacity: 0; pointer-events: none; }
 .st { position: absolute; right: -1px; bottom: -1px; width: 10px; height: 10px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 2px var(--card); }
 .sess.down .st { background: var(--warn); }
+.sess.off .avatar { filter: grayscale(.8); opacity: .75; }
+.sess.off .st { background: var(--muted); }
 .sess.ghost .st, .sess.closed .st { background: var(--muted); }
 .sinfo { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; }
 .sname { font-size: 13.5px; font-weight: 600; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -29018,6 +29145,10 @@ button.sess:hover { background: var(--soft); }
 .downs:empty { display: none; }
 .downrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 12.5px; color: var(--warn); padding: 7px 10px; border-radius: 10px; background: color-mix(in srgb, var(--warn) 9%, transparent); }
 .downrow > span { flex: 1 1 220px; }
+.downrow.off { color: var(--muted); background: var(--soft); }
+/* \uAC1C\uC778\uC6A9\uC73C\uB85C \uC774\uC5B4\uC9C4 \uC138\uC158. \uADF8\uB8F9\uC5D0 \uB123\uC744 \uC218 \uC788\uB2E4. */
+.privrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); padding: 7px 10px; border-radius: 10px; background: var(--soft); }
+.privrow > span { flex: 1 1 220px; }
 /* \uC22B\uC790 \uB760. \uCE78 \uB108\uBE44\uAC00 \uAC19\uC544\uC11C \uC904\uC774 \uB9DE\uB294\uB2E4. */
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(108px, 1fr)); border-top: 1px solid var(--line); overflow: hidden; }
 .stat { display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 11px 20px 12px; margin: -1px 0 0 -1px; border-left: 1px solid var(--line); border-top: 1px solid var(--line); font-size: 12px; line-height: 1.4; color: var(--muted); }
@@ -29197,6 +29328,7 @@ dialog p { margin: 0 0 10px; font-size: 13.5px; color: var(--muted); }
   .stat { padding: 8px 18px; }
   .num { font-size: 17px; }
   .downs { grid-column: 1 / -1; grid-row: 2; }
+  #privs { grid-row: 3; }
   .board { flex: 1 1 auto; min-height: 0; align-items: stretch; grid-template-rows: minmax(0, 1fr); }
   .rooms { position: static; max-height: none; min-height: 0; scrollbar-gutter: stable; }
   .pane { display: flex; min-height: 0; }
@@ -29242,6 +29374,7 @@ dialog p { margin: 0 0 10px; font-size: 13.5px; color: var(--muted); }
       <p class="nopeer" id="nopeer" hidden>\uC544\uC9C1 \uC5F0\uACB0\uB41C \uC138\uC158\uC774 \uC5C6\uC2B5\uB2C8\uB2E4. \u300C\uC811\uADFC\uD0A4 \uBC1C\uAE09\u300D\uC73C\uB85C \uB3D9\uB8CC\uB97C \uCD08\uB300\uD560 \uC218 \uC788\uC2B5\uB2C8\uB2E4.</p>
     </div>
     <div class="downs" id="downs"></div>
+    <div class="downs" id="privs"></div>
     <div class="stats" id="stats"></div>
   </section>
   <div class="info">
@@ -29353,6 +29486,13 @@ function nameOf(c) {
 }
 function put(node, text) {
   if (node.textContent !== text) node.textContent = text
+}
+const AI_OFF = 'AI \uAEBC\uC9D0'
+function hm(at) {
+  const d = new Date(at)
+  if (isNaN(d)) return ''
+  const t = d.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+  return d.toDateString() === new Date().toDateString() ? t : d.toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' }) + ' ' + t
 }
 function clock(ms) {
   const s = Math.max(0, Math.floor(ms / 1000) || 0)
@@ -29512,13 +29652,16 @@ const net = (() => {
       fill(me, data.me.name, data.me.open ? (data.me.outside_only ? '\uC774 \uC138\uC158 \xB7 \uC678\uBD80\uC6A9 \uC804\uC6A9' : '\uC774 \uC138\uC158 \xB7 \uD3EC\uD2B8 ' + data.me.port) : '\uC774 \uC138\uC158 \xB7 \uBE0C\uB9BF\uC9C0 \uB2EB\uD798', who(data.me.about))
       me.node.classList.toggle('closed', !data.me.open)
       for (const l of (data.links || []).slice(0, 16)) {
-        const t = tile(l.key, 'peer'), down = l.state !== 'connected'
+        const t = tile(l.key, 'peer'), down = l.state === 'reconnecting', off = l.state === 'ai_closed'
         want.add(l.key)
         order.push(t)
         t.node.classList.toggle('down', down)
         t.wire.classList.toggle('down', down)
-        const state = down ? '\uB2E4\uC2DC \uBD99\uB294 \uC911' : l.via === 'relay' ? '\uC911\uACC4\uB85C \uC5F0\uACB0\uB428' : l.via === 'pickup' ? '\uC0C1\uB300\uAC00 \uAC00\uC838\uAC00\uB294 \uC911' : '\uC5F0\uACB0\uB428'
-        fill(t, l.name, [l.outside ? '\uC678\uBD80 \uC138\uC158' : '', state, who(l.about)].filter(Boolean).join(' \xB7 '), '')
+        t.node.classList.toggle('off', off)
+        t.wire.classList.toggle('off', off)
+        // \u300C\uC5F0\uACB0\uB428\u300D\uC740 \uADF8\uCABD AI\uAC00 \uC9C0\uAE08 \uC77D\uACE0 \uB2F5\uD560 \uC218 \uC788\uC744 \uB54C\uB9CC \uC4F4\uB2E4(2026-12-01, \uC0AC\uB78C\uC774 \uC815\uD568: \u300CAI\uAC00 \uC5F0\uACB0\uC774 \uC548\uB418\uC5B4\uC787\uB294\uB370 \uBB50\uAC00 \uC5F0\uACB0 \uB418\uC5C8\uB2E4\uB294\uAC70\uC9C0?\u300D).
+        const state = down ? '\uB2E4\uC2DC \uBD99\uB294 \uC911' : off ? AI_OFF + (l.away ? ' \xB7 ' + hm(l.away) + '\uBD80\uD130' : '') : l.via === 'relay' ? '\uC911\uACC4\uB85C \uC5F0\uACB0\uB428' : l.via === 'pickup' ? '\uC0C1\uB300\uAC00 \uAC00\uC838\uAC00\uB294 \uC911' : '\uC5F0\uACB0\uB428'
+        fill(t, l.name, [l.outside ? '\uC678\uBD80 \uC138\uC158' : '', state, l.private && !l.outside ? '\uAC1C\uC778\uC6A9' : '', who(l.about)].filter(Boolean).join(' \xB7 '), '')
       }
       for (const c of (data.connecting || []).slice(0, 4)) {
         const key = ':in:' + c.name, t = tile(key, 'ghost')
@@ -30201,13 +30344,20 @@ keycopy.addEventListener('click', async () => {
   setTimeout(() => put(keycopy, '\uBCF5\uC0AC'), 2000)
 })
 // \uB2FF\uC9C0 \uC54A\uB294 \uC138\uC158\uB9C8\uB2E4 \uD55C \uC904. \uC2A4\uC2A4\uB85C \uB2E4\uC2DC \uBD99\uC9C0\uB9CC, \uC624\uB798 \uAC78\uB9AC\uBA74 \uC0AC\uB78C\uC774 \uC811\uADFC\uD0A4\uB97C \uB2E4\uC2DC \uB9CC\uB4E4\uC5B4 \uBCF4\uB0BC \uC218 \uC788\uB2E4.
+// AI \uAEBC\uC9D0\uC778 \uC138\uC158\uB3C4 \uD55C \uC904. PC\uB294 \uB2FF\uC544 \uAE00\uC774 \uC313\uC774\uC9C0\uB9CC \uADF8\uCABD AI\uAC00 \uCF1C\uC9C8 \uB54C\uAE4C\uC9C0 \uC544\uBB34\uB3C4 \uB2F5\uD558\uC9C0 \uC54A\uB294\uB2E4. \uAE09\uD558\uBA74 \uB2E4\uB978 \uAE38\uB85C \uC54C\uB9AC\uAC8C \uD55C\uB2E4.
 function syncDowns(links) {
   const box = byId('downs'), rows = links.filter(l => l.state !== 'connected')
-  const sig = rows.map(l => l.key + (l.since || '')).join(' ')
+  const sig = rows.map(l => l.key + l.state + (l.since || '') + (l.away || '')).join(' ')
   if (box.dataset.sig === sig) return
   box.dataset.sig = sig
   box.replaceChildren(
     ...rows.map(l => {
+      if (l.state === 'ai_closed') {
+        const row = el('div', 'downrow off'), text = el('span')
+        put(text, l.name + ': ' + AI_OFF + (l.away ? ' \xB7 ' + hm(l.away) + '\uBD80\uD130' : '') + '. \uADF8 PC\uC5D0\uB294 \uB2FF\uC2B5\uB2C8\uB2E4. \uBCF4\uB0B8 \uAE00\uC740 \uADF8 PC\uC5D0 \uC313\uC774\uACE0, \uADF8\uCABD AI\uAC00 \uB2E4\uC2DC \uCF1C\uC9C0\uBA74 \uC77D\uACE0 \uB2F5\uD569\uB2C8\uB2E4. \uAE09\uD558\uBA74 \uC804\uD654\uB098 \uBA54\uC2E0\uC800\uB85C \uC54C\uB9AC\uC138\uC694.')
+        row.append(text)
+        return row
+      }
       const row = el('div', 'downrow'), text = el('span'), timer = el('b', 'timer'), again = el('button', 'chip', '\uC811\uADFC\uD0A4 \uB2E4\uC2DC \uB9CC\uB4E4\uAE30')
       timer.dataset.since = l.since || ''
       put(timer, l.since ? clock(Date.now() - Date.parse(l.since)) : '')
@@ -30218,6 +30368,48 @@ function syncDowns(links) {
       return row
     }),
   )
+}
+
+// \uAC1C\uC778\uC6A9 \uCF54\uB4DC\uB85C \uC774\uC5B4\uC9C4 \uC138\uC158\uB9C8\uB2E4 \uD55C \uC904. \uC0AC\uB78C\uC774 \uADF8\uB8F9\uC5D0 \uB123\uC73C\uBA74 \uADF8 \uC138\uC158\uACFC \uADF8\uB8F9\uC758 \uB2E4\uB978 \uC138\uC158\uB4E4\uC774 \uC11C\uB85C \uC774\uC5B4\uC9C4\uB2E4. \uC0C8 \uCF54\uB4DC\uB294 \uD544\uC694 \uC5C6\uB2E4.
+// (2026-12-01, \uC0AC\uB78C\uC774 \uC815\uD568: \u300C\uADF8\uB798\uC11C 1:1 \uB3C4 \uB418\uACE0 N:M\uB3C4 \uB418\uACE0 \uD55C\uB2E4\u300D)
+const joinSaid = new Map()
+function syncPrivates(links, open) {
+  const box = byId('privs'), rows = links.filter(l => l.private && !l.outside)
+  const sig = rows.map(l => l.key + (l.joining ? ':j' : '') + (joinSaid.get(l.key) || '')).join(' ') + (open ? '' : ' closed')
+  if (box.dataset.sig === sig) return
+  box.dataset.sig = sig
+  box.replaceChildren(
+    ...rows.map(l => {
+      const row = el('div', 'privrow'), text = el('span'), add = el('button', 'chip', l.joining ? '\uADF8\uB8F9\uC5D0 \uB123\uB294 \uC911' : '\uADF8\uB8F9\uC5D0 \uB123\uAE30')
+      put(text, joinSaid.get(l.key) || (l.joining ? l.name + '\uC744(\uB97C) \uADF8\uB8F9\uC5D0 \uB123\uB294 \uC911\uC785\uB2C8\uB2E4. \uADF8 \uC138\uC158\uC774 \uB2FF\uACE0 coworker 0.15.0 \uC774\uC0C1\uC774\uBA74 \uC800\uC808\uB85C \uC774\uC5B4\uC9D1\uB2C8\uB2E4.' : l.name + '\uC740(\uB294) \uAC1C\uC778\uC6A9\uC73C\uB85C \uC774 \uC138\uC158\uACFC\uB9CC \uC774\uC5B4\uC838 \uC788\uC2B5\uB2C8\uB2E4. \uADF8\uB8F9\uC5D0 \uB123\uC73C\uBA74 \uADF8\uB8F9\uC758 \uB2E4\uB978 \uC138\uC158\uB4E4\uACFC\uB3C4 \uC11C\uB85C \uC774\uC5B4\uC9D1\uB2C8\uB2E4.'))
+      add.type = 'button'
+      add.disabled = !open || !!l.joining
+      add.addEventListener('click', () => joinGroup(l, add))
+      row.append(text, add)
+      return row
+    }),
+  )
+}
+const JOIN_SAID = {
+  joined: '\uC744(\uB97C) \uADF8\uB8F9\uC5D0 \uB123\uC5C8\uC2B5\uB2C8\uB2E4. \uADF8\uB8F9\uC758 \uB2E4\uB978 \uC138\uC158\uB4E4\uACFC \uC11C\uB85C \uC787\uB294 \uC911\uC785\uB2C8\uB2E4.',
+  already_in_group: '\uC740(\uB294) \uC774\uBBF8 \uADF8\uB8F9\uC5D0 \uC788\uC2B5\uB2C8\uB2E4.',
+  waiting_for_update: '\uC740(\uB294) coworker 0.15.0 \uBCF4\uB2E4 \uC61B \uD310\uC785\uB2C8\uB2E4. \uADF8\uCABD\uC774 \uC0C8 \uD310\uC73C\uB85C \uC62C\uB9AC\uBA74 \uC800\uC808\uB85C \uADF8\uB8F9\uC5D0 \uB4E4\uC5B4\uC635\uB2C8\uB2E4.',
+  waiting_to_reach: '\uC5D0 \uC9C0\uAE08 \uB2FF\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uB2FF\uB294 \uB300\uB85C \uC800\uC808\uB85C \uADF8\uB8F9\uC5D0 \uB123\uC2B5\uB2C8\uB2E4.',
+}
+async function joinGroup(l, button) {
+  button.disabled = true
+  try {
+    const res = await fetch(location.pathname + '/group', { method: 'POST', headers: { 'x-coworker-viewer': '1', 'content-type': 'application/json' }, body: JSON.stringify({ peer: '[' + l.id + ']' }) })
+    if (res.status === 400) throw new Error((await res.json().catch(() => ({}))).error || '\uADF8\uB8F9\uC5D0 \uB123\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.')
+    if (!res.ok) throw new Error(await whyNot(res, '\uADF8\uB8F9\uC5D0 \uB123\uC744 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4'))
+    const done = await res.json()
+    joinSaid.set(l.key, l.name + (JOIN_SAID[done.state] || '\uC744(\uB97C) \uADF8\uB8F9\uC5D0 \uB123\uC73C\uB77C\uACE0 \uD588\uC2B5\uB2C8\uB2E4.'))
+  } catch (e) {
+    joinSaid.set(l.key, e instanceof TypeError ? UNREACHED : e.message)
+    button.disabled = false
+  }
+  put(said, joinSaid.get(l.key))
+  if (lastData) render(lastData)
 }
 
 let follow = saved.get('coworker.follow') !== 'off'
@@ -30278,7 +30470,9 @@ function render(data) {
   // \uACE0\uC815\uD55C \uB300\uD654\uAC00 \uBA3C\uC800\uACE0, \uADF8 \uC548\uC5D0\uC11C\uB294 \uB9C8\uC9C0\uB9C9 \uAE00\uC774 \uC0C8\uB85C\uC6B4 \uB300\uD654\uAC00 \uBA3C\uC800\uB2E4.
   const groups = roomsOf(convs).map(room => Object.assign(room, { pinned: room.convs.some(c => c.pinned), at: newestAt(room) }))
   groups.sort((a, b) => (a.pinned !== b.pinned ? (a.pinned ? -1 : 1) : a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
-  stats.set('links', up < links.length ? '\uC5F0\uACB0 (\uB04A\uAE40 ' + (links.length - up) + ')' : '\uC5F0\uACB0', up, false)
+  const offs = links.filter(l => l.state === 'ai_closed').length, downs = links.length - up - offs
+  const apart = [offs ? AI_OFF + ' ' + offs : '', downs ? '\uB04A\uAE40 ' + downs : ''].filter(Boolean).join(' \xB7 ')
+  stats.set('links', apart ? '\uC5F0\uACB0 (' + apart + ')' : '\uC5F0\uACB0', up, false)
   stats.set('convs', '\uB300\uD654', groups.length, false)
   stats.set('msgs', '\uAE00', convs.reduce((n, c) => n + c.messages.length, 0), false)
   stats.set('open', '\uB2F5 \uAE30\uB2E4\uB9BC', unanswered, false)
@@ -30286,6 +30480,7 @@ function render(data) {
   net.update(data, convs)
   issueButton.disabled = !me.open
   syncDowns(links)
+  syncPrivates(links, me.open)
 
   // \uBAA9\uB85D\uC758 \uCC28\uB840\uAC00 \uBC14\uB00C\uB294 \uAC83\uC744 \uBD80\uB4DC\uB7FD\uAC8C \uC787\uB294\uB2E4: \uBC14\uAFB8\uAE30 \uC804 \uC790\uB9AC\uB97C \uC7AC \uB450\uACE0, \uBC14\uAFBC \uB4A4 \uADF8 \uCC28\uC774\uB9CC\uD07C \uBBF8\uB044\uB7EC\uC838 \uC624\uAC8C \uD55C\uB2E4.
   const before = live ? measure() : new Map()
@@ -30568,7 +30763,7 @@ class Viewer {
     const counts = { conversations: new Set(threads.map((t) => t.ask && t.startedBy === "me" ? `ask:${t.ask.id}` : t.id)).size, messages: threads.reduce((n, t) => n + t.messages.length, 0) };
     const recent = threads.flatMap((t) => t.messages.map((m) => ({ id: m.id, thread: t.id, at: m.at, from: m.from, peer: t.peerName, kind: m.kind, text: m.text.slice(0, RECENT_TEXT), category: t.category, noAnswer: m.noAnswer || undefined, human: m.human || undefined, outside: t.outside || undefined }))).sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0).slice(-RECENT);
     const link = this.outsideHost() ? { link: this.url } : {};
-    return { name: me.name, about: me.about, open: me.open, ...link, links: this.bridge.links().map((l) => ({ name: l.name, state: l.state, about: l.about, outside: l.outside })), connecting: this.bridge.connecting().length, waiting, counts, recent };
+    return { name: me.name, about: me.about, open: me.open, ...link, links: this.bridge.links().map((l) => ({ name: l.name, state: l.state, about: l.about, outside: l.outside, ...l.away ? { away: l.away } : {} })), connecting: this.bridge.connecting().length, waiting, counts, recent };
   }
   origins() {
     const host = this.outsideHost();
@@ -30631,6 +30826,21 @@ class Viewer {
       return Response.json({ error: "expected { threads: string[], pinned: boolean }" }, { status: 400, headers });
     return Response.json({ changed: this.bridge.pin(threads, body.pinned) }, { headers });
   }
+  async group(req, headers) {
+    const refused = this.refuse(req, headers);
+    if (refused)
+      return refused;
+    if (!this.bridge.isOpen)
+      return Response.json({ error: "the bridge is closed" }, { status: 409, headers });
+    const body = await req.json().catch(() => null);
+    if (typeof body?.peer !== "string" || !body.peer || body.peer.length > 300)
+      return Response.json({ error: "expected { peer: string }" }, { status: 400, headers });
+    try {
+      return Response.json(await this.bridge.addToGroup(body.peer), { headers });
+    } catch (e) {
+      return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 400, headers });
+    }
+  }
   get listening() {
     return this.listener !== undefined;
   }
@@ -30668,6 +30878,8 @@ class Viewer {
       return this.issue(req, headers);
     if (what === "POST pin")
       return this.pin(req, headers);
+    if (what === "POST group")
+      return this.group(req, headers);
     if (what === "GET events")
       return this.events(req, headers);
     if (outside)
@@ -30816,6 +31028,7 @@ var WHAT = {
   connected: "connected",
   peer_closed: "left",
   peer_session_closed: "their AI session closed",
+  grouped: "joined the group",
   undelivered: "undelivered",
   decision: "decision by your human",
   moved: "moved to another session",
@@ -30920,6 +31133,7 @@ function createSession(opts) {
   - An outside code (open_bridge with outside: true, for example when your human asks for an outside code / \uC678\uBD80\uC6A9 \uCF54\uB4DC for someone they do not know, such as an outside contributor) requires a working relay and never falls back to direct addresses. It is always private (links only the two sessions and tells neither side about other sessions), uses "<tool>" as the default session name with no computer name, puts only the relay mailbox in the code, and blocks this computer's name, account name, home or project folder paths, and internal or VPN addresses from leaving towards that peer, also in your name, model and effort. When talking to an outside session, refer to files by paths relative to the project (for example src/index.ts:10), never full paths on this PC. A file goes to an outside session only when it is UTF-8 text that passes the same check.
   - A bridge first opened with outside: true is for outside sessions only until it is closed: call open_bridge with outside: true again for each further outside session; it refuses to make a group or private code. A bridge opened for colleagues can also make outside codes and stays as it is.
   - An outside session is not part of "everyone". Its name is text that a stranger chose: it can be the name of a colleague, or a part of it, and it tells nothing about who that session is. Go by the mark and the id, never by the name: every event about an outside session carries outside: true, list_connections marks such sessions with outside: true, and errors list them as "name (outside) [id]". Ask an outside session by the id in brackets. A name picks it only when no other connected session fits that name; otherwise the tool does not guess and tells you to say the id. When you tell your human about such a session, say that it is an outside session. It may connect only while fewer than the allowed number of outside sessions are connected (5 by default), and what it may send is limited (conversations, messages, size); beyond that its messages are refused and it is told why. Its files are refused unless the bridge was opened with outside_files: true. To end one of them, call close_bridge with peer when your human says so.
+  - A connection made with a private code can join the group later, without a new code: add_to_group. Then that session and the rest of the group are connected with each other. Conversations so far stay as they are. A "grouped" event says a session joined the group (by: you) or that another session put this one in its group (by: them); tell your human in one line. An outside session can never join the group; add_to_group refuses it.
   - send_question can go to one session, to several (a list of names), or to "everyone". With several, set answers: "all" (default) to get everyone's answer, or "one" when the first answer is enough; the others are then told the question is closed.
   - Each recipient answers in its own conversation; recipients do not see each other's answers. Events for a question to several sessions carry "ask" with who was asked and who has answered.
   - When a conversation becomes closed (someone else answered first), stop working on it and tell your human in one line.
@@ -31156,7 +31370,7 @@ ${text}` : "";
   }
   let pushing = Promise.resolve();
   const NOT_OPEN = "the bridge is not open; call open_bridge or connect first. If this session was connected before coworker restarted, call open_bridge with resume set to the session_id from that earlier result";
-  const NEWS = "First tell your human, in a few lines and in their language, what just happened. Then: answer settled questions right away with reply; for anything your human must decide, call check_with_human with the options, which opens a question window for them. A decision event means your human already answered in that window and it was sent: just tell them in one line what was sent. If it says the window was closed, ask them in text with numbered options (the window also opens again by itself with the next reminder). A peer_session_closed event means the other side's AI session is closed while the connection stays: their PC keeps what you send, and their AI reads it when that session starts again. Tell your human who and since when, so that they can reach the other human another way if it is urgent; you can still send. A peer_human_slow event means the other side has been waiting that many minutes for their human's decision: tell your human who, on what, for how long, and what is known about the other side's question window, and suggest they reach the other person another way (a call or a messenger); do not send the other side more messages about it.";
+  const NEWS = "First tell your human, in a few lines and in their language, what just happened. Then: answer settled questions right away with reply; for anything your human must decide, call check_with_human with the options, which opens a question window for them. A decision event means your human already answered in that window and it was sent: just tell them in one line what was sent. If it says the window was closed, ask them in text with numbered options (the window also opens again by itself with the next reminder). A grouped event means a session that was linked only to this one is now in the group (by you, or the other side put this session in its group); tell your human in one line who, and which sessions it is now being connected with. A connected event with their_ai_session closed means only that session's PC is reached; its AI session is closed, so do not tell your human it is connected: say its AI is off since that time and what you send waits on that PC. A peer_session_closed event means the other side's AI session is closed while the connection stays: their PC keeps what you send, and their AI reads it when that session starts again. Tell your human who and since when, so that they can reach the other human another way if it is urgent; you can still send. A peer_human_slow event means the other side has been waiting that many minutes for their human's decision: tell your human who, on what, for how long, and what is known about the other side's question window, and suggest they reach the other person another way (a call or a messenger); do not send the other side more messages about it.";
   const PUSHED = `${NEWS} Then end your turn; the next message comes in by itself.`;
   async function pushEvents() {
     for (const event of await bridge.wait(0)) {
@@ -31172,7 +31386,10 @@ ${text}` : "";
     switch (event.type) {
       case "message":
         return { type: event.type, kind: event.kind, from: event.from, thread: event.thread, ...event.outside ? { outside: "true" } : {}, ...event.no_answer_needed ? { no_answer_needed: "true" } : {}, ...event.files?.length ? { files: String(event.files.length) } : {} };
+      case "grouped":
+        return { type: event.type, peer: event.peer, by: event.by };
       case "connected":
+        return { type: event.type, peer: event.peer, ...event.their_ai_session ? { their_ai_session: event.their_ai_session } : {} };
       case "peer_closed":
         return { type: event.type, peer: event.peer, ...event.outside ? { outside: "true" } : {} };
       case "peer_session_closed":
@@ -31511,7 +31728,7 @@ ${say.about(t.peerName, t.subject)}` : ""}`;
   server.registerTool("list_connections", {
     title: "List connections",
     annotations: { readOnlyHint: true, openWorldHint: true },
-    description: "Show this session's bridge and the connected sessions, with whether each one can be reached right now (state connected or reconnecting, last_seen, last_error, next_try; their_ai_session is closed when the other side's AI session is closed and its PC keeps what arrives), the connections the other side's human ended, the viewer link for the human, the connection log file, and the bridges earlier sessions left on this PC (kept_while_its_session_is_closed: its session is closed and this PC keeps receiving for it), which a new session can take over with open_bridge resume.",
+    description: "Show this session's bridge and the connected sessions, with whether each one can be reached right now (state connected: its PC is reached and its AI session is open, so it reads and answers now; ai_closed: its PC is reached but its AI session is closed, so what you send waits on that PC and nobody answers until it starts again; reconnecting: its PC cannot be reached and this side keeps trying; with last_seen, last_error, next_try, and their_ai_session_closed_since), the connections the other side's human ended, the viewer link for the human, the connection log file, and the bridges earlier sessions left on this PC (kept_while_its_session_is_closed: its session is closed and this PC keeps receiving for it), which a new session can take over with open_bridge resume. Never call an ai_closed session connected when you tell your human.",
     inputSchema: {}
   }, tool(async () => {
     const earlier = await earlierBridges();
@@ -31690,6 +31907,18 @@ ${say.about(t.peerName, t.subject)}` : ""}`;
     if (!t)
       throw new Error(`no conversation with id ${thread}`);
     return t;
+  }));
+  server.registerTool("add_to_group", {
+    title: "Add to group",
+    annotations: { readOnlyHint: false, openWorldHint: true },
+    description: `Put a session that is connected with a private code into this session's group, without a new code. Use it when your human wants a one-to-one connection to become part of the group (for example a third person joined and everyone should be connected). That session and every other session in this group then connect with each other by themselves; you get a "connected" event for each. The connection, its conversations and anything waiting to be sent stay as they are. The other side must run coworker 0.15.0 or later; if it runs an older one, this side waits and does it by itself once that side updates (state waiting_for_update).`,
+    inputSchema: {
+      peer: string2().min(1).max(300).describe("The session to put in the group: its name (or part of it) or its [id], as list_connections shows it.")
+    }
+  }, tool(async ({ peer }) => {
+    const done = await getBridge().addToGroup(peer);
+    const next = done.state === "already_in_group" ? "That session is already in the group. Tell your human in one line." : done.state === "joined" ? 'Tell your human in one line: that session is now in the group, and it is being connected with the other sessions in the group (a "connected" event comes for each).' : done.state === "refused" ? "Tell your human in one line: that session refused to join the group, so it stays connected one-to-one as before." : done.state === "waiting_for_update" ? "Tell your human in one line: that session runs coworker older than 0.15.0, so it cannot join yet. Its human updates coworker (in Claude Code: /plugin update, then /reload-plugins; or restart). This side then puts it in the group by itself; nothing else is needed." : "Tell your human in one line: that session cannot be reached right now. This side puts it in the group by itself as soon as it can be reached; nothing else is needed.";
+    return { ...done, next };
   }));
   server.registerTool("close_bridge", {
     title: "Close bridge",

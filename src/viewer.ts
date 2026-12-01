@@ -209,7 +209,7 @@ export class Viewer {
       .slice(-RECENT)
     // 정한 주소에서 열려 있으면 띠가 사람에게 보일 링크도 함께 준다.
     const link = this.outsideHost() ? { link: this.url } : {}
-    return { name: me.name, about: me.about, open: me.open, ...link, links: this.bridge.links().map(l => ({ name: l.name, state: l.state, about: l.about, outside: l.outside })), connecting: this.bridge.connecting().length, waiting, counts, recent }
+    return { name: me.name, about: me.about, open: me.open, ...link, links: this.bridge.links().map(l => ({ name: l.name, state: l.state, about: l.about, outside: l.outside, ...(l.away ? { away: l.away } : {}) })), connecting: this.bridge.connecting().length, waiting, counts, recent }
   }
 
   // 이 화면(또는 이 PC의 채팅창 위 띠)에서 온 요청인지. 표시 헤더가 있어야 하고, 브라우저가 알려 주는 출처가 이 화면이어야 한다.
@@ -290,6 +290,21 @@ export class Viewer {
     return Response.json({ changed: this.bridge.pin(threads as string[], body.pinned) }, { headers })
   }
 
+  // 사람이 화면에서 개인용으로 이어진 상대를 그룹에 넣는다(2026-12-01, 사람이 정함: 「1:1 도 되고 N:M도 되고」).
+  // 접근키 발급과 같이 이 화면에서 온 요청만 받는다. 브릿지가 닫혀 있으면 하지 않는다.
+  private async group(req: Request, headers: Record<string, string>): Promise<Response> {
+    const refused = this.refuse(req, headers)
+    if (refused) return refused
+    if (!this.bridge.isOpen) return Response.json({ error: 'the bridge is closed' }, { status: 409, headers })
+    const body = (await req.json().catch(() => null)) as { peer?: unknown } | null
+    if (typeof body?.peer !== 'string' || !body.peer || body.peer.length > 300) return Response.json({ error: 'expected { peer: string }' }, { status: 400, headers })
+    try {
+      return Response.json(await this.bridge.addToGroup(body.peer), { headers })
+    } catch (e) {
+      return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 400, headers })
+    }
+  }
+
   // 백그라운드 명령이 지금 기다리고 있는지.
   get listening() {
     return this.listener !== undefined
@@ -334,6 +349,7 @@ export class Viewer {
     if (what === 'GET data') return Response.json(this.data(), { headers })
     if (what === 'POST code') return this.issue(req, headers)
     if (what === 'POST pin') return this.pin(req, headers)
+    if (what === 'POST group') return this.group(req, headers)
     if (what === 'GET events') return this.events(req, headers)
     if (outside) return none()
     if (what === 'GET status') return Response.json(this.status(), { headers })
@@ -496,6 +512,7 @@ const WHAT: Record<Exclude<BridgeEvent['type'], 'message'>, string> = {
   connected: 'connected',
   peer_closed: 'left',
   peer_session_closed: 'their AI session closed',
+  grouped: 'joined the group',
   undelivered: 'undelivered',
   decision: 'decision by your human',
   moved: 'moved to another session',

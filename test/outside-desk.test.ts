@@ -567,3 +567,31 @@ test('a bridge for outside sessions that a keeper opens again listens where it l
   expect(session.isOutsideOnly).toBe(true)
 })
 
+
+test('a session that joined with an outside code is never put in the group: add_to_group refuses it, and a group it offers is refused', async () => {
+  const relayUrl = relay()
+  const { b: maker } = await mixed(relayUrl)
+  const member = hand('member-one')
+  const outsider = hand('stranger-one')
+  expect((await member.join(maker.newCode(), { addrs: ['127.0.0.1'] })).payload.type).toBe('hello_ack')
+  const ack = (await outsider.join(maker.newCode({ outside: true }))).payload
+  expect(ack.type).toBe('hello_ack')
+  // 그룹에 넣었다는 알림을 받는다고 외부 세션에게 알리지 않는다.
+  expect(ack.can ?? []).not.toContain('group')
+
+  // 화면에도 「그룹에 넣기」 줄이 나오지 않고, 도구로 넣으려 해도 거절한다.
+  const link = maker.links().find(l => l.outside)!
+  expect(link.private).toBeUndefined()
+  await expect(maker.addToGroup(`[${link.id}]`)).rejects.toThrow(/outside session/)
+
+  // 외부 세션이 「그룹에 넣었다」며 세션들을 건네도 받지 않는다.
+  const offered = await outsider.send({ type: 'group', members: [{ key: member.key, name: 'member-one', addrs: ['127.0.0.1'], port: 9 }] })
+  expect(offered.payload?.type).toBe('refused')
+  expect(maker.connecting()).toEqual([])
+  expect(maker.links().find(l => l.outside)?.private).toBeUndefined()
+
+  await member.poll()
+  await outsider.poll()
+  expect(text(member.got).includes(outsider.key)).toBe(false)
+  expect(outsider.got.some(p => p?.type === 'introduce')).toBe(false)
+}, 20_000)

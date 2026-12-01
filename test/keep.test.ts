@@ -251,7 +251,8 @@ test('a session that is killed keeps its bridge: a keeper takes over the same po
   expect(sent.delivery).toBe('delivered')
   expect(sent.their_ai_session).toStartWith('closed since ')
   const listed = await t.b.call('list_connections')
-  expect(listed.peers[0]).toMatchObject({ reachable: true, state: 'connected', their_ai_session: 'closed' })
+  // PC는 닿지만 읽고 답할 AI가 없으니 「연결됨」이 아니다(2026-12-01, 사람이 정함: 「AI가 연결이 안되어잇는데 뭐가 연결 되었다는거지?」).
+  expect(listed.peers[0]).toMatchObject({ reachable: true, state: 'ai_closed', their_ai_session: 'closed' })
   // 이쪽 사람에게는 OS 알림이 간다.
   const note = await until(() => existsSync(t.notifyLog) && readFileSync(t.notifyLog, 'utf8').split('\n').find(l => l.includes('새 글이 왔습니다')))
   expect(JSON.parse(note)).toMatchObject({ body: expect.stringContaining('이 AI 세션은 닫혀 있어서 받아 두었습니다') })
@@ -269,7 +270,9 @@ test('a session that is killed keeps its bridge: a keeper takes over the same po
   expect(await t.hears(e => e.type === 'connected' && e.again)).toMatchObject({ peer: t.opened.name })
   await again.call('reply', { thread: inbox.events[0].thread, text: '받습니다.' })
   expect(await t.hears(e => e.type === 'message' && e.kind === 'answer')).toMatchObject({ text: '받습니다.' })
-  expect((await t.b.call('list_connections')).peers[0].their_ai_session).toBeUndefined()
+  const reopened = (await t.b.call('list_connections')).peers[0]
+  expect(reopened.state).toBe('connected')
+  expect(reopened.their_ai_session).toBeUndefined()
 
   // 다시 열린 세션에는 새 지킴이가 선다. 사람이 다리를 닫으면 그 지킴이도 끝나고, 아무것도 남지 않는다.
   const second = await t.row('keeper_waiting', 1)

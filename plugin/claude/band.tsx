@@ -20,7 +20,8 @@ import type { EngineInterface, Register } from 'claude-code'
 // 새 항목(types)을 넣어야 하는데 그 항목을 모르는 옛 Claude Code 가 플러그인 전체를 거절할 수 있어서다.
 
 type About = { app: string; model: string; effort: string }
-type Link = { name: string; state: 'connected' | 'reconnecting'; about: About }
+// ai_closed: 그 PC에는 닿지만 그쪽 AI 세션이 닫혀 있다. 「연결됨」으로 보이지 않는다(2026-12-01, 사람이 정함).
+type Link = { name: string; state: 'connected' | 'ai_closed' | 'reconnecting'; about: About }
 // 답을 빚진 대화의 수. yours: 이쪽이 답할 것. theirs: 상대의 답을 기다리는 것. yourHuman/theirHuman: 사람의 결정을 기다리는 것.
 type Waiting = { yours: number; theirs: number; yourHuman: number; theirHuman: number }
 // 최근에 오간 글 하나. text 는 앞부분만 온다.
@@ -162,7 +163,7 @@ async function look($: EngineInterface, api: string, now: number): Promise<Bridg
   const s = status.ok ? JSON.parse(status.text) : undefined
   const url = typeof s?.link === 'string' && /^http:\/\/[\w.:\[\]-]+\/[\w-]+$/.test(s.link) ? s.link : api.replace('//127.0.0.1:', '//localhost:')
   if (s && !s.open) return undefined
-  const links: Link[] = (Array.isArray(s?.links) ? s.links : []).map((l: Record<string, unknown>) => ({ name: marked(word(l?.name, 80), l?.outside), state: l?.state === 'connected' ? 'connected' : 'reconnecting', about: aboutOf(l?.about) }))
+  const links: Link[] = (Array.isArray(s?.links) ? s.links : []).map((l: Record<string, unknown>) => ({ name: marked(word(l?.name, 80), l?.outside), state: l?.state === 'connected' || l?.state === 'ai_closed' ? l.state : 'reconnecting', about: aboutOf(l?.about) }))
 
   if (s && Array.isArray(s.recent)) {
     const recent: Recent[] = s.recent.map((m: Record<string, unknown>) => ({ id: String(m?.id ?? ''), from: m?.from === 'me' ? 'me' : 'peer', peer: marked(word(m?.peer, 80), m?.outside), kind: word(m?.kind, 20), text: word(m?.text, 400), category: word(m?.category, 30), isNotice: m?.noAnswer === true, isHuman: m?.human === true }))
@@ -300,6 +301,7 @@ export const register: Register = on => {
           // 한 줄씩 자라고, 닫히기 직전에 한 줄씩 줄어든다.
           const rows = isOpen ? Math.max(0, Math.min(need, Math.floor(age / GROW_MS), Math.ceil((OPEN_MS - age) / GROW_MS))) : 0
           const down = b.links.filter(l => l.state !== 'connected')
+          const off = down.filter(l => l.state === 'ai_closed').length
           const isAlone = b.links.length === 0
           const isCounted = isNarrow || b.links.length > 3
           const w = b.waiting
@@ -312,12 +314,13 @@ export const register: Register = on => {
                   <Text bold>coworker</Text>
                   {isAlone && <Text dimColor>연결된 세션 없음</Text>}
                   {!isAlone && isCounted && <Text>연결 {b.links.length - down.length}</Text>}
-                  {!isAlone && isCounted && down.length > 0 && <Text color="warning">다시 붙는 중 {down.length}</Text>}
+                  {!isAlone && isCounted && off > 0 && <Text color="warning">AI 꺼짐 {off}</Text>}
+                  {!isAlone && isCounted && down.length > off && <Text color="warning">다시 붙는 중 {down.length - off}</Text>}
                   {!isAlone &&
                     !isCounted &&
                     b.links.map(l => (
                       <Box columnGap={1}>
-                        {l.state === 'connected' ? <Text>{l.name}</Text> : <Text color="warning">{l.name} (다시 붙는 중)</Text>}
+                        {l.state === 'connected' ? <Text>{l.name}</Text> : <Text color="warning">{l.name} ({l.state === 'ai_closed' ? 'AI 꺼짐' : '다시 붙는 중'})</Text>}
                         {said(l.about) !== '' && <Text dimColor>‹{said(l.about)}›</Text>}
                       </Box>
                     ))}
