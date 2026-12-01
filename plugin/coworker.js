@@ -21197,7 +21197,7 @@ import { platform as platform5 } from "os";
 import { basename as basename4, resolve as resolve5 } from "path";
 import { fileURLToPath } from "url";
 // package.json
-var version2 = "0.14.0";
+var version2 = "0.15.0";
 
 // node_modules/zod/v3/helpers/util.js
 var util;
