@@ -103,10 +103,17 @@ export type Peer = {
   given?: string
   // 그 세션의 AI가 닫혀 있고, 그 PC의 지킴이가 글을 받아 두고 있다. 닫힌 때다. 상대가 답에 실어 알려 준다(0.14 이상 판).
   away?: string
+  // 이쪽 사람이 이 개인용 상대를 그룹에 넣으라고 했고, 상대가 아직 받아들이지 않았다.
+  // 상대가 닿지 않거나 옛 판이면 기다린다. 상대가 받아들이면 개인용 표시를 풀고 그룹의 다른 세션과 서로 소개한다.
+  joining?: boolean
 }
 
 // 상대 쪽 사람이 브릿지를 닫아 끝난 연결. 연결을 끝내는 것은 사람뿐이라서, 끝난 것은 이것만 남는다.
 export type Ended = { name: string; id: string; at: string }
+
+// 그룹에 넣기가 어디까지 됐는지. joined: 상대가 받아들였다. waiting_for_update: 상대가 옛 판(0.14 이하)이라 새 판으로 올라올 때까지 기다린다.
+// waiting_to_reach: 상대에게 지금 닿지 않아 닿으면 다시 한다. not_asked: 넣으라고 한 적이 없다.
+export type JoinState = 'joined' | 'waiting_for_update' | 'waiting_to_reach' | 'not_asked' | 'refused'
 
 // 그룹의 다른 세션에 소개할 때 넘기는 것.
 type Member = { key: string; name: string; addrs: string[]; port: number }
@@ -147,7 +154,8 @@ export const MAX_FILES_BYTES = 30 * 1024 * 1024
 const BATCH_BYTES = 600 * 1024
 // 이 판이 할 수 있는 것. 인사에 적어 보낸다. 상대가 파일을 받을 줄 아는지 이것으로 안다.
 // refusals: 보낸 것을 상대가 받지 않으면 그 까닭(refused)을 알아듣는다.
-const CAN = ['files', 'refusals']
+// group: 이미 이어진 상대가 「그룹에 넣었다」고 알리면 받아들인다(0.15 이상 판).
+const CAN = ['files', 'refusals', 'group']
 
 // 외부용 코드로 들어온 세션 하나가 이쪽에 남길 수 있는 양. 모르는 사람의 세션이므로 한도를 둔다. 한도를 넘으면 받지 않고 까닭을 알려 준다.
 // sessions: 한 브릿지에 이어 두는 외부 세션의 수. conversations: 그 세션이 연 대화의 수. messages: 그 세션이 보낸 글의 수.
@@ -308,8 +316,9 @@ export type AskProgress = { id: string; answers: AnswerMode; asked: string[]; an
 export type BridgeEvent =
   // again: 이미 이어져 있던 상대가 다시 켜져 돌아왔다.
   // about: 그 세션이 어느 AI 도구이고 무슨 모델을 어떤 강도로 쓰는지. 상대가 알려 준 만큼만 있다.
+  // their_ai_session closed: 그 PC에는 닿았지만 그쪽 AI 세션은 닫혀 있다. 지금 읽고 답할 AI가 없으니 「연결됨」이 아니다. since 부터 닫혀 있다.
   // outside: 외부용 코드로 이어진 세션이다. 그 세션의 이름은 그쪽이 정한 글이라 동료의 이름과 같을 수도 있다. 이름이 아니라 이 표시로 가린다.
-  | { type: 'connected'; peer: string; via?: string; again?: boolean; about?: About; outside?: boolean; at: string }
+  | { type: 'connected'; peer: string; via?: string; again?: boolean; about?: About; outside?: boolean; their_ai_session?: 'closed'; since?: string; at: string }
   | {
       type: 'message'
       thread: string
@@ -336,6 +345,9 @@ export type BridgeEvent =
       at: string
     }
   | { type: 'peer_closed'; peer: string; outside?: boolean; at: string }
+  // 개인용으로 이어져 있던 상대가 그룹에 들어왔다. by you: 이쪽이 넣었다. by them: 상대가 이쪽을 자기 그룹에 넣었다.
+  // with: 그래서 새로 이어질 세션들. 이어지면 그 세션마다 connected 가 따로 온다.
+  | { type: 'grouped'; peer: string; by: 'you' | 'them'; with: string[]; at: string }
   // 상대의 AI 세션이 닫혀 있다(연결은 그대로다). 그 PC의 지킴이가 글을 받아 두고, 세션이 다시 열리면 그쪽 AI가 읽는다.
   | { type: 'peer_session_closed'; peer: string; since: string; at: string }
   | { type: 'undelivered'; to: string; thread?: string; reason: string; at: string }
@@ -446,6 +458,9 @@ type Payload =
   | { type: 'hello'; token?: string; name: string; addrs: string[]; port: number; back?: boolean; rejoin?: string; about?: About; can?: string[]; away?: string }
   | { type: 'hello_ack'; name: string; members?: Member[]; private?: boolean; rejoin?: string; about?: About; can?: string[]; away?: string }
   | { type: 'introduce'; member: Member }
+  // 보내는 쪽이 받는 쪽을 자기 그룹에 넣었다. 받는 쪽은 보내는 쪽의 개인용 표시를 풀고, members 와 서로 잇는다.
+  // can 에 group 이 있는 상대에게만 보낸다. 옛 판은 이것을 모르기 때문이다.
+  | { type: 'group'; members: Member[] }
   | { type: 'msg'; msg: WireMessage }
   | { type: 'ok'; away?: string }
   // 받지 않았다. 까닭을 적어 준다(외부 세션의 한도를 넘었다, 외부 세션이 꽉 찼다). 이 답을 모르는 옛 판은 받은 것으로 안다.
@@ -683,6 +698,9 @@ const linkErrorOf = (e: unknown): LinkError => {
   return 'no_route'
 }
 const isoOf = (ms: number | undefined) => (ms ? new Date(ms).toISOString() : undefined)
+// 상대가 알려 온 「AI 세션이 닫힌 때」. 알아볼 수 없으면 없다.
+const awayOf = (away: unknown) => (typeof away === 'string' && away.length <= 40 && !Number.isNaN(Date.parse(away)) ? away : undefined)
+const closedNote = (p: Peer) => (p.away ? { their_ai_session: 'closed' as const, since: p.away } : {})
 // 기억해 두는 「쓴 코드」와 「끝난 연결」의 수.
 const MAX_USED = 500
 const MAX_ENDED = 20
@@ -696,6 +714,7 @@ const savedPeer = (p: Peer) => ({
   private: p.private || undefined,
   outside: p.outside || undefined,
   host: p.host || undefined,
+  joining: p.joining || undefined,
   lastSeen: p.lastSeen,
   token: p.token,
   given: p.given,
@@ -851,6 +870,7 @@ export class Bridge {
         outside: p.outside || undefined,
         host: (p.outside && p.host) || undefined,
         directFailed: p.outside && !p.host ? true : undefined,
+        joining: (p.private && !p.outside && p.joining) || undefined,
         lastSeen: typeof p.lastSeen === 'number' ? p.lastSeen : undefined,
         token: isToken(p.token) ? p.token : undefined,
         given: isToken(p.given) ? p.given : undefined,
@@ -1015,8 +1035,10 @@ export class Bridge {
   }
 
   // 상대에게 알리는 「할 수 있는 것」. 이쪽이 만든 외부용 코드로 들어온 세션에는, 파일을 받기로 한 브릿지일 때만 파일을 받는다고 알린다.
+  // 외부 세션은 그룹에 들지 않으므로 「그룹에 넣었다」는 알림을 받는다고도 알리지 않는다.
   private canFor(peer: Peer | undefined): string[] {
-    return peer?.outside && !peer.host && !this.outsideFiles ? CAN.filter(c => c !== 'files') : CAN
+    if (!peer?.outside) return CAN
+    return CAN.filter(c => c !== 'group' && (c !== 'files' || !!peer.host || this.outsideFiles))
   }
 
   // 이 키의 짧은 ID가 이 다리의 ID나, 이미 이어진 다른 세션의 ID와 같은지.
@@ -1178,7 +1200,8 @@ export class Bridge {
       known.token ??= code.token
       this.wakeRetry(known.key)
       this.log.write('code_again', { id: peerId(known.key), peer: known.name })
-      await this.sayHello(known, { token: known.token }).catch(() => {})
+      // 코드의 토큰을 든다. 개인용으로 이어진 상대가 이번에 그룹 코드를 준 것이면, 상대가 이쪽을 그룹에 넣는다(0.15 이상 판).
+      await this.sayHello(known, { token: code.token ?? known.token }).catch(() => {})
       this.dirty()
       return known
     }
@@ -1241,10 +1264,16 @@ export class Bridge {
         name: peer.name,
         about: peer.about,
         ...(peer.outside ? { outside: true } : {}),
-        state: down ? ('reconnecting' as const) : ('connected' as const),
+        // 연결 상태는 셋이다(2026-12-01, 사람이 정함: 「AI가 연결이 안되어잇는데 뭐가 연결 되었다는거지?」).
+        // connected: 그 PC에 닿고 그쪽 AI 세션도 켜져 있어 지금 읽고 답한다. ai_closed: PC는 닿지만 AI 세션이 닫혀 있어 글이 그 PC에 쌓인다.
+        // reconnecting: 그 PC에 닿지 않아 다시 붙는 중이다.
+        state: down ? ('reconnecting' as const) : peer.away ? ('ai_closed' as const) : ('connected' as const),
         since: isoOf(down?.since),
         // 그쪽 AI 세션이 닫혀 있다. 닿기는 한다: 그 PC의 지킴이가 받아 둔다.
         ...(peer.away ? { away: peer.away } : {}),
+        // 개인용으로 이어진 상대다. 화면에서 그룹에 넣을 수 있다. joining: 넣으라고 했고 상대가 받아들이기를 기다린다.
+        ...(peer.private && !peer.outside ? { private: true as const } : {}),
+        ...(peer.joining ? { joining: true as const } : {}),
         via: peer.lastAddr ? (isRelayAddr(peer.lastAddr) ? ('relay' as const) : ('direct' as const)) : pulling ? ('pickup' as const) : ('direct' as const),
       }
     })
@@ -1496,9 +1525,15 @@ export class Bridge {
           // 외부용 코드로 이어진 세션이다. refused: 한도를 넘어 받지 않은 횟수.
           outside: peer.outside || undefined,
           refused: this.refusedFrom(peer) || undefined,
+          joining_group: peer.joining
+            ? peer.can?.includes('group')
+              ? 'asked to join this group; it is done as soon as that session can be reached'
+              : 'asked to join this group; that session runs coworker older than 0.15.0, so it is done by itself once it updates'
+            : undefined,
           reachable,
           // 연결은 사람이 닫을 때만 끝난다. 닿지 않는 동안은 끊긴 것이 아니라 다시 붙는 중이다.
-          state: reachable ? 'connected' : 'reconnecting',
+          // ai_closed: 그 PC에는 닿지만 그쪽 AI 세션이 닫혀 있다. 글은 그 PC에 쌓이고, 지금 읽고 답할 AI는 없다.
+          state: !reachable ? 'reconnecting' : peer.away ? 'ai_closed' : 'connected',
           via: direct
             ? placeOf(peer.lastAddr!, peer.port)
             : pulling
@@ -1758,8 +1793,10 @@ export class Bridge {
       for (const m of members) void this.sendOrQueue(m, { type: 'introduce', member: memberOf(added) }).catch(() => {})
       const rejoin = this.rejoinFor(added)
       const again = !!token && 'again' in token
+      // AI 세션이 닫힌 채(지킴이가) 들어왔으면 「연결됨」 소식에 그 사실을 싣는다.
+      added.away = awayOf(payload.away)
+      if (added.away) this.log.write('peer_session_closed', { id: peerId(from), peer: added.name, since: added.away, what: 'their AI session is closed; their PC keeps what arrives until it starts again' })
       this.addPeer(added, { emit: true, via: invited ? invite!.by : undefined, again, how: invited ? 'introduced' : again ? 'came back with its token' : 'code' })
-      this.noteAway(added, payload.away)
       return answer({ type: 'hello_ack', name: this.nameFor(added), members: members.map(memberOf), private: isPrivate || undefined, rejoin, about: this.aboutFor(added), can: this.canFor(added), away: this.awaySince })
     }
 
@@ -1861,19 +1898,26 @@ export class Bridge {
     }
     // 상대가 건넨 토큰은 늘 새것으로 바꿔 둔다. 이쪽을 잊은 상대에게 다시 들어갈 때 그것을 든다.
     if (isToken(hello.rejoin)) peer.token = hello.rejoin
+    // 개인용으로 이어진 상대가 이쪽의 새 그룹 코드를 들고 왔다. 그 코드를 쓰고, 상대를 그룹에 넣는다.
+    if (peer.private && !peer.outside && isToken(hello.token) && this.tokens.get(hello.token)?.private === false && this.takeToken(hello.token, peer.key)) {
+      this.log.write('group_code_again', { id: peerId(peer.key), peer: peer.name })
+      peer.joining = true
+      this.dirty()
+    }
     this.noteAway(peer, hello.away)
     // 「돌아왔다」는 소식은 AI가 아직 읽지 않은 것이 있으면 또 쌓지 않는다.
-    if (hello.back && !this.events.some(e => e.type === 'connected' && e.again && e.peer === peer.name)) this.emit({ type: 'connected', peer: peer.name, again: true, ...outsideMark(peer), at: now() })
+    if (hello.back && !this.events.some(e => e.type === 'connected' && e.again && e.peer === peer.name)) this.emit({ type: 'connected', peer: peer.name, again: true, ...outsideMark(peer), ...closedNote(peer), at: now() })
     else this.changed()
     void this.flush()
     this.learn(peer, hello.about, hello.can)
+    if (peer.joining) setTimeout(() => void this.tryJoin(peer), 0)
     return { type: 'hello_ack', name: this.nameFor(peer), rejoin: this.rejoinFor(peer), about: this.aboutFor(peer), can: this.canFor(peer), away: this.awaySince }
   }
 
   // 상대가 인사나 답에 실어 보낸 것으로, 그쪽 AI 세션이 닫혀 있는지(지킴이만 받고 있는지) 안다. 바뀔 때만 AI에게 알린다.
   // 다시 열린 것은 따로 알리지 않는다: 돌아온 세션이 「다시 왔다」고 인사한다.
   private noteAway(peer: Peer, away: unknown) {
-    const since = typeof away === 'string' && away.length <= 40 && !Number.isNaN(Date.parse(away)) ? away : undefined
+    const since = awayOf(away)
     if (since === peer.away) return
     const was = peer.away
     peer.away = since
@@ -1919,6 +1963,12 @@ export class Bridge {
         // 개인용·외부용 코드로 이어진 상대가 소개하는 세션은 받지 않는다.
         if (!peer.private) this.invite(payload.member, peer.name)
         return { type: 'ok' }
+      case 'group':
+        if (!Array.isArray(payload.members)) return null
+        // 외부 세션과는 그룹이 되지 않는다. 그 세션이 건넨 세션들과 잇지 않고, 이쪽 주소도 그들에게 알리지 않는다.
+        if (peer.outside || this.outsideOnly) return { type: 'refused', reason: 'an outside session cannot be put in a group' }
+        this.joinedBy(peer, payload.members)
+        return { type: 'ok' }
       case 'file': {
         const refused = this.takeChunk(peer, payload)
         return refused ? { type: 'refused', reason: refused } : { type: 'ok' }
@@ -1958,6 +2008,101 @@ export class Bridge {
     return [...this.peers.values()].filter(p => !p.private)
   }
 
+  // 이미 이어진 상대를 이 세션의 그룹에 넣는다. 새 코드는 필요 없다. 연결, 토큰, 대화, 쌓인 글은 그대로 둔다.
+  // 상대에게 「그룹에 넣었다」고 알리고 그룹의 세션들을 건넨다. 상대가 받아들이면 이쪽에서 개인용 표시를 풀고,
+  // 그룹의 다른 세션들에 상대를 소개한다. 상대가 닿지 않거나 옛 판(0.14 이하)이면 기다렸다가 닿을 때, 새 판으로 올라올 때 다시 한다.
+  // (2026-12-01, 사람이 정함: 「1:1 대화에서 제 3자가 들어오면 1:1대화에서 n:m 대화로 전환된다」)
+  async addToGroup(to: string) {
+    const peer = await this.resolvePeer(to)
+    // 외부 세션은 언제나 개인용이다. 그룹에 넣지 않는다.
+    if (peer.outside) throw new Error(`${labelOf(peer)} is an outside session; outside sessions are always private and cannot join the group`)
+    if (this.outsideOnly) throw new Error(OUTSIDE_ONLY)
+    if (!peer.private && !peer.joining) return { peer: labelOf(peer), state: 'already_in_group' as const }
+    if (!peer.joining) {
+      peer.joining = true
+      this.log.write('group_asked', { id: peerId(peer.key), peer: peer.name })
+      this.dirty()
+    }
+    return { peer: labelOf(peer), state: await this.tryJoin(peer) }
+  }
+
+  private joinTries = new Map<string, Promise<JoinState>>()
+  private tryJoin(peer: Peer): Promise<JoinState> {
+    const running = this.joinTries.get(peer.key)
+    if (running) return running
+    const run = this.sendJoin(peer).finally(() => this.joinTries.delete(peer.key))
+    this.joinTries.set(peer.key, run)
+    return run
+  }
+
+  private async sendJoin(peer: Peer): Promise<JoinState> {
+    if (!peer.joining || !this.peers.has(peer.key)) return peer.private ? 'not_asked' : 'joined'
+    // 상대가 받아들일 줄 아는지 모르면 한 번 물어본다(그사이 새 판으로 올라왔을 수 있다).
+    if (!peer.can?.includes('group'))
+      try {
+        const pong = await this.deliver(peer, { type: 'ping' })
+        if (pong.type === 'pong') this.learn(peer, peer.about, pong.can)
+      } catch {
+        return 'waiting_to_reach'
+      }
+    if (!peer.can?.includes('group')) {
+      this.noteJoinWait(peer, 'waiting_for_update')
+      return 'waiting_for_update'
+    }
+    const members = this.groupPeers().filter(p => p.key !== peer.key)
+    try {
+      const reply = await this.deliver(peer, { type: 'group', members: members.map(memberOf) })
+      // 상대가 거절했다(외부용 코드로 이어진 사이 등). 다시 해 보지 않고 개인용으로 둔다.
+      if (reply.type === 'refused') {
+        peer.joining = undefined
+        this.log.write('group_refused', { id: peerId(peer.key), peer: peer.name, reason: reply.reason.slice(0, 200) })
+        this.save()
+        return 'refused'
+      }
+      if (reply.type !== 'ok') return 'waiting_to_reach'
+    } catch {
+      return 'waiting_to_reach'
+    }
+    if (!peer.joining || !this.peers.has(peer.key)) return 'joined'
+    peer.joining = undefined
+    peer.private = undefined
+    this.markGroup(peer)
+    // 이쪽 그룹의 다른 세션들에 소개한다. 받는 쪽은 옛 판이어도 소개를 받는다. 상대도 그 세션들을 소개받아 양쪽이 서로 기다린다.
+    for (const m of members) void this.sendOrQueue(m, { type: 'introduce', member: memberOf(peer) }).catch(() => {})
+    this.log.write('group_joined', { id: peerId(peer.key), peer: peer.name, introduced_to: members.map(m => m.name) })
+    this.emit({ type: 'grouped', peer: peer.name, by: 'you', with: members.map(m => m.name), at: now() })
+    this.save()
+    return 'joined'
+  }
+
+  // 옛 판이라 기다리는 것은 한 번만 적는다.
+  private joinWaitLogged = new Set<string>()
+  private noteJoinWait(peer: Peer, why: JoinState) {
+    if (this.joinWaitLogged.has(peer.key)) return
+    this.joinWaitLogged.add(peer.key)
+    this.log.write('group_waiting', { id: peerId(peer.key), peer: peer.name, why, what: 'its coworker is older than 0.15.0; this side puts it in the group once it updates' })
+  }
+
+  // 상대가 이쪽을 자기 그룹에 넣었다. 개인용 표시를 풀고, 상대가 건넨 그룹 세션들과 서로 잇는다.
+  private joinedBy(peer: Peer, members: unknown[]) {
+    const was = !!peer.private
+    if (was) {
+      peer.private = undefined
+      peer.joining = undefined
+      this.markGroup(peer)
+      this.log.write('group_joined_by', { id: peerId(peer.key), peer: peer.name, members: members.filter(isMember).map(m => m.name).slice(0, 50) })
+    }
+    for (const m of members.slice(0, 200)) this.invite(m, peer.name)
+    if (was) this.emit({ type: 'grouped', peer: peer.name, by: 'them', with: members.filter(isMember).map(m => m.name).slice(0, 50), at: now() })
+    this.save()
+  }
+
+  // 그 상대와 주고받은 토큰도 그룹 것으로 바꾼다. 상대가 이쪽을 잊었다가 다시 들어와도 그룹에 남는다.
+  private markGroup(peer: Peer) {
+    for (const u of this.used.values()) if (u.key === peer.key) u.private = false
+    this.dirty()
+  }
+
   // 새로 이어진 상대를 등록한다. 양쪽이 동시에 인사해 이미 등록돼 있으면 아무것도 하지 않는다.
   private addPeer(peer: Peer, options: { emit?: boolean; via?: string; again?: boolean; how?: string } = {}) {
     if (this.peers.has(peer.key)) return false
@@ -1968,7 +2113,7 @@ export class Bridge {
     this.ended = this.ended.filter(e => e.id !== peerId(peer.key))
     // 바로 저장한다. 연결하자마자 프로세스가 죽어도 다시 켜면 이 상대에게 다시 붙는다.
     this.save()
-    if (options.emit) this.emit({ type: 'connected', peer: peer.name, via: options.via, again: options.again || undefined, about: peer.about, ...outsideMark(peer), at: now() })
+    if (options.emit) this.emit({ type: 'connected', peer: peer.name, via: options.via, again: options.again || undefined, about: peer.about, ...outsideMark(peer), ...closedNote(peer), at: now() })
     else this.changed()
     void this.pollLoop(peer.key)
     return true
@@ -2675,9 +2820,12 @@ export class Bridge {
   private learn(peer: Peer, about: unknown, can?: unknown) {
     const next = cleanAbout(about), skills = cleanCan(can)
     if (JSON.stringify(next) === JSON.stringify(peer.about) && JSON.stringify(skills) === JSON.stringify(peer.can)) return
+    const nowGroups = !peer.can?.includes('group') && !!skills?.includes('group')
     peer.about = next
     peer.can = skills
     if (this.peers.has(peer.key)) this.changed()
+    // 그룹에 넣기를 기다리던 상대가 새 판으로 올라왔다.
+    if (nowGroups && peer.joining) setTimeout(() => void this.tryJoin(peer), 0)
   }
 
   // 밖으로 나가는 글을 본다: 비밀값으로 보이는 것, 그리고 이 세션의 대화 보기 링크.
@@ -2990,6 +3138,7 @@ export class Bridge {
       last = t
       // 주소 찾기는 명령을 부르므로 30초에 한 번만 본다. 외부 전용 브릿지는 이 PC 주소를 쓰지 않는다.
       if (!this.outsideOnly && ++n % 6 === 0) {
+        for (const p of this.peers.values()) if (p.joining) void this.tryJoin(p)
         const now = this.opts.addrs().join()
         if (now !== addrs) this.log.write('this_pc_moved', { from: addrs.split(','), to: now.split(',') })
         addrs = now

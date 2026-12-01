@@ -57,6 +57,7 @@ test('the card shows who is connected and what they run, the counts, what waits,
         links: [
           { name: '동료A · Codex', state: 'connected', about: { app: 'Codex', model: 'GPT-5.5', effort: 'high' } },
           { name: '동료B · Claude Code', state: 'reconnecting' },
+          { name: '동료C · Claude Code', state: 'ai_closed', away: '2026-12-01T08:57:00.000Z' },
         ],
         connecting: 1,
         waiting: { yours: 1, theirs: 0, yourHuman: 2, theirHuman: 0 },
@@ -72,6 +73,8 @@ test('the card shows who is connected and what they run, the counts, what waits,
     expect((await ui.find({ type: 'Text', text: /^동료A/ }))?.text).toBe('동료A · Codex')
     expect((await ui.find({ type: 'Text', text: /GPT-5.5/ }))?.text).toBe('‹Codex · GPT-5.5 · high›')
     expect((await ui.find({ type: 'Text', text: /동료B/ }))?.text).toBe('동료B · Claude Code (다시 붙는 중)')
+    // AI 세션이 닫힌 상대는 「연결됨」처럼 보이지 않는다(2026-12-01, 사람이 정함).
+    expect((await ui.find({ type: 'Text', text: /동료C/ }))?.text).toBe('동료C · Claude Code (AI 꺼짐)')
     expect((await ui.find({ type: 'Text', text: /소개받는 중/ }))?.text).toBe('소개받는 중 1')
     expect((await ui.find({ type: 'Text', text: /^대화/ }))?.text).toBe('대화 3 · 글 12')
     expect((await ui.find({ type: 'Text', text: /사람 결정 필요/ }))?.text).toBe('사람 결정 필요 2')
@@ -87,7 +90,7 @@ test('the card shows who is connected and what they run, the counts, what waits,
 test('a narrow card counts the sessions instead of naming them', async ($, on) => {
   const clock = mock.clock(on)
   world(on, {
-    [`${VIEWER}/status`]: { status: 200, body: summary({ links: [{ name: '동료A · Codex', state: 'connected' }, { name: '동료B', state: 'reconnecting' }] }) },
+    [`${VIEWER}/status`]: { status: 200, body: summary({ links: [{ name: '동료A · Codex', state: 'connected' }, { name: '동료B', state: 'reconnecting' }, { name: '동료C', state: 'ai_closed' }] }) },
   })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await clock.settle()
@@ -95,6 +98,7 @@ test('a narrow card counts the sessions instead of naming them', async ($, on) =
 
   expect((await ui.find({ type: 'Text', text: /^연결/ }))?.text).toBe('연결 1')
   expect((await ui.find({ type: 'Text', text: /다시 붙는 중/ }))?.text).toBe('다시 붙는 중 1')
+  expect((await ui.find({ type: 'Text', text: /AI 꺼짐/ }))?.text).toBe('AI 꺼짐 1')
   expect(await ui.find({ type: 'Text', text: /동료A/ })).toBeUndefined()
   await ui.unmount()
 })
