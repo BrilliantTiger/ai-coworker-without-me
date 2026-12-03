@@ -146,4 +146,11 @@ test('the page script parses, and keeps the rules of the template it lives in', 
   // 입력 칸, 한글 조합 중 Enter, 손가락으로만 쓰는 기기, 그리고 보내는 길.
   for (const piece of ["el('div', 'compose')", 'e.isComposing || e.keyCode === 229', "matchMedia('(hover: none) and (pointer: coarse)')", "post('/say'", 'viewport-fit=cover'])
     expect(PAGE).toContain(piece)
+  // 새 대화는 대화 목록 맨 위 「+ 새 대화」에서 오른쪽 대화 자리에 연다. 모달은 쓰지 않는다(「새 대화는 어케 여는데?!」, 「모달 쓰지말고」).
+  expect(PAGE).toContain('id="newconv"')
+  expect(PAGE).toContain('id="newwrap"')
+  expect(PAGE.indexOf('id="newconv"')).toBeLessThan(PAGE.indexOf('id="rooms"'))
+  expect(PAGE).not.toContain('askbox')
+  expect(PAGE).not.toContain('showModal()' + String.fromCharCode(10) + '  askq')
+  expect(PAGE.match(/<dialog /g) ?? []).toHaveLength(1)
 })

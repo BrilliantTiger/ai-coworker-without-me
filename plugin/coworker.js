@@ -29344,7 +29344,16 @@ button.sess:hover { background: var(--soft); }
 .board { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 16px; align-items: start; margin-top: 14px; }
 .pane { grid-column: 2; grid-row: 1; min-width: 0; }
 .wrap { position: relative; }
-.rooms { grid-column: 1; grid-row: 1; position: sticky; top: 68px; display: flex; flex-direction: column; gap: 6px; max-height: calc(100vh - 84px); overflow-y: auto; padding: 3px; margin: -3px; scrollbar-width: thin; overscroll-behavior: contain; }
+/* \uC67C\uCABD \uC5F4: \uB9E8 \uC704\uC5D0 \u300C+ \uC0C8 \uB300\uD654\u300D\uAC00 \uB298 \uC788\uACE0, \uADF8 \uC544\uB798 \uB300\uD654 \uBAA9\uB85D\uB9CC \uAD6C\uB978\uB2E4(2026-12-03, \uC0AC\uB78C\uC774 \uC815\uD568: \u300C\uC0C8 \uB300\uD654\uB294 \uC5B4\uCF00 \uC5EC\uB294\uB370?!\u300D). */
+.side { grid-column: 1; grid-row: 1; position: sticky; top: 68px; display: flex; flex-direction: column; gap: 8px; max-height: calc(100vh - 84px); min-height: 0; }
+.rooms { display: flex; flex-direction: column; gap: 6px; flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 3px; margin: -3px; scrollbar-width: thin; overscroll-behavior: contain; }
+.newbtn { flex: none; display: flex; align-items: center; gap: 8px; width: 100%; padding: 11px 14px; border-radius: 12px; border: 1px dashed color-mix(in srgb, var(--accent) 55%, var(--line)); background: color-mix(in srgb, var(--accent) 6%, var(--card)); color: var(--accent); font: inherit; font-size: 13.5px; font-weight: 650; text-align: left; cursor: pointer; transition: background-color .15s, border-color .15s; }
+.newbtn:hover { background: color-mix(in srgb, var(--accent) 12%, var(--card)); }
+.newbtn[aria-current=true] { border-style: solid; border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--card)); }
+.newbtn:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 1px; }
+.newbtn .plus { font-size: 18px; line-height: 1; font-weight: 500; }
+.rnone { flex: none; margin: 0; padding: 4px 4px 0; font-size: 12.5px; color: var(--muted); }
+.rnone[hidden] { display: none; }
 .room { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; flex: none; width: 100%; text-align: left; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); cursor: pointer; --ring: var(--muted); }
 .on .room { transition: opacity .35s ease-out, translate .45s var(--ease), background-color .15s, border-color .2s; transition-delay: calc(var(--i, 0) * 45ms), calc(var(--i, 0) * 45ms), 0s, 0s; }
 .room:hover { border-color: color-mix(in srgb, var(--muted) 45%, var(--line)); }
@@ -29368,8 +29377,11 @@ button.sess:hover { background: var(--soft); }
 .room.unseen .rago { color: var(--accent); font-weight: 650; }
 @media (max-width: 860px) {
   .board { grid-template-columns: minmax(0, 1fr); }
-  .pane, .rooms { grid-column: 1; grid-row: auto; }
-  .rooms { position: static; flex-direction: row; max-height: none; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x proximity; padding-bottom: 8px; }
+  .pane, .side { grid-column: 1; grid-row: auto; }
+  .side { position: static; flex-direction: row; align-items: stretch; max-height: none; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x proximity; padding: 3px 3px 8px; margin: -3px; }
+  .rooms { flex-direction: row; flex: none; overflow: visible; padding: 0; margin: 0; }
+  .newbtn { width: auto; position: sticky; left: 0; z-index: 2; background: var(--card); box-shadow: 6px 0 10px -6px rgba(0, 0, 0, .18); }
+  .rnone { align-self: center; white-space: nowrap; padding: 0 6px; }
   .room { flex: 0 0 min(80%, 300px); scroll-snap-align: start; }
 }
 .conv { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px 18px; box-shadow: var(--shadow); --ring: var(--muted); }
@@ -29509,10 +29521,9 @@ dialog p { margin: 0 0 10px; font-size: 13.5px; color: var(--muted); }
 .dfoot { display: flex; gap: 8px; align-items: center; justify-content: flex-end; flex-wrap: wrap; margin-top: 8px; }
 .dinfo { margin-right: auto; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
 .dinfo.bad { color: var(--warn); }
-body.offline .dfoot .chip.main, body.offline #askbtn { opacity: .5; pointer-events: none; }
+body.offline .dfoot .chip.main { opacity: .5; pointer-events: none; }
 
 /* \uC0C1\uB300\uC5D0\uAC8C \uC9C1\uC811 \uBB3B\uB294 \uCC3D */
-#askbox { width: min(600px, calc(100vw - 32px)); }
 .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0 0 12px; padding: 0; border: 0; font-size: 12.5px; color: var(--muted); }
 .field legend { padding: 0; margin-bottom: 6px; }
 .pick { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -29533,7 +29544,7 @@ body.offline .dfoot .chip.main, body.offline #askbtn { opacity: .5; pointer-even
 /* \uB300\uD654\uCC3D \uC544\uB798 \uC785\uB825 \uCE78(2026-12-03, \uC0AC\uB78C\uC774 \uC815\uD568: \u300C\uD574\uB2F9 \uB300\uD654\uCC3D\uC5D0 \uC0AC\uB78C\uC774 \uC9C8\uBB38 \uD55C\uB2E4\uB354\uC9C0 \uC0C8\uB85C\uC6B4 \uC9C8\uBB38\uC744 \uC0AC\uB78C\uC774 \uD560\uB54C\u300D, \u300C\uC778\uD48B\uCC3D\uC774 \uC5C6\uC796\uC544\u300D).
    \uB113\uC740 \uD654\uBA74\uC5D0\uC11C\uB294 \uCE74\uB4DC \uB9E8 \uC544\uB798\uC5D0 \uBD99\uC5B4 \uC788\uACE0, \uC881\uC740 \uD654\uBA74\uC5D0\uC11C\uB294 \uD654\uBA74 \uC544\uB798\uC5D0 \uBD99\uC5B4 \uB530\uB77C\uC628\uB2E4. */
 .compose { flex: none; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; background: var(--card); }
-.compose[hidden], .cbar[hidden], .cbody[hidden], .ctop[hidden], .cto[hidden], .cmore[hidden], .start[hidden] { display: none; }
+.compose[hidden], .cbar[hidden], .cbody[hidden], .ctop[hidden], .cto[hidden], .cmore[hidden], .crow[hidden], .cnew[hidden] { display: none; }
 .cbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 12.5px; color: var(--muted); }
 .cfold { font: inherit; font-size: 12.5px; padding: 7px 11px; border-radius: 10px; border: 1px dashed color-mix(in srgb, var(--muted) 45%, var(--line)); background: none; color: var(--text); cursor: pointer; transition: border-color .15s, background-color .15s; }
 .cfold:hover { border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); background: var(--soft); }
@@ -29559,10 +29570,16 @@ body.offline .dfoot .chip.main, body.offline #askbtn { opacity: .5; pointer-even
 .cmore .grid { display: grid; gap: 8px; margin-top: 8px; }
 .cmore .field { margin: 0; }
 body.offline .csend { opacity: .5; pointer-events: none; }
-/* \uC544\uC9C1 \uB300\uD654\uAC00 \uC5C6\uC744 \uB54C \uBC14\uB85C \uBB3B\uB294 \uCE78 */
-.start { width: min(640px, 100%); text-align: left; color: var(--text); }
-.start .compose { margin-top: 6px; padding-top: 0; border-top: 0; background: none; }
-.stitle { font-size: 14px; font-weight: 650; }
+/* \uC785\uB825 \uCE78 \uC606\uC5D0\uC11C \uAC19\uC740 \uC0C1\uB300\uC640 \uC0C8 \uB300\uD654\uB97C \uC5F0\uB2E4 */
+.cnew { flex: none; margin-left: auto; font: inherit; font-size: 12.5px; font-weight: 600; padding: 6px 10px; border-radius: 9px; border: 1px solid transparent; background: none; color: var(--accent); cursor: pointer; transition: background-color .15s; }
+.cnew:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.cnew:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 1px; }
+/* \u300C\uC0C8 \uB300\uD654\u300D \uCE74\uB4DC: \uC624\uB978\uCABD \uB300\uD654 \uC790\uB9AC\uC5D0 \uC5F4\uB9B0\uB2E4. \uBAA8\uB2EC\uC774 \uC544\uB2C8\uB2E4(2026-12-03, \uC0AC\uB78C\uC774 \uC815\uD568: \u300C\uBAA8\uB2EC \uC4F0\uC9C0\uB9D0\uACE0\u300D). */
+.newconv .subject, .newconv .sub, #newbox { flex: none; }
+.newconv .sub { margin-top: 6px; }
+.newconv .compose { margin-top: 14px; }
+.newconv .ctext { min-block-size: calc(4lh + 20px); }
+.cans { gap: 6px; }
 @media (max-width: 860px) {
   .wrap .compose { position: sticky; bottom: 0; z-index: 5; margin: 12px -18px -16px; padding: 10px 18px max(12px, env(safe-area-inset-bottom, 0px)); border-radius: 0 0 16px 16px; box-shadow: 0 -10px 18px -14px rgba(0, 0, 0, .28); }
   html { scroll-padding-bottom: 180px; }
@@ -29592,7 +29609,8 @@ body.offline .csend { opacity: .5; pointer-events: none; }
   .downs { grid-column: 1 / -1; grid-row: 2; }
   #privs { grid-row: 3; }
   .board { flex: 1 1 auto; min-height: 0; align-items: stretch; grid-template-rows: minmax(0, 1fr); }
-  .rooms { position: static; max-height: none; min-height: 0; scrollbar-gutter: stable; }
+  .side { position: static; max-height: none; min-height: 0; }
+  .rooms { scrollbar-gutter: stable; }
   .pane { display: flex; min-height: 0; }
   .wrap { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; }
   .wrap[hidden] { display: none; }
@@ -29623,7 +29641,6 @@ body.offline .csend { opacity: .5; pointer-events: none; }
   </div>
   <div class="chips">
     <span class="live" id="live"><i class="beacon" aria-hidden="true"></i><span id="liveText">\uC5F0\uACB0\uD558\uB294 \uC911</span></span>
-    <button class="chip main" id="askbtn" type="button" title="\uC5EC\uB7EC \uC138\uC158\uC774\uB098 \uBAA8\uB450\uC5D0\uAC8C \uC0C8\uB85C \uBB3B\uAE30">\uC0C8 \uC9C8\uBB38</button>
     <button class="chip" id="issue" type="button">\uC811\uADFC\uD0A4 \uBC1C\uAE09</button>
     <button class="chip" id="follow" type="button">\uC0C8 \uAE00 \uB530\uB77C\uAC00\uAE30 \uB044\uAE30</button>
     <button class="chip" id="motion" type="button">\uBAA8\uC158 \uB044\uAE30</button>
@@ -29650,13 +29667,25 @@ body.offline .csend { opacity: .5; pointer-events: none; }
   </div>
   <p class="plain" id="said" role="status"></p>
   <div class="board" id="board" hidden>
-    <nav class="rooms" id="rooms" aria-label="\uB300\uD654 \uBAA9\uB85D"></nav>
-    <div class="pane" id="pane"></div>
+    <div class="side">
+      <button class="newbtn" id="newconv" type="button" aria-current="false"><span class="plus" aria-hidden="true">+</span><span id="newlabel">\uC0C8 \uB300\uD654</span></button>
+      <p class="rnone" id="rnone" hidden></p>
+      <nav class="rooms" id="rooms" aria-label="\uB300\uD654 \uBAA9\uB85D"></nav>
+    </div>
+    <div class="pane" id="pane">
+      <div class="wrap" id="newwrap" hidden>
+        <section class="conv newconv" aria-labelledby="newtitle">
+          <h2 class="subject" id="newtitle">\uC0C8 \uB300\uD654</h2>
+          <p class="sub">\uBC1B\uB294 \uCABD\uC744 \uACE0\uB974\uACE0 \uBB3C\uC744 \uAC83\uC744 \uC4F0\uC138\uC694. \uC0C1\uB300 AI\uC5D0\uAC8C \uBC14\uB85C \uAC00\uACE0, \uB0B4 AI\uB3C4 \uC54C\uAC8C \uB429\uB2C8\uB2E4. \uB2F5\uC740 \uC774 \uD654\uBA74\uC5D0 \uBC14\uB85C \uBCF4\uC785\uB2C8\uB2E4.</p>
+          <div id="newbox"></div>
+          <datalist id="knowncats"></datalist>
+        </section>
+      </div>
+    </div>
   </div>
   <div class="empty" id="empty" hidden>
     <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M8 12a4 4 0 0 1 4-4h18a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4H19l-7 6v-6a4 4 0 0 1-4-4z"/><path d="M38 19a4 4 0 0 1 2 3.5V32a4 4 0 0 1-4 4v5l-6-5h-8"/></svg>
     <div id="emptyText">\uC544\uC9C1 \uC8FC\uACE0\uBC1B\uC740 \uC9C8\uBB38\uC774 \uC5C6\uC2B5\uB2C8\uB2E4.</div>
-    <div class="start" id="start" hidden></div>
   </div>
 </main>
 <dialog id="keybox" aria-labelledby="keytitle">
@@ -29672,27 +29701,6 @@ body.offline .csend { opacity: .5; pointer-events: none; }
     <button class="chip main" id="keycopy" type="button">\uBCF5\uC0AC</button>
     <button class="chip" id="keyagain" type="button">\uC0C8\uB85C \uB9CC\uB4E4\uAE30</button>
     <button class="chip" id="keyclose" type="button">\uB2EB\uAE30</button>
-  </div>
-</dialog>
-<dialog id="askbox" aria-labelledby="asktitle">
-  <h2 id="asktitle">\uC0C1\uB300\uC5D0\uAC8C \uC9C1\uC811 \uBB3B\uAE30</h2>
-  <p>\uC9C8\uBB38\uC740 \uACE0\uB978 \uC138\uC158\uC758 AI\uC5D0\uAC8C \uBC14\uB85C \uAC11\uB2C8\uB2E4. \uB0B4 AI\uB3C4 \uC774 \uC9C8\uBB38\uC744 \uC54C\uAC8C \uB418\uACE0, \uB2F5\uC774 \uC624\uBA74 \uB0B4 AI\uAC00 \uBC1B\uC544 \uC774\uC5B4\uC11C \uB9E1\uC2B5\uB2C8\uB2E4. \uB2F5\uC740 \uC774 \uD654\uBA74\uC5D0\uB3C4 \uBC14\uB85C \uBCF4\uC785\uB2C8\uB2E4.</p>
-  <fieldset class="field"><legend>\uBC1B\uB294 \uCABD</legend><div class="pick" id="askto"></div></fieldset>
-  <div class="modes" id="askmode" role="radiogroup" aria-label="\uC5EC\uB7FF\uC5D0\uAC8C \uBB3C\uC744 \uB54C" hidden>
-    <label><input type="radio" name="askmode" value="all" checked> \uBAA8\uB450\uC5D0\uAC8C \uB2F5 \uBC1B\uAE30</label>
-    <label><input type="radio" name="askmode" value="one"> \uD55C \uBA85\uB9CC \uB2F5\uD558\uBA74 \uB05D</label>
-  </div>
-  <label class="field"><span>\uC9C8\uBB38</span><textarea id="askq" rows="4" maxlength="20000"></textarea></label>
-  <details class="more">
-    <summary>\uBC30\uACBD \xB7 \uBD84\uB958 \xB7 \uC54C\uB9BC</summary>
-    <label class="field"><span>\uD568\uAED8 \uBCF4\uB0BC \uBC30\uACBD (\uC120\uD0DD)</span><textarea id="askctx" rows="3" maxlength="20000"></textarea></label>
-    <label class="field"><span>\uBD84\uB958 (\uC120\uD0DD, \uC608: \uBC30\uD3EC \xB7 \uBCF4\uC548)</span><input class="txt" id="askcat" list="askcats" maxlength="30" autocomplete="off"><datalist id="askcats"></datalist></label>
-    <label class="field check"><input type="checkbox" id="asknote"> \uB2F5\uC774 \uD544\uC694 \uC5C6\uB294 \uC54C\uB9BC\uC73C\uB85C \uBCF4\uB0B4\uAE30</label>
-  </details>
-  <p class="askinfo" id="askinfo" role="status"></p>
-  <div class="row">
-    <button class="chip main" id="asksend" type="button">\uBCF4\uB0B4\uAE30</button>
-    <button class="chip" id="askclose" type="button">\uB2EB\uAE30</button>
   </div>
 </dialog>
 <div id="toasts" role="log" aria-live="polite"></div>
@@ -30125,6 +30133,7 @@ addEventListener('resize', () => {
 function activate(id, byHand) {
   const next = cards.get(id)
   if (!next) return
+  closeNew()
   active = id
   for (const v of cards.values()) {
     const on = v === next
@@ -30572,13 +30581,19 @@ function applyFilter(byPerson) {
     if (v.item.hidden !== hide) v.item.hidden = hide
     if (!hide) count++
   }
-  board.hidden = count === 0
-  empty.hidden = count > 0
-  put(byId('emptyText'), filter ? '\uC774 \uC138\uC158\uACFC \uB098\uB208 \uB300\uD654\uAC00 \uC544\uC9C1 \uC5C6\uC2B5\uB2C8\uB2E4.' : catFilter ? '\uC774 \uBD84\uB958\uC758 \uB300\uD654\uAC00 \uC544\uC9C1 \uC5C6\uC2B5\uB2C8\uB2E4.' : '\uC544\uC9C1 \uC8FC\uACE0\uBC1B\uC740 \uC9C8\uBB38\uC774 \uC5C6\uC2B5\uB2C8\uB2E4.')
-  syncStart(count === 0, byPerson)
-  // \uC5F4\uC5B4 \uB454 \uB300\uD654\uAC00 \uBAA9\uB85D\uC5D0\uC11C \uBE60\uC84C\uC73C\uBA74 \uBAA9\uB85D\uC758 \uCCAB \uB300\uD654\uB97C \uC5F0\uB2E4.
+  // \uC5F0\uACB0\uB41C \uC138\uC158\uC774 \uC788\uC73C\uBA74 \uB300\uD654\uAC00 \uC5C6\uC5B4\uB3C4 \uD2C0\uC744 \uADF8\uB300\uB85C \uB450\uACE0 \uC624\uB978\uCABD\uC5D0 \u300C\uC0C8 \uB300\uD654\u300D\uB97C \uC5F0\uB2E4. \uC544\uBB34\uB3C4 \uC5C6\uC744 \uB54C\uB9CC \uBE48 \uC548\uB0B4\uB97C \uBCF4\uC778\uB2E4.
+  const links = (lastData && lastData.links) || []
+  board.hidden = count === 0 && links.length === 0
+  empty.hidden = !board.hidden
+  put(byId('emptyText'), '\uC544\uC9C1 \uC8FC\uACE0\uBC1B\uC740 \uC9C8\uBB38\uC774 \uC5C6\uC2B5\uB2C8\uB2E4. \u300C\uC811\uADFC\uD0A4 \uBC1C\uAE09\u300D\uC73C\uB85C \uB3D9\uB8CC\uB97C \uCD08\uB300\uD558\uBA74 \uC5EC\uAE30\uC11C \uBC14\uB85C \uBB3C\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4.')
+  rnone.hidden = count > 0
+  put(rnone, filter ? '\uC774 \uC138\uC158\uACFC \uB098\uB208 \uB300\uD654\uAC00 \uC544\uC9C1 \uC5C6\uC2B5\uB2C8\uB2E4.' : catFilter ? '\uC774 \uBD84\uB958\uC758 \uB300\uD654\uAC00 \uC544\uC9C1 \uC5C6\uC2B5\uB2C8\uB2E4.' : '\uC544\uC9C1 \uB098\uB208 \uB300\uD654\uAC00 \uC5C6\uC2B5\uB2C8\uB2E4.')
+  const chosen = filter ? links.find(l => l.key === filter) : null
+  put(newLabel, chosen ? '\uC0C8 \uB300\uD654 \xB7 ' + chosen.name : '\uC0C8 \uB300\uD654')
+  // \uC5F4\uC5B4 \uB454 \uB300\uD654\uAC00 \uBAA9\uB85D\uC5D0\uC11C \uBE60\uC84C\uC73C\uBA74 \uBAA9\uB85D\uC758 \uCCAB \uB300\uD654\uB97C \uC5F0\uB2E4. \uCCAB \uB300\uD654\uB3C4 \uC5C6\uC73C\uBA74 \u300C\uC0C8 \uB300\uD654\u300D\uB97C \uC5F0\uB2E4.
   const open = cards.get(active)
-  if (!open || open.item.hidden) {
+  if (active === NEW) syncNew()
+  else if (!open || open.item.hidden) {
     let top = ''
     for (const node of rooms.children)
       if (!node.hidden) {
@@ -30588,6 +30603,7 @@ function applyFilter(byPerson) {
     active = ''
     for (const v of cards.values()) if (!v.wrap.hidden) v.wrap.hidden = true
     if (top) activate(top, false)
+    else if (!board.hidden) openNew(byPerson)
   }
   if (before) settle(before)
   for (const [row, picked] of [[filters, filter], [cats, catFilter]])
@@ -30806,14 +30822,15 @@ let follow = saved.get('coworker.follow') !== 'off'
 // \uC0C8\uB85C \uC628 \uAE00\uC744 \uC54C\uB9B0\uB2E4: \uC5F0\uACB0\uC120\uC744 \uB530\uB77C \uC810\uC774 \uAC74\uB108\uAC00\uACE0, \uC0C8 \uAE00\uC5D0 \uD14C\uB450\uB9AC\uAC00 \uC7A0\uAE50 \uB458\uB9B0\uB2E4.
 // \u300C\uC0C8 \uAE00 \uB530\uB77C\uAC00\uAE30\u300D\uB97C \uCF30\uC73C\uBA74 \uADF8 \uAE00\uC774 \uC628 \uB300\uD654\uB97C \uC5B8\uC81C\uB098 \uC5F0\uB2E4(2026-11-17, \uC0AC\uB78C\uC774 \uC815\uD568: \u300C\uC2E0\uADDC \uC9C8\uB2F5\uC774 \uC624\uBA74 \uADF8 \uCC3D\uC774 \uD65C\uC131\uD654 \uB418\uAC8C\u300D).
 // \uAED0\uC73C\uBA74 \uC5F4\uC5B4 \uB454 \uB300\uD654\uB97C \uADF8\uB300\uB85C \uB454\uB2E4. \uC5F4\uC5B4 \uB450\uC9C0 \uC54A\uC740 \uB300\uD654\uC5D0 \uC628 \uAE00\uC740 \uBAA9\uB85D\uC5D0 \uD45C\uC2DC\uD558\uACE0 \uC54C\uB9BC\uC73C\uB85C \uB744\uC6B4\uB2E4.
-// \uC0AC\uB78C\uC774 \uACB0\uC815 \uC0C1\uC790\uC5D0 \uC4F0\uACE0 \uC788\uAC70\uB098 \uC9C8\uBB38 \uCC3D\uC744 \uC5F4\uC5B4 \uB450\uC5C8\uC73C\uBA74 \uC5F4\uC5B4 \uB454 \uB300\uD654\uB97C \uBC14\uAFB8\uC9C0 \uC54A\uB294\uB2E4. \uC4F0\uB358 \uAC83\uC744 \uC783\uC9C0 \uC54A\uAC8C \uD55C\uB2E4.
+// \uC0AC\uB78C\uC774 \uACB0\uC815 \uC0C1\uC790\uB098 \uC785\uB825 \uCE78\uC5D0 \uC4F0\uACE0 \uC788\uAC70\uB098 \u300C\uC0C8 \uB300\uD654\u300D\uB97C \uC5F4\uC5B4 \uB450\uC5C8\uC73C\uBA74 \uC5F4\uC5B4 \uB454 \uB300\uD654\uB97C \uBC14\uAFB8\uC9C0 \uC54A\uB294\uB2E4. \uC4F0\uB358 \uAC83\uC744 \uC783\uC9C0 \uC54A\uAC8C \uD55C\uB2E4.
 // \uC0AC\uB78C\uC774 \uD654\uBA74\uC5D0\uC11C \uB9C9 \uBCF4\uB0B8 \uC9C8\uBB38\uC740 \uADF8 \uC0AC\uB78C\uC774 \uC4F4 \uAC83\uC774\uB77C \uC0C8 \uAE00\uB85C \uC54C\uB9AC\uC9C0 \uC54A\uB294\uB2E4.
 function busyHere() {
   const a = document.activeElement
-  return askbox.open || !!(a && a.closest && (a.closest('.decide') || a.closest('.compose')))
+  return active === NEW || !!(a && a.closest && (a.closest('.decide') || a.closest('.compose')))
 }
 function announce(news) {
-  const newest = news[news.length - 1], jump = follow && !busyHere()
+  // \uC138\uC158\uC774\uB098 \uBD84\uB958\uB85C \uACE8\uB77C \uBCF4\uB294 \uC911\uC774\uBA74 \uAC00\uB824\uC9C4 \uB300\uD654\uB85C \uAC74\uB108\uAC00\uC9C0 \uC54A\uB294\uB2E4.
+  const newest = news[news.length - 1], jump = follow && !busyHere() && !filtered(newest.v)
   if (jump) activate(newest.v.id, false)
   news.forEach((n, i) => {
     const recent = i >= news.length - 3
@@ -30878,7 +30895,6 @@ function render(data) {
   stats.set('humans', '\uC0AC\uB78C \uACB0\uC815 \uB300\uAE30', asking, asking > 0)
   net.update(data, convs)
   issueButton.disabled = !me.open
-  askButton.disabled = !me.open || links.length === 0
   syncDowns(links)
   syncPrivates(links, me.open)
 
@@ -30917,104 +30933,10 @@ function render(data) {
   if (openRoom && cards.has(openRoom)) showRoom(openRoom)
 }
 
-// \uC0AC\uB78C\uC774 \uC0C1\uB300\uC5D0\uAC8C \uC9C1\uC811 \uBB3B\uB294\uB2E4(2026-12-03, \uC0AC\uB78C\uC774 \uC815\uD568: \u300C\uC0AC\uB78C\uC774 \uC6F9\uC5D0\uC11C \uC9C1\uC811 \uBB3C\uC5B4\uBCFC \uC218 \uC787\uAC8C\u300D).
-// \uBC1B\uB294 \uCABD\uC740 \uC138\uC158\uC758 \uD0A4\uB85C \uBCF4\uB0B8\uB2E4. \u300C\uBAA8\uB450\u300D\uB294 \uC774\uCABD \uADF8\uB8F9\uACFC \uB3D9\uB8CC \uBAA8\uB450\uC774\uACE0 \uC678\uBD80 \uC138\uC158\uC740 \uBE60\uC9C4\uB2E4. \uC678\uBD80 \uC138\uC158\uC740 \uD63C\uC790\uB9CC \uACE0\uB97C \uC218 \uC788\uB2E4.
-const askbox = byId('askbox'), askButton = byId('askbtn'), askto = byId('askto'), askmode = byId('askmode')
-const askq = byId('askq'), askctx = byId('askctx'), askcat = byId('askcat'), asknote = byId('asknote'), askinfo = byId('askinfo'), asksend = byId('asksend')
+// \uC0AC\uB78C\uC774 \uBCF4\uB0B8 \uC9C8\uBB38\uC758 \uB300\uD654\uB97C \uC5EC\uB294 \uB370 \uC4F4\uB2E4. \uC0AC\uB78C\uC774 \uB9C9 \uBCF4\uB0B8 \uAE00\uC740 \uC0C8 \uAE00\uB85C \uC54C\uB9AC\uC9C0 \uC54A\uB294\uB2E4.
 let quietSelfUntil = 0
 let openRoom = ''
 const LINK_STATE = { connected: '\uC5F0\uACB0\uB428', ai_closed: AI_OFF, reconnecting: '\uB2E4\uC2DC \uBD99\uB294 \uC911' }
-const ASK_ERROR = {
-  closed: '\uBE0C\uB9BF\uC9C0\uAC00 \uB2EB\uD600 \uC788\uC5B4\uC11C \uBCF4\uB0BC \uC218 \uC5C6\uC2B5\uB2C8\uB2E4. AI\uC5D0\uAC8C \u300C\uBE0C\uB9BF\uC9C0 \uC5F4\uC5B4\uC918\u300D\uB77C\uACE0 \uD558\uC138\uC694.',
-  moved: '\uC774 \uBE0C\uB9BF\uC9C0\uB294 \uAC19\uC740 PC\uC758 \uB2E4\uB978 \uC138\uC158\uC73C\uB85C \uC62E\uACA8 \uAC14\uC2B5\uB2C8\uB2E4. \uADF8 \uC138\uC158\uC758 \uD654\uBA74\uC5D0\uC11C \uBB3C\uC73C\uC138\uC694.',
-  empty: '\uC9C8\uBB38\uC744 \uC4F0\uC138\uC694.',
-  too_long: '\uAE00\uC774 \uB108\uBB34 \uAE41\uB2C8\uB2E4. 2\uB9CC \uC790\uAE4C\uC9C0 \uBCF4\uB0BC \uC218 \uC788\uC2B5\uB2C8\uB2E4.',
-  too_many_requests: '\uC7A0\uC2DC \uB4A4\uC5D0 \uB2E4\uC2DC \uBCF4\uB0B4\uC138\uC694.',
-  bad_request: '\uBC1B\uB294 \uCABD\uC744 \uACE0\uB974\uC138\uC694.',
-}
-function toChoice(key, name, sub, disabled) {
-  const label = el('label', 'to'), input = el('input')
-  input.type = 'checkbox'
-  input.value = key
-  input.disabled = disabled
-  input.addEventListener('change', () => syncTo(input))
-  label.append(input, el('span', '', name), el('span', 'tos', sub))
-  return { label, input }
-}
-// \uACE0\uB978 \uAC83\uC744 \uB9DE\uCD98\uB2E4. \u300C\uBAA8\uB450\u300D\uC640 \uD558\uB098\uD558\uB098 \uACE0\uB974\uAE30\uB294 \uD568\uAED8 \uC4F0\uC9C0 \uC54A\uB294\uB2E4. \uC678\uBD80 \uC138\uC158\uC740 \uD63C\uC790\uB9CC \uACE0\uB978\uB2E4.
-function syncTo(changed) {
-  const inputs = Array.from(askto.querySelectorAll('input'))
-  if (changed && changed.checked)
-    for (const i of inputs) {
-      if (i === changed) continue
-      const apart = !!changed.dataset.outside || !!i.dataset.outside || !!changed.dataset.all || !!i.dataset.all
-      if (apart) i.checked = false
-    }
-  const all = inputs.some(i => i.dataset.all && i.checked)
-  askmode.hidden = !all && inputs.filter(i => i.checked).length < 2
-}
-function openAsk() {
-  const links = (lastData && lastData.links) || []
-  const own = links.filter(l => !l.outside)
-  // \uCC3D\uC744 \uB2EB\uC558\uB2E4 \uB2E4\uC2DC \uC5F4\uC5B4\uB3C4 \uACE0\uB978 \uAC83\uC740 \uADF8\uB300\uB85C \uB454\uB2E4. \uC4F0\uB358 \uC9C8\uBB38\uB3C4 \uC9C0\uC6B0\uC9C0 \uC54A\uB294\uB2E4.
-  const before = new Set(Array.from(askto.querySelectorAll('input')).filter(i => i.checked).map(i => i.value || ':all'))
-  const everyone = toChoice('', '\uBAA8\uB450', own.length ? '\uB3D9\uB8CC ' + own.length + '\uBA85 \xB7 \uC678\uBD80 \uC138\uC158\uC740 \uBE60\uC9D0' : '\uB3D9\uB8CC \uC138\uC158 \uC5C6\uC74C', own.length < 2)
-  everyone.input.dataset.all = '1'
-  everyone.input.checked = before.has(':all') && !everyone.input.disabled
-  askto.replaceChildren(everyone.label)
-  for (const l of links) {
-    const one = toChoice(l.key, l.name, (l.outside ? '\uC678\uBD80 \xB7 ' : '') + (LINK_STATE[l.state] || l.state), false)
-    if (l.outside) one.input.dataset.outside = '1'
-    if (before.size ? before.has(l.key) : filter === l.key || links.length === 1) one.input.checked = true
-    askto.append(one.label)
-  }
-  syncTo()
-  const known = new Set()
-  for (const c of (lastData && lastData.conversations) || []) if (c.category) known.add(c.category)
-  byId('askcats').replaceChildren(
-    ...Array.from(known).map(k => {
-      const o = el('option')
-      o.value = k
-      return o
-    }),
-  )
-  if (!askcat.value && catFilter && catFilter !== ':none') askcat.value = catFilter
-  say(askinfo, '', false)
-  asksend.disabled = false
-  if (!askbox.open) askbox.showModal()
-  askq.focus()
-}
-async function sendAsk() {
-  const inputs = Array.from(askto.querySelectorAll('input'))
-  const everyone = inputs.some(i => i.dataset.all && i.checked)
-  const peers = inputs.filter(i => i.checked && !i.dataset.all).map(i => i.value)
-  const question = askq.value.trim()
-  if (!everyone && peers.length === 0) return say(askinfo, ASK_ERROR.bad_request, true)
-  if (!question) return say(askinfo, ASK_ERROR.empty, true)
-  const mode = askmode.querySelector('input:checked')
-  asksend.disabled = true
-  say(askinfo, '\uBCF4\uB0B4\uB294 \uC911\u2026', false)
-  quietSelfUntil = Date.now() + 8000
-  try {
-    const res = await post('/ask', { everyone: everyone || undefined, peers: everyone ? undefined : peers, question, context: askctx.value.trim() || undefined, category: askcat.value.trim() || undefined, answers: mode ? mode.value : 'all', no_answer_needed: asknote.checked || undefined })
-    if (!res.ok) throw new Error(await refusal(res, ASK_ERROR, '\uC9C8\uBB38\uC744 \uBCF4\uB0BC \uC218 \uC5C6\uC2B5\uB2C8\uB2E4'))
-    const done = await res.json()
-    const to = done.to.map(t => t.name).join(', '), failed = done.failed || []
-    askq.value = ''
-    askctx.value = ''
-    asknote.checked = false
-    put(said, to + '\uC5D0\uAC8C \uC9C8\uBB38\uC744 \uBCF4\uB0C8\uC2B5\uB2C8\uB2E4.')
-    // \uBCF4\uB0B4\uC9C0 \uBABB\uD55C \uACF3\uC774 \uC788\uC73C\uBA74 \uCC3D\uC744 \uB2EB\uC9C0 \uC54A\uACE0 \uC54C\uB9B0\uB2E4. \uBCF4\uB0B8 \uACF3\uC758 \uB300\uD654\uB294 \uB4A4\uC5D0\uC11C \uC5F4\uC5B4 \uB454\uB2E4.
-    if (failed.length) say(askinfo, to + '\uC5D0\uAC8C \uBCF4\uB0C8\uC2B5\uB2C8\uB2E4. \uBCF4\uB0B4\uC9C0 \uBABB\uD55C \uACF3: ' + failed.map(f => f.name + ' (' + f.error + ')').join(', '), true)
-    else askbox.close()
-    showRoom(done.room)
-  } catch (e) {
-    say(askinfo, e instanceof TypeError ? UNREACHED : e.message, true)
-    quietSelfUntil = 0
-  } finally {
-    asksend.disabled = false
-  }
-}
 // \uBCF4\uB0B8 \uC9C8\uBB38\uC758 \uB300\uD654\uB97C \uC5F0\uB2E4. \uC544\uC9C1 \uD654\uBA74\uC5D0 \uC624\uC9C0 \uC54A\uC558\uC73C\uBA74 \uC624\uB294 \uB300\uB85C \uC5F0\uB2E4. \uACE0\uB978 \uC138\uC158\uC774\uB098 \uBD84\uB958\uAC00 \uADF8 \uB300\uD654\uB97C \uAC00\uB9AC\uBA74 \uD480\uACE0 \uC5F0\uB2E4.
 function showRoom(id) {
   const v = cards.get(id)
@@ -31030,20 +30952,18 @@ function showRoom(id) {
   }
   activate(id, true)
 }
-askButton.addEventListener('click', openAsk)
-asksend.addEventListener('click', sendAsk)
-byId('askclose').addEventListener('click', () => askbox.close())
-askbox.addEventListener('click', e => {
-  if (e.target === askbox) askbox.close()
-})
 
-// \uB300\uD654\uCC3D \uC544\uB798 \uC785\uB825 \uCE78(2026-12-03, \uC0AC\uB78C\uC774 \uC815\uD568: \u300C\uD574\uB2F9 \uB300\uD654\uCC3D\uC5D0 \uC0AC\uB78C\uC774 \uC9C8\uBB38 \uD55C\uB2E4\uB354\uC9C0 \uC0C8\uB85C\uC6B4 \uC9C8\uBB38\uC744 \uC0AC\uB78C\uC774 \uD560\uB54C\u300D, \u300C\uC778\uD48B\uCC3D\uC774 \uC5C6\uC796\uC544\u300D).
-// \uC0C1\uB300\uAC00 \uBB3C\uC740 \uB300\uD654\uC5D0\uC11C\uB294 \u300C\uB2F5\uD558\uAE30\u300D\uAC00 \uBA3C\uC800\uB2E4(\uC0C1\uB300\uC5D0\uAC8C \u300C\uC0AC\uB78C\uC774 \uC815\uD568\u300D\uC73C\uB85C \uAC04\uB2E4). \u300C\uB418\uBB3B\uAE30\u300D\uC640 \u300C\uC774 \uB300\uD654\uC5D0 \uC774\uC5B4\uC11C\u300D\uB294 \uAC19\uC740 \uB300\uD654\uC5D0 \uBB3B\uACE0
-// (\uC0C1\uB300 \uD654\uBA74\uC5D0 \u300C\uC0AC\uB78C\uC774 \uC9C1\uC811 \uBB3C\uC74C\u300D), \u300C\uC0C8 \uB300\uD654\uB85C\u300D\uB294 \uAC19\uC740 \uC0C1\uB300\uC5D0\uAC8C \uC0C8 \uB300\uD654\uB97C \uC5F0\uB2E4. \uB05D\uB09C \uB300\uD654(\uB9C8\uAC10, \uD569\uC758)\uC5D0\uB294 \u300C\uC0C8 \uB300\uD654\uB85C\u300D\uB9CC \uB41C\uB2E4.
-// \uB0B4 AI\uAC00 \uB118\uAE34 \uACB0\uC815\uC774 \uB5A0 \uC788\uC73C\uBA74 \uCE78\uC744 \uD55C \uC904\uB85C \uC811\uC5B4 \uB454\uB2E4. \uB2F5\uC740 \uADF8 \uACB0\uC815 \uC0C1\uC790\uB85C \uBCF4\uB0B4\uACE0, \uD3BC\uCE58\uBA74 \uB418\uBB3B\uAE30\uC640 \uC0C8 \uB300\uD654\uB9CC \uB41C\uB2E4.
+// \uB300\uD654\uCC3D \uC544\uB798 \uC785\uB825 \uCE78\uACFC \u300C\uC0C8 \uB300\uD654\u300D \uCE74\uB4DC(2026-12-03, \uC0AC\uB78C\uC774 \uC815\uD568: \u300C\uD574\uB2F9 \uB300\uD654\uCC3D\uC5D0 \uC0AC\uB78C\uC774 \uC9C8\uBB38 \uD55C\uB2E4\uB354\uC9C0 \uC0C8\uB85C\uC6B4 \uC9C8\uBB38\uC744 \uC0AC\uB78C\uC774 \uD560\uB54C\u300D,
+// \u300C\uC778\uD48B\uCC3D\uC774 \uC5C6\uC796\uC544\u300D, \u300C\uC0C8 \uB300\uD654\uB294 \uC5B4\uCF00 \uC5EC\uB294\uB370?!\u300D, \u300C\uBAA8\uB2EC \uC4F0\uC9C0\uB9D0\uACE0\u300D).
+// \uC5F4\uB9B0 \uB300\uD654\uC758 \uC785\uB825 \uCE78\uC740 \uADF8 \uB300\uD654 \uC548\uC758 \uC77C\uB9CC \uD55C\uB2E4. \uC0C1\uB300\uAC00 \uBB3C\uC740 \uAC83\uC774 \uB2F5\uC744 \uAE30\uB2E4\uB9AC\uBA74 \u300C\uB2F5\uD558\uAE30\u300D(\uC0C1\uB300\uC5D0\uAC8C \u300C\uC0AC\uB78C\uC774 \uC815\uD568\u300D)\uAC00 \uBA3C\uC800\uACE0 \u300C\uB418\uBB3B\uAE30\u300D\uAC00 \uC606\uC5D0 \uC788\uB2E4.
+// \uADF8 \uBC16\uC758 \uC5F4\uB9B0 \uB300\uD654\uB294 \u300C\uC774 \uB300\uD654\uC5D0 \uC774\uC5B4\uC11C\u300D \uBB3B\uB294\uB2E4(\uC0C1\uB300 \uD654\uBA74\uC5D0 \u300C\uC0AC\uB78C\uC774 \uC9C1\uC811 \uBB3C\uC74C\u300D). \uB05D\uB09C \uB300\uD654(\uB9C8\uAC10, \uD569\uC758)\uC5D0\uB294 \uC4F0\uC9C0 \uC54A\uB294\uB2E4.
+// \uC0C8 \uB300\uD654\uB294 \uD55C \uAC00\uC9C0 \uCE74\uB4DC\uB85C \uC5F0\uB2E4: \uB300\uD654 \uBAA9\uB85D \uB9E8 \uC704\uC758 \u300C+ \uC0C8 \uB300\uD654\u300D, \uB610\uB294 \uC785\uB825 \uCE78 \uC606\uC758 \u300C+ \uC774 \uC0C1\uB300\uC640 \uC0C8 \uB300\uD654\u300D. \uB458 \uB2E4 \uC624\uB978\uCABD \uB300\uD654 \uC790\uB9AC\uC5D0 \uC5F0\uB2E4.
+// \uB0B4 AI\uAC00 \uB118\uAE34 \uACB0\uC815\uC774 \uB5A0 \uC788\uC73C\uBA74 \uC785\uB825 \uCE78\uC744 \uD55C \uC904\uB85C \uC811\uC5B4 \uB454\uB2E4. \uB2F5\uC740 \uADF8 \uACB0\uC815 \uC0C1\uC790\uB85C \uBCF4\uB0B4\uACE0, \uD3BC\uCE58\uBA74 \uB418\uBB3B\uAE30\uB9CC \uB41C\uB2E4.
 // \uC0C1\uB300 AI\uAC00 \uAEBC\uC84C\uAC70\uB098 \uB2E4\uC2DC \uBD99\uB294 \uC911\uC774\uC5B4\uB3C4 \uBCF4\uB0B8\uB2E4(\uADF8 PC\uAC00 \uBC1B\uC544 \uB450\uAC70\uB098, \uBD99\uB294 \uB300\uB85C \uAC04\uB2E4). \uB9C9\uB294 \uAC83\uC740 \uBE0C\uB9BF\uC9C0\uAC00 \uB2EB\uD614\uC744 \uB54C\uC640 \uC0C1\uB300\uC640\uC758 \uC5F0\uACB0\uC774 \uB05D\uB0AC\uC744 \uB54C\uBFD0\uC774\uB2E4.
 // \uD55C\uAE00\uC744 \uC870\uD569\uD558\uB294 \uC911\uC758 Enter \uB294 \uBCF4\uB0B4\uC9C0 \uC54A\uB294\uB2E4. \uC190\uAC00\uB77D\uC73C\uB85C\uB9CC \uC4F0\uB294 \uAE30\uAE30\uC5D0\uC11C\uB294 Enter \uAC00 \uC904\uBC14\uAFC8\uC774\uACE0 \uB2E8\uCD94\uB85C \uBCF4\uB0B8\uB2E4. Ctrl/Cmd+Enter \uB294 \uC5B4\uB514\uC11C\uB098 \uBCF4\uB0B8\uB2E4.
-const MODE_LABEL = { answer: '\uB2F5\uD558\uAE30', ask: '\uC774 \uB300\uD654\uC5D0 \uC774\uC5B4\uC11C', back: '\uB418\uBB3B\uAE30', fresh: '\uC0C8 \uB300\uD654\uB85C' }
+const NEW = ':new'
+const MODE_LABEL = { answer: '\uB2F5\uD558\uAE30', ask: '\uC774 \uB300\uD654\uC5D0 \uC774\uC5B4\uC11C', back: '\uB418\uBB3B\uAE30', fresh: '\uC0C8 \uB300\uD654' }
+const ANSWER_LABEL = { all: '\uBAA8\uB450\uC5D0\uAC8C \uB2F5 \uBC1B\uAE30', one: '\uD55C \uBA85\uB9CC \uB2F5\uD558\uBA74 \uB05D' }
 const touchOnly = matchMedia('(hover: none) and (pointer: coarse)')
 const growsBySelf = !!(window.CSS && CSS.supports && CSS.supports('field-sizing', 'content'))
 const SAY_ERROR = {
@@ -31052,27 +30972,33 @@ const SAY_ERROR = {
   empty: '\uBCF4\uB0BC \uAE00\uC744 \uC4F0\uC138\uC694.',
   too_long: '\uAE00\uC774 \uB108\uBB34 \uAE41\uB2C8\uB2E4. 2\uB9CC \uC790\uAE4C\uC9C0 \uBCF4\uB0BC \uC218 \uC788\uC2B5\uB2C8\uB2E4.',
   too_many_requests: '\uBC29\uAE08 \uBCF4\uB0C8\uC2B5\uB2C8\uB2E4. \uC7A0\uC2DC \uB4A4\uC5D0 \uB2E4\uC2DC \uBCF4\uB0B4\uC138\uC694.',
-  finished: '\uC774 \uB300\uD654\uB294 \uB05D\uB0AC\uC2B5\uB2C8\uB2E4. \u300C\uC0C8 \uB300\uD654\uB85C\u300D \uBCF4\uB0B4\uC138\uC694.',
+  finished: '\uC774 \uB300\uD654\uB294 \uB05D\uB0AC\uC2B5\uB2C8\uB2E4. \u300C+ \uC774 \uC0C1\uB300\uC640 \uC0C8 \uB300\uD654\u300D\uB85C \uBB3C\uC73C\uC138\uC694.',
   gone: '\uC774 \uB300\uD654\uAC00 \uC138\uC158\uC5D0 \uC5C6\uC2B5\uB2C8\uB2E4.',
   decide_pending: '\uB2F5\uC740 \uC704 \u300C\uB0B4 \uACB0\uC815\uC774 \uD544\uC694\uD569\uB2C8\uB2E4\u300D \uC0C1\uC790\uC5D0\uC11C \uBCF4\uB0C5\uB2C8\uB2E4.',
   bad_request: '\uBC1B\uB294 \uCABD\uC744 \uACE0\uB974\uC138\uC694.',
 }
-const DONE_LABEL = { closed: '\uB9C8\uAC10\uB428', agreed: '\uD569\uC758\uB428' }
+const DONE_LABEL = { closed: '\uB9C8\uAC10\uB410\uC2B5\uB2C8\uB2E4', agreed: '\uD569\uC758\uB85C \uB05D\uB0AC\uC2B5\uB2C8\uB2E4' }
+const BRIDGE_SHUT = '\uBE0C\uB9BF\uC9C0\uAC00 \uB2EB\uD600 \uC788\uC5B4\uC11C \uBCF4\uB0BC \uC218 \uC5C6\uC2B5\uB2C8\uB2E4. AI\uC5D0\uAC8C \u300C\uBE0C\uB9BF\uC9C0 \uC5F4\uC5B4\uC918\u300D\uB77C\uACE0 \uD558\uC138\uC694.'
 function grow(t) {
   if (growsBySelf) return
   t.style.height = 'auto'
   t.style.height = Math.min(t.scrollHeight + 2, 240) + 'px'
 }
-function makeCompose() {
-  const root = el('div', 'compose'), bar = el('div', 'cbar'), fold = el('button', 'cfold', '\uACB0\uC815 \uC804\uC5D0 \uC0C1\uB300\uC5D0\uAC8C \uBA3C\uC800 \uBB3B\uAE30 \xB7 \uC0C8 \uB300\uD654 \uC5F4\uAE30')
+// fresh: \u300C\uC0C8 \uB300\uD654\u300D \uCE74\uB4DC\uC758 \uCE78\uC774\uB2E4. \uBC1B\uB294 \uCABD, \uB2F5 \uBC29\uC2DD, \uBC30\uACBD \xB7 \uBD84\uB958 \xB7 \uC54C\uB9BC\uC774 \uC788\uB2E4.
+function makeCompose(fresh) {
+  const root = el('div', 'compose'), bar = el('div', 'cbar'), fold = el('button', 'cfold', '\uACB0\uC815 \uC804\uC5D0 \uC0C1\uB300\uC5D0\uAC8C \uBA3C\uC800 \uBB3B\uAE30')
   fold.type = 'button'
   bar.append(fold, el('span', '', '\uB2F5\uC740 \uC704 \uACB0\uC815 \uC0C1\uC790\uC5D0\uC11C \uBCF4\uB0C5\uB2C8\uB2E4.'))
-  const body = el('div', 'cbody'), top = el('div', 'ctop'), modes = el('div', 'ctop'), note = el('span', 'cnote'), to = el('div', 'cto')
+  const body = el('div', 'cbody'), top = el('div', 'ctop'), modes = el('div', 'ctop'), note = el('span', 'cnote'), newBtn = el('button', 'cnew'), to = el('div', 'cto')
+  newBtn.type = 'button'
   modes.setAttribute('role', 'group')
   modes.setAttribute('aria-label', '\uBCF4\uB0B4\uB294 \uBC29\uC2DD')
-  top.append(modes, note)
+  top.append(modes, note, newBtn)
   to.setAttribute('role', 'group')
   to.setAttribute('aria-label', '\uBC1B\uB294 \uCABD')
+  const ans = el('div', 'ctop cans')
+  ans.setAttribute('role', 'group')
+  ans.setAttribute('aria-label', '\uC5EC\uB7FF\uC5D0\uAC8C \uBB3C\uC744 \uB54C')
   const row = el('div', 'crow'), text = el('textarea', 'ctext'), send = el('button', 'chip main csend', '\uBCF4\uB0B4\uAE30')
   text.rows = 2
   text.maxLength = 20000
@@ -31087,23 +31013,37 @@ function makeCompose() {
   const catField = el('label', 'field'), cat = el('input', 'txt')
   cat.maxLength = 30
   cat.autocomplete = 'off'
-  cat.setAttribute('list', 'askcats')
+  cat.setAttribute('list', 'knowncats')
   catField.append(el('span', '', '\uBD84\uB958 (\uC608: \uBC30\uD3EC \xB7 \uBCF4\uC548)'), cat)
   const noteField = el('label', 'field check'), notice = el('input')
   notice.type = 'checkbox'
   noteField.append(notice, el('span', '', '\uB2F5\uC774 \uD544\uC694 \uC5C6\uB294 \uC54C\uB9BC\uC73C\uB85C \uBCF4\uB0B4\uAE30'))
   grid.append(ctxField, catField, noteField)
   more.append(grid)
+  more.hidden = !fresh
   const foot = el('div', 'cfoot'), info = el('span', 'cinfo'), keys = el('span', 'ckeys')
   info.setAttribute('role', 'status')
   foot.append(info, keys)
-  body.append(top, to, row, more, foot)
+  body.append(top, to, ans, row, more, foot)
   root.append(bar, body)
-  const c = { root, bar, fold, body, modes, note, to, text, send, more, ctx, cat, notice, info, keys, mode: '', options: [], unfolded: false, picked: new Set(), touched: false, again: null, target: null, fixedCat: '' }
+  const c = { root, bar, fold, body, top, modes, note, newBtn, to, ans, row, text, send, more, ctx, cat, notice, info, keys, fresh, mode: fresh ? 'fresh' : '', options: fresh ? ['fresh'] : [], answers: 'all', unfolded: false, picked: new Set(), touched: false, again: null, onNew: null, target: null, fixedCat: '', lastFilter: '' }
+  for (const key of ['all', 'one']) {
+    const b = el('button', 'cmode', ANSWER_LABEL[key])
+    b.type = 'button'
+    b.dataset.key = key
+    b.addEventListener('click', () => {
+      c.answers = key
+      if (c.again) c.again()
+    })
+    ans.append(b)
+  }
   fold.addEventListener('click', () => {
     c.unfolded = true
     if (c.again) c.again()
     text.focus()
+  })
+  newBtn.addEventListener('click', () => {
+    if (c.onNew) c.onNew()
   })
   text.addEventListener('input', () => grow(text))
   text.addEventListener('keydown', e => {
@@ -31122,7 +31062,7 @@ function peerAsked(c) {
   const m = lastTurn(c)
   return !!m && m.from === 'peer' && m.kind === 'question' && !m.noAnswer
 }
-// \uBC29\uC2DD \uB2E8\uCD94\uB4E4. \uBC14\uB014 \uB54C\uB9CC \uB2E4\uC2DC \uB9CC\uB4E0\uB2E4.
+// \uBC29\uC2DD \uB2E8\uCD94\uB4E4. \uBC14\uB014 \uB54C\uB9CC \uB2E4\uC2DC \uB9CC\uB4E0\uB2E4. \uD558\uB098\uBFD0\uC774\uBA74 \uBCF4\uC774\uC9C0 \uC54A\uB294\uB2E4.
 function syncModes(c) {
   const sig = c.options.join('|') + '#' + c.mode
   if (c.modes.dataset.sig === sig) return
@@ -31142,7 +31082,7 @@ function syncModes(c) {
     }),
   )
 }
-// \uBC1B\uB294 \uCABD \uACE0\uB974\uAE30(\uC5EC\uB7FF\uC5D0\uAC8C \uBB3C\uC740 \uBC29, \uADF8\uB9AC\uACE0 \uB300\uD654\uAC00 \uC5C6\uC744 \uB54C). \uC678\uBD80 \uC138\uC158\uC740 \uD63C\uC790\uB9CC \uACE0\uB978\uB2E4.
+// \uBC1B\uB294 \uCABD \uACE0\uB974\uAE30. \u300C\uBAA8\uB450\u300D\uC640 \uC678\uBD80 \uC138\uC158\uC740 \uD63C\uC790\uB9CC \uACE0\uB978\uB2E4.
 function syncChoices(c, choices, defaults) {
   c.to.hidden = choices.length === 0
   for (const k of [...c.picked]) if (!choices.some(x => x.key === k && !x.disabled)) c.picked.delete(k)
@@ -31156,11 +31096,10 @@ function syncChoices(c, choices, defaults) {
         input.type = 'checkbox'
         input.value = x.key
         input.disabled = x.disabled
-        if (x.outside) input.dataset.outside = '1'
         input.addEventListener('change', () => {
           c.touched = true
           if (input.checked) {
-            for (const y of choices) if (y.key !== x.key && (!!y.outside || !!x.outside)) c.picked.delete(y.key)
+            for (const y of choices) if (y.key !== x.key && (!!y.outside || !!x.outside || !!y.all || !!x.all)) c.picked.delete(y.key)
             c.picked.add(x.key)
           } else c.picked.delete(x.key)
           if (c.again) c.again()
@@ -31184,26 +31123,30 @@ function drawCompose(c, o) {
   const locked = o.locked || ''
   c.bar.hidden = !(o.pending && !c.unfolded) || !!locked
   c.body.hidden = !c.bar.hidden
+  const shut = !!o.finished
+  c.row.hidden = shut
   c.text.disabled = !!locked
   c.send.disabled = !!locked
-  const fresh = c.mode === 'fresh'
-  c.more.hidden = !fresh
-  if (!fresh) c.more.open = false
-  if (fresh && o.category && c.fixedCat !== o.category && !c.cat.value) c.cat.value = o.category
+  c.newBtn.hidden = !o.newLabel
+  put(c.newBtn, o.newLabel || '')
+  c.ans.hidden = !o.many
+  for (const b of c.ans.children) b.setAttribute('aria-pressed', String(b.dataset.key === c.answers))
+  if (c.fresh && o.category && c.fixedCat !== o.category && !c.cat.value) c.cat.value = o.category
   c.fixedCat = o.category || ''
   const n = o.note || { text: '', warn: false }
-  put(c.note, locked ? '' : n.text)
-  c.note.classList.toggle('warn', !!n.warn)
+  put(c.note, locked ? locked : n.text)
+  c.note.classList.toggle('warn', !!n.warn || !!locked)
+  c.top.hidden = c.modes.hidden && !c.note.textContent && c.newBtn.hidden
   const who = o.who || '\uC0C1\uB300'
   const place = locked ? locked
     : c.mode === 'answer' ? who + '\uC5D0\uAC8C \uB2F5\uD558\uAE30 \xB7 \uC0C1\uB300\uC5D0\uAC8C \u300C\uC0AC\uB78C\uC774 \uC815\uD568\u300D\uC73C\uB85C \uAC11\uB2C8\uB2E4'
     : c.mode === 'back' ? who + '\uC5D0\uAC8C \uC774 \uB300\uD654\uB85C \uB418\uBB3B\uAE30'
     : c.mode === 'ask' ? who + '\uC5D0\uAC8C \uC774 \uB300\uD654\uB85C \uC774\uC5B4 \uBB3B\uAE30'
-    : who + '\uC5D0\uAC8C \uC0C8 \uB300\uD654\uB85C \uBB3B\uAE30'
+    : who + '\uC5D0\uAC8C \uBB3C\uC744 \uAC83\uC744 \uC4F0\uC138\uC694'
   if (c.text.placeholder !== place) c.text.placeholder = place
   c.text.setAttribute('aria-label', place)
   put(c.send, c.mode === 'answer' ? '\uB2F5 \uBCF4\uB0B4\uAE30' : '\uBCF4\uB0B4\uAE30')
-  put(c.keys, touchOnly.matches || locked ? '' : 'Enter \uBCF4\uB0B4\uAE30 \xB7 Shift+Enter \uC904\uBC14\uAFC8')
+  put(c.keys, touchOnly.matches || locked || shut ? '' : 'Enter \uBCF4\uB0B4\uAE30 \xB7 Shift+Enter \uC904\uBC14\uAFC8')
 }
 function syncRoomCompose(v, room, links, me) {
   const c = v.compose, convs = room.convs, group = convs.length > 1
@@ -31216,70 +31159,119 @@ function syncRoomCompose(v, room, links, me) {
   c.options = []
   if (asked && !pending) c.options.push('answer')
   if (live.length) c.options.push(asked || pending ? 'back' : 'ask')
-  if (peers.length) c.options.push('fresh')
-  if (!c.options.includes(c.mode)) c.mode = c.options[0] || 'fresh'
-  const locked = !me.open ? '\uBE0C\uB9BF\uC9C0\uAC00 \uB2EB\uD600 \uC788\uC5B4\uC11C \uBCF4\uB0BC \uC218 \uC5C6\uC2B5\uB2C8\uB2E4. AI\uC5D0\uAC8C \u300C\uBE0C\uB9BF\uC9C0 \uC5F4\uC5B4\uC918\u300D\uB77C\uACE0 \uD558\uC138\uC694.' : !peers.length ? '\uC774 \uC0C1\uB300\uC640\uC758 \uC5F0\uACB0\uC774 \uB05D\uB0AC\uC2B5\uB2C8\uB2E4. \uB2E4\uC2DC \uC774\uC73C\uB824\uBA74 \uC0C8 \uC811\uADFC\uD0A4\uAC00 \uC788\uC5B4\uC57C \uD569\uB2C8\uB2E4.' : ''
-  const fresh = c.mode === 'fresh'
-  if (group) {
-    const choices = fresh
-      ? peers.map(k => {
-          const l = linkOf(k)
-          return { key: k, name: l.name + (l.outside ? ' (\uC678\uBD80)' : ''), sub: LINK_STATE[l.state] || l.state, disabled: false, outside: !!l.outside }
-        })
-      : convs.map(one => {
-          const l = linkOf(one.peer)
-          return { key: one.id, name: nameOf(one), sub: done(one) ? DONE_LABEL[one.status] : !l ? '\uC5F0\uACB0 \uB05D\uB0A8' : LINK_STATE[l.state] || l.state, disabled: done(one) || !l, outside: !!one.outside }
-        })
+  if (!c.options.includes(c.mode)) c.mode = c.options[0] || ''
+  const locked = !me.open ? BRIDGE_SHUT : !peers.length ? '\uC774 \uC0C1\uB300\uC640\uC758 \uC5F0\uACB0\uC774 \uB05D\uB0AC\uC2B5\uB2C8\uB2E4. \uB2E4\uC2DC \uC774\uC73C\uB824\uBA74 \uC0C8 \uC811\uADFC\uD0A4\uAC00 \uC788\uC5B4\uC57C \uD569\uB2C8\uB2E4.' : ''
+  if (group && live.length) {
+    const choices = convs.map(one => {
+      const l = linkOf(one.peer)
+      return { key: one.id, name: nameOf(one), sub: done(one) ? (one.status === 'agreed' ? '\uD569\uC758\uB428' : '\uB9C8\uAC10\uB428') : !l ? '\uC5F0\uACB0 \uB05D\uB0A8' : LINK_STATE[l.state] || l.state, disabled: done(one) || !l, outside: !!one.outside }
+    })
     syncChoices(c, choices, choices.filter(x => !x.disabled).map(x => x.key))
   } else syncChoices(c, [], [])
-  const picked = group ? [...c.picked] : fresh ? peers : live.map(one => one.id)
-  c.target = fresh ? { peers: picked } : { threads: picked }
-  const targetLinks = fresh ? picked.map(linkOf).filter(Boolean) : picked.map(id => linkOf((convs.find(one => one.id === id) || {}).peer)).filter(Boolean)
-  const who = group ? (picked.length ? (fresh ? targetLinks.map(l => l.name) : convs.filter(one => picked.includes(one.id)).map(nameOf)).join(', ') : '\uACE0\uB978 \uCABD') : nameOf(convs[0])
-  let note = linkNote(targetLinks)
-  if (!note.text && !group && done(convs[0])) note = { text: '\uC774 \uB300\uD654\uB294 ' + DONE_LABEL[convs[0].status] + '. \uAC19\uC740 \uC0C1\uB300\uC5D0\uAC8C \uC0C8 \uB300\uD654\uB85C \uBB3B\uC2B5\uB2C8\uB2E4.', warn: false }
+  const picked = group ? [...c.picked] : live.map(one => one.id)
+  c.target = { threads: picked }
+  const targetLinks = picked.map(id => linkOf((convs.find(one => one.id === id) || {}).peer)).filter(Boolean)
+  const who = group ? (picked.length ? convs.filter(one => picked.includes(one.id)).map(nameOf).join(', ') : '\uACE0\uB978 \uCABD') : nameOf(convs[0])
+  const finished = !live.length && !locked
+  const note = finished
+    ? { text: group ? '\uC774 \uBC29\uC758 \uB300\uD654\uB294 \uBAA8\uB450 \uB05D\uB0AC\uC2B5\uB2C8\uB2E4. \uB354 \uBB3C\uC73C\uB824\uBA74 \uC0C8 \uB300\uD654\uB97C \uC5EC\uC138\uC694.' : '\uC774 \uB300\uD654\uB294 ' + (DONE_LABEL[convs[0].status] || '\uB05D\uB0AC\uC2B5\uB2C8\uB2E4') + '. \uB354 \uBB3C\uC73C\uB824\uBA74 \uC0C8 \uB300\uD654\uB97C \uC5EC\uC138\uC694.', warn: false }
+    : linkNote(targetLinks)
+  c.onNew = () => openNew(true, { peers, category: convs[0].category || '' })
   c.again = () => syncRoomCompose(v, room, (lastData && lastData.links) || links, (lastData && lastData.me) || me)
-  drawCompose(c, { locked, pending, who, note, category: convs[0].category || '' })
+  drawCompose(c, { locked, pending, who, note, finished, newLabel: peers.length && me.open ? (group ? '+ \uC774 \uC0AC\uB78C\uB4E4\uACFC \uC0C8 \uB300\uD654' : '+ \uC774 \uC0C1\uB300\uC640 \uC0C8 \uB300\uD654') : '' })
 }
-// \uBCF4\uC774\uB294 \uB300\uD654\uAC00 \uC5C6\uC744 \uB54C \uBC14\uB85C \uBB3B\uB294 \uCE78. \uC5F0\uACB0 \uADF8\uB9BC\uC774\uB098 \uC138\uC158 \uC774\uB984\uD45C\uB85C \uACE0\uB978 \uC0C1\uB300\uAC00 \uBBF8\uB9AC \uACE8\uB77C\uC838 \uC788\uB2E4.
-let startCompose = null
-function syncStart(show, byPerson) {
-  const box = byId('start'), links = (lastData && lastData.links) || [], me = (lastData && lastData.me) || { open: false }
-  box.hidden = !show || links.length === 0
-  if (box.hidden) return
-  if (!startCompose) {
-    startCompose = makeCompose()
-    box.append(el('div', 'stitle', '\uC0C8 \uB300\uD654 \uC2DC\uC791'), startCompose.root)
+// \u300C\uC0C8 \uB300\uD654\u300D \uCE74\uB4DC. \uC624\uB978\uCABD \uB300\uD654 \uC790\uB9AC\uC5D0 \uC5F4\uB9B0\uB2E4. \uC138\uC158 \uC774\uB984\uD45C\uB098 \uC5F0\uACB0 \uADF8\uB9BC\uC73C\uB85C \uACE0\uB978 \uC138\uC158\uC774 \uBBF8\uB9AC \uACE8\uB77C\uC838 \uC788\uB2E4.
+const newButton = byId('newconv'), newWrap = byId('newwrap'), newLabel = byId('newlabel'), rnone = byId('rnone')
+let newCompose = null
+function openNew(focus, preset) {
+  if (!newCompose) {
+    newCompose = makeCompose(true)
+    byId('newbox').append(newCompose.root)
   }
-  const c = startCompose
-  c.options = ['fresh']
-  c.mode = 'fresh'
-  const choices = links.map(l => ({ key: l.key, name: l.name + (l.outside ? ' (\uC678\uBD80)' : ''), sub: (l.outside ? '\uC678\uBD80 \xB7 ' : '') + (LINK_STATE[l.state] || l.state), disabled: false, outside: !!l.outside }))
-  if (filter && links.some(l => l.key === filter) && !c.picked.has(filter)) {
-    c.picked.clear()
-    c.picked.add(filter)
+  const c = newCompose
+  // \uC55E\uC11C \uBCF4\uB0B8 \uACB0\uACFC \uBB38\uAD6C\uB294 \uC0C8\uB85C \uC5F4 \uB54C \uC9C0\uC6B4\uB2E4.
+  if (newWrap.hidden) say(c.info, '', false)
+  if (preset) {
+    c.picked = new Set(preset.peers)
     c.touched = true
+    c.lastFilter = filter
+    c.cat.value = preset.category || ''
+  }
+  active = NEW
+  for (const v of cards.values()) {
+    v.item.setAttribute('aria-current', 'false')
+    if (!v.wrap.hidden) v.wrap.hidden = true
+  }
+  newWrap.hidden = false
+  newButton.setAttribute('aria-current', 'true')
+  syncNew()
+  if (focus) {
+    c.text.focus()
+    const top = newWrap.getBoundingClientRect().top
+    if (top < 60 || top > innerHeight - 160) scrollBy({ top: top - 76, behavior: moving() ? 'smooth' : 'auto' })
+  }
+}
+function closeNew() {
+  if (newWrap.hidden) return
+  newWrap.hidden = true
+  newButton.setAttribute('aria-current', 'false')
+}
+function syncNew() {
+  const c = newCompose
+  if (!c || newWrap.hidden) return
+  const links = (lastData && lastData.links) || [], me = (lastData && lastData.me) || { open: false }
+  const own = links.filter(l => !l.outside)
+  const choices = [{ key: ':all', name: '\uBAA8\uB450', sub: own.length ? '\uB3D9\uB8CC ' + own.length + '\uBA85 \xB7 \uC678\uBD80 \uC138\uC158\uC740 \uBE60\uC9D0' : '\uB3D9\uB8CC \uC138\uC158 \uC5C6\uC74C', disabled: own.length < 2, all: true }].concat(
+    links.map(l => ({ key: l.key, name: l.name + (l.outside ? ' (\uC678\uBD80)' : ''), sub: (l.outside ? '\uC678\uBD80 \xB7 ' : '') + (LINK_STATE[l.state] || l.state), disabled: false, outside: !!l.outside })),
+  )
+  // \uC138\uC158\uC744 \uACE8\uB77C \uBCF4\uB294 \uC911\uC774\uBA74 \uADF8 \uC138\uC158\uC744 \uBC1B\uB294 \uCABD\uC73C\uB85C \uBBF8\uB9AC \uACE0\uB978\uB2E4.
+  if (filter !== c.lastFilter) {
+    c.lastFilter = filter
+    if (filter && links.some(l => l.key === filter)) {
+      c.picked = new Set([filter])
+      c.touched = true
+    }
   }
   syncChoices(c, choices, links.length === 1 ? [links[0].key] : [])
-  const picked = [...c.picked], targetLinks = picked.map(k => links.find(l => l.key === k)).filter(Boolean)
-  c.target = { peers: picked }
-  c.again = () => syncStart(true, false)
-  drawCompose(c, { locked: me.open ? '' : '\uBE0C\uB9BF\uC9C0\uAC00 \uB2EB\uD600 \uC788\uC5B4\uC11C \uBCF4\uB0BC \uC218 \uC5C6\uC2B5\uB2C8\uB2E4. AI\uC5D0\uAC8C \u300C\uBE0C\uB9BF\uC9C0 \uC5F4\uC5B4\uC918\u300D\uB77C\uACE0 \uD558\uC138\uC694.', pending: false, who: targetLinks.length ? targetLinks.map(l => l.name).join(', ') : '\uACE0\uB978 \uCABD', note: linkNote(targetLinks), category: catFilter && catFilter !== ':none' ? catFilter : '' })
-  if (byPerson) c.text.focus()
+  const picked = [...c.picked], everyone = picked.includes(':all')
+  const peers = picked.filter(k => k !== ':all'), targetLinks = everyone ? own : peers.map(k => links.find(l => l.key === k)).filter(Boolean)
+  c.target = { peers, everyone }
+  c.again = () => syncNew()
+  drawCompose(c, {
+    locked: !me.open ? BRIDGE_SHUT : !links.length ? '\uC5F0\uACB0\uB41C \uC138\uC158\uC774 \uC5C6\uC2B5\uB2C8\uB2E4. \u300C\uC811\uADFC\uD0A4 \uBC1C\uAE09\u300D\uC73C\uB85C \uB3D9\uB8CC\uB97C \uCD08\uB300\uD558\uC138\uC694.' : '',
+    who: everyone ? '\uBAA8\uB450' : targetLinks.length ? targetLinks.map(l => l.name).join(', ') : '\uACE0\uB978 \uCABD',
+    note: linkNote(targetLinks),
+    many: everyone || peers.length > 1,
+    category: catFilter && catFilter !== ':none' ? catFilter : '',
+  })
+  // \uBD84\uB958 \uCE78\uC5D0 \uC774\uBBF8 \uC4F4 \uBD84\uB958\uB97C \uACE0\uB97C \uC218 \uC788\uAC8C \uD55C\uB2E4.
+  const known = [...new Set(((lastData && lastData.conversations) || []).map(one => one.category).filter(Boolean))]
+  const list = byId('knowncats'), sig = known.join('|')
+  if (list.dataset.sig !== sig) {
+    list.dataset.sig = sig
+    list.replaceChildren(
+      ...known.map(k => {
+        const o = el('option')
+        o.value = k
+        return o
+      }),
+    )
+  }
 }
+newButton.addEventListener('click', () => openNew(true))
 async function sendCompose(c) {
   if (c.send.disabled) return
   const text = c.text.value.trim()
   if (!text) return say(c.info, SAY_ERROR.empty, true)
   // \uBCF4\uB0B4\uB294 \uB3D9\uC548 \uD654\uBA74\uC774 \uB2E4\uC2DC \uADF8\uB824\uC838 \uBC29\uC2DD\uC774 \uBC14\uB00C\uC5B4\uB3C4, \uBCF4\uB0B8 \uB54C\uC758 \uBC29\uC2DD\uC73C\uB85C \uC54C\uB9B0\uB2E4.
   const t = c.target || {}, mode = c.mode, fresh = mode === 'fresh'
-  if (fresh ? !(t.peers && t.peers.length) : !(t.threads && t.threads.length)) return say(c.info, SAY_ERROR.bad_request, true)
+  if (fresh ? !(t.everyone || (t.peers && t.peers.length)) : !(t.threads && t.threads.length)) return say(c.info, SAY_ERROR.bad_request, true)
   c.send.disabled = true
   say(c.info, '\uBCF4\uB0B4\uB294 \uC911\u2026', false)
   quietSelfUntil = Date.now() + 8000
   try {
     const res = fresh
-      ? await post('/ask', { peers: t.peers, question: text, context: c.ctx.value.trim() || undefined, category: c.cat.value.trim() || undefined, answers: 'all', no_answer_needed: c.notice.checked || undefined })
+      ? await post('/ask', { everyone: t.everyone || undefined, peers: t.everyone ? undefined : t.peers, question: text, context: c.ctx.value.trim() || undefined, category: c.cat.value.trim() || undefined, answers: c.answers, no_answer_needed: c.notice.checked || undefined })
       : await post('/say', { threads: t.threads, kind: mode === 'answer' ? 'answer' : 'question', text })
     if (!res.ok) throw new Error(await refusal(res, SAY_ERROR, '\uBCF4\uB0BC \uC218 \uC5C6\uC2B5\uB2C8\uB2E4'))
     const done = await res.json(), failed = done.failed || []
@@ -31289,9 +31281,13 @@ async function sendCompose(c) {
     c.notice.checked = false
     const went = done.to.map(x => x.name + (x.delivery === 'queued' ? ' (\uBD99\uB294 \uB300\uB85C \uAC10)' : '')).join(', ')
     const what = mode === 'answer' ? '\uB2F5\uC744' : '\uC9C8\uBB38\uC744'
-    say(c.info, went + '\uC5D0\uAC8C ' + what + ' \uBCF4\uB0C8\uC2B5\uB2C8\uB2E4. \uB0B4 AI\uB3C4 \uC54C\uC558\uC2B5\uB2C8\uB2E4.' + (failed.length ? ' \uBCF4\uB0B4\uC9C0 \uBABB\uD55C \uACF3: ' + failed.map(f => f.name + ' (' + f.error + ')').join(', ') : ''), failed.length > 0)
+    const lost = failed.length ? ' \uBCF4\uB0B4\uC9C0 \uBABB\uD55C \uACF3: ' + failed.map(f => f.name + ' (' + f.error + ')').join(', ') : ''
+    say(c.info, went + '\uC5D0\uAC8C ' + what + ' \uBCF4\uB0C8\uC2B5\uB2C8\uB2E4. \uB0B4 AI\uB3C4 \uC54C\uC558\uC2B5\uB2C8\uB2E4.' + lost, failed.length > 0)
     put(said, went + '\uC5D0\uAC8C ' + what + ' \uBCF4\uB0C8\uC2B5\uB2C8\uB2E4.')
-    if (fresh) showRoom(done.room)
+    if (fresh) {
+      flash(went + '\uC5D0\uAC8C ' + what + ' \uBCF4\uB0C8\uC2B5\uB2C8\uB2E4.' + lost)
+      showRoom(done.room)
+    }
   } catch (e) {
     say(c.info, e instanceof TypeError ? UNREACHED : e.message, true)
     quietSelfUntil = 0
