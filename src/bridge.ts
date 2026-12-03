@@ -155,7 +155,7 @@ const BATCH_BYTES = 600 * 1024
 // 이 판이 할 수 있는 것. 인사에 적어 보낸다. 상대가 파일을 받을 줄 아는지 이것으로 안다.
 // refusals: 보낸 것을 상대가 받지 않으면 그 까닭(refused)을 알아듣는다.
 // group: 이미 이어진 상대가 「그룹에 넣었다」고 알리면 받아들인다(0.15 이상 판).
-const CAN = ['files', 'refusals', 'group']
+const CAN = ['files', 'refusals', 'group', 'needs_human']
 
 // 외부용 코드로 들어온 세션 하나가 이쪽에 남길 수 있는 양. 모르는 사람의 세션이므로 한도를 둔다. 한도를 넘으면 받지 않고 까닭을 알려 준다.
 // sessions: 한 브릿지에 이어 두는 외부 세션의 수. conversations: 그 세션이 연 대화의 수. messages: 그 세션이 보낸 글의 수.
@@ -266,6 +266,8 @@ export type ThreadMessage = {
   human?: boolean
   // 사람이 대화 보기 화면에서 직접 쓴 질문(2026-12-03). 질문에만 붙는다.
   byHuman?: boolean
+  // 보낸 쪽이 받는 쪽 사람의 결정을 청한 질문(2026-12-03). 질문에만 붙는다.
+  needsHuman?: boolean
   // 답이 필요 없는 알림으로 보낸 질문(2026-11-16). 받은 쪽은 답하지 않아도 되고, 답해도 된다.
   noAnswer?: boolean
   // 글에 붙여 보내거나 받은 파일.
@@ -297,6 +299,9 @@ export type Thread = {
   // 이쪽 사람이 대화 보기 화면에서 직접 시작한 대화(2026-12-03). 이 PC에만 남고 상대에게는 보내지 않는다.
   // 답이 오면 이쪽 AI가 사람이 물었던 것의 답임을 바로 알게 한다.
   startedByHuman?: boolean
+  // 화면에서 한 방으로 묶어 보이는 키(2026-12-03). 사람이 이 대화에 다른 세션을 끌어오면 원래 방의 키를 둘 다에 적는다.
+  // 이 PC에만 남고 상대에게는 가지 않는다. 그래서 방의 키가 바뀌지 않고, 원래 대화가 방의 맨 앞에 남는다.
+  room?: string
   // 이쪽 사람이 대화 보기 화면에서 정해 보낸 결정. 상대의 새 글이 오면 지운다.
   // 그사이 AI가 같은 결정을 대화 글로 받아 다시 보내려 하면 막는다.
   webDecided?: { text: string; at: string }
@@ -355,6 +360,8 @@ export type BridgeEvent =
       started_by_human?: boolean
       // 이쪽 사람이 대화 보기 화면에서 이 대화에 이어 물은 것의 답이다.
       answers_your_human?: boolean
+      // 상대가 이쪽 사람의 결정을 청한 질문이다. 사실로 답하지 말고 check_with_human 으로 사람에게 넘긴다.
+      needs_human_decision?: boolean
       // 답이 필요 없는 알림이다. 답하지 않아도 되고, 덧붙일 것이 있으면 답해도 된다.
       no_answer_needed?: boolean
       // 그 대화에 붙은 분류.
@@ -385,6 +392,7 @@ export type BridgeEvent =
       context?: string
       category?: string
       no_answer_needed?: boolean
+      needs_human_decision?: boolean
       ask?: string
       answers?: AnswerMode
       to: { name: string; id: string; thread: string; delivery: string; outside?: boolean }[]
@@ -398,7 +406,11 @@ export type BridgeEvent =
       type: 'human_wrote'
       kind: 'question' | 'answer'
       text: string
+      no_answer_needed?: boolean
+      needs_human_decision?: boolean
       to: { name: string; id: string; thread: string; delivery: string; outside?: boolean }[]
+      // 사람이 이 대화에 새로 끌어온 세션. 같은 질문이 그 세션과의 새 대화로 갔다. share history: 지난 대화를 함께 보냈다.
+      invited?: { name: string; id: string; thread: string; delivery: string; share: 'history' | 'from_now' }[]
       failed?: { name: string; id: string; thread: string; error: string }[]
       at: string
     }
@@ -442,6 +454,8 @@ type WireMessage = {
   human?: boolean
   // 사람이 대화 보기 화면에서 직접 쓴 질문. 이 항목을 모르는 옛 판은 그냥 질문으로 받는다.
   byHuman?: boolean
+  // 받는 쪽 사람의 결정을 청한다. 이 항목을 모르는 옛 판(can 에 needs_human 이 없음)에게는 글 앞에 안내를 붙여 보낸다.
+  needsHuman?: boolean
   // 답이 필요 없는 알림. 이 항목을 모르는 옛 판은 그냥 질문으로 받는다.
   noAnswer?: boolean
   // 질문에 붙인 분류. 대화의 첫 글에만 쓴다.
@@ -474,6 +488,19 @@ const NO_ANSWER_TEXT = [
 ]
 // 문장을 끝내는 물음표. 주소 속의 ?id=3 같은 것은 세지 않는다.
 const ASKS = /[?？](?![A-Za-z0-9_%=&-])/
+// 받는 쪽 사람의 결정을 청하는 질문. 이 표시를 모르는 옛 판에게는 글 앞에 안내를 붙여 보낸다(그 판의 AI가 글을 읽고 사람에게 넘기게).
+const NEEDS_HUMAN_NOTE_KO = '[사람 결정 요청] AI가 정하지 말고, 담당 사람에게 물어(check_with_human) 그 결정으로 답해 주세요.' + String.fromCharCode(10, 10)
+const NEEDS_HUMAN_NOTE_EN = '[Human decision requested] Do not decide this yourself: ask your human (check_with_human) and answer with their decision.' + String.fromCharCode(10, 10)
+type QuestionExtra = { byHuman?: boolean; needsHuman?: boolean; room?: string }
+function wireText(peer: Peer, text: string, needsHuman?: boolean) {
+  if (!needsHuman || peer.can?.includes('needs_human')) return text
+  return (KOREAN.test(text) ? NEEDS_HUMAN_NOTE_KO : NEEDS_HUMAN_NOTE_EN) + text
+}
+function withoutNeedsHumanNote(text: string) {
+  for (const note of [NEEDS_HUMAN_NOTE_KO, NEEDS_HUMAN_NOTE_EN]) if (text.startsWith(note)) return text.slice(note.length)
+  return text
+}
+
 export function saysNoAnswer(text: unknown): boolean {
   return typeof text === 'string' && !ASKS.test(text) && NO_ANSWER_TEXT.some(re => re.test(text))
 }
@@ -682,6 +709,8 @@ export const decisionText = (picked: string | undefined, written: string | undef
     : `My human decided: ${picked ?? written}${picked && written ? `\nAdded: ${written}` : ''}`
 // 사람이 화면에서 직접 쓰는 질문과 배경, 결정에 덧붙이는 말의 길이 상한.
 export const MAX_HUMAN_TEXT = 20_000
+// 사람이 대화에 끌어온 세션에게 함께 보내는 지난 대화의 길이. 넘으면 앞을 자른다.
+const HISTORY_MAX = 30_000
 // 합의문을 받아 보여 줬지만 파일로 남기지 못했을 때 AI가 사람에게 전할 말.
 export const AGREEMENT_NOT_SAVED =
   'this agreement was shown but could not be saved as a file on this PC. Tell your human, and keep its text another way if it is needed later'
@@ -1370,9 +1399,10 @@ export class Bridge {
   // 받는 쪽은 이름이 아니라 키로 받는다. 이름은 상대가 정한 글이라 「everyone」 같은 이름으로 다른 세션들을 가리킬 수 있다.
   // everyone: 이쪽 그룹과 동료 모두(외부 세션은 빼고). 외부 세션은 혼자만 고를 수 있다.
   // 한 곳에라도 보냈으면 이쪽 AI에게 asked_by_human 을 알린다. AI는 같은 질문을 다시 보내지 않고, 답이 오면 이어서 맡는다.
-  async askAsHuman(input: { peers?: string[]; everyone?: boolean; question: string; context?: string; category?: string; answers?: AnswerMode; noAnswer?: boolean }) {
+  async askAsHuman(input: { peers?: string[]; everyone?: boolean; question: string; context?: string; category?: string; answers?: AnswerMode; noAnswer?: boolean; needsHuman?: boolean }) {
     if (this.handedOver) throw new Error('this bridge moved to another session on this PC')
     if (!this.isOpen) throw new Error('the bridge is closed')
+    if (input.noAnswer && input.needsHuman) throw new Error('a notice needs no answer, so it cannot also ask for a human decision')
     let peers: Peer[]
     if (input.everyone) {
       const own = [...this.peers.values()].filter(p => !p.outside)
@@ -1388,7 +1418,7 @@ export class Bridge {
       })
     }
     if (peers.length > 1 && peers.some(p => p.outside)) throw new Error('an outside session is asked on its own, not together with other sessions')
-    const result = await this.askPeers(peers, input.question, input.context, input.answers ?? 'all', input.noAnswer === true, input.category, undefined, false, true)
+    const result = await this.askPeers(peers, input.question, input.context, input.answers ?? 'all', input.noAnswer === true, input.category, undefined, false, { byHuman: true, needsHuman: input.needsHuman === true })
     const sent = 'sent' in result ? result.sent : [result]
     const byName = (name: string) => peers.find(p => p.name === name)
     const to = sent.flatMap(r => (r.thread ? [{ name: r.to, id: peerId(this.threads.get(r.thread)!.peer), thread: r.thread, delivery: String(r.delivery), ...(this.threads.get(r.thread)!.outside ? { outside: true } : {}) }] : []))
@@ -1402,6 +1432,7 @@ export class Bridge {
       ...(input.context ? { context: input.context } : {}),
       ...(label ? { category: label } : {}),
       ...(input.noAnswer === true || saysNoAnswer(input.question) ? { no_answer_needed: true } : {}),
+      ...(input.needsHuman ? { needs_human_decision: true } : {}),
       ...(ask ? { ask, answers: input.answers ?? 'all' } : {}),
       to,
       ...(failed.length ? { failed } : {}),
@@ -1416,11 +1447,21 @@ export class Bridge {
   // kind answer: 상대가 물은 것에 사람이 직접 답한다. 사람이 정한 답(human)으로 가서 상대 화면에는 「사람이 정함」으로 보인다.
   // 여럿에게 물은 방은 대화마다 따로 보낸다. 끝난 대화(closed, agreed)에는 쓰지 않는다.
   // AI가 사람에게 결정을 넘긴 대화에는 답을 쓰지 않는다. 답은 그 결정으로 보낸다(decide).
-  async sayAsHuman(input: { threads: string[]; kind: 'question' | 'answer'; text: string }) {
+  // noAnswer: 답이 필요 없는 알림. needsHuman: 받는 쪽 사람의 결정을 청한다. 둘은 함께 고르지 않는다.
+  // invite: 이 방에 다른 세션을 끌어온다(2026-12-03, 사람이 정함: 「기존 대화에서도 사람이 질문할때 다른 사람의 ai를 끌어와서
+  //   지난 대화까지 공유 혹은 지금 대화부터 공유 하는 식으로」). 같은 질문이 그 세션과의 새 대화로 가고, 그 대화는 이 PC에서
+  //   원래 방에 묶인다(room). share history 면 방의 지난 대화를 배경으로 함께 보낸다. 기존 상대에게 가는 이어 묻기에는
+  //   누가 함께하게 됐는지 배경 한 줄을 붙인다(따로 알림 글을 보내면 상대가 「사람에게 확인 중」으로 여긴다).
+  //   외부 세션은 끌어오지 않고, 외부 세션과의 대화에도 끌어오지 않는다. 끝난 방에도 끌어올 수 있다(그때는 새 세션에게만 간다).
+  async sayAsHuman(input: { threads: string[]; kind: 'question' | 'answer'; text: string; noAnswer?: boolean; needsHuman?: boolean; invite?: { room: string; peers: string[]; share: 'history' | 'from_now' } }) {
     if (this.handedOver) throw new Error('this bridge moved to another session on this PC')
     if (!this.isOpen) throw new Error('the bridge is closed')
     const ids = [...new Set(input.threads)]
-    if (ids.length === 0) throw new Error('choose a conversation')
+    if (input.kind === 'answer' && input.invite) throw new Error('an answer goes to one conversation; ask a question to bring other sessions in')
+    if (input.kind === 'answer' && (input.noAnswer || input.needsHuman)) throw new Error('only a question can be a notice or ask for a human decision')
+    if (input.noAnswer && input.needsHuman) throw new Error('a notice needs no answer, so it cannot also ask for a human decision')
+    const invite = input.invite
+    if (ids.length === 0 && !invite) throw new Error('choose a conversation')
     if (input.kind === 'answer' && ids.length > 1) throw new Error('answer one conversation at a time')
     const threads = ids.map(id => {
       const t = this.threads.get(id)
@@ -1430,27 +1471,140 @@ export class Bridge {
     for (const t of threads) this.assertOpen(t)
     if (input.kind === 'answer' && this.asking.has(threads[0]!.id)) throw new HumanDecisionPending()
     this.checkText(input.kind === 'question' ? { question: input.text } : { answer: input.text })
-    const to: { name: string; id: string; thread: string; delivery: string; outside?: boolean }[] = []
-    const failed: { name: string; id: string; thread: string; error: string }[] = []
-    for (const t of threads) {
-      try {
-        to.push(await this.sayIn(t, input.kind, input.text))
-      } catch (e) {
-        failed.push({ name: t.peerName, id: peerId(t.peer), thread: t.id, error: e instanceof Error ? e.message : String(e) })
+    // 끌어올 세션과 함께 보낼 지난 대화는 아무것도 보내기 전에 모두 확인한다.
+    let guests: Peer[] = [], roomThreads: Thread[] = [], history: string | undefined
+    if (invite) {
+      roomThreads = this.roomThreads(invite.room)
+      if (roomThreads.length === 0) throw new Error('no conversation in that room')
+      if (threads.some(t => !roomThreads.includes(t))) throw new Error('write only in the conversations of that room')
+      if (roomThreads.some(t => t.outside)) throw new Error('a conversation with an outside session is not shared with other sessions')
+      const keys = [...new Set(invite.peers)]
+      if (keys.length === 0) throw new Error('choose who to bring in')
+      guests = keys.map(k => {
+        const p = this.peers.get(k)
+        if (!p) throw new Error('a chosen session is no longer connected')
+        return p
+      })
+      if (guests.some(p => p.outside)) throw new Error('an outside session is not brought into a conversation')
+      if (guests.some(p => roomThreads.some(t => t.peer === p.key))) throw new Error('a chosen session is already in this conversation')
+      if (invite.share === 'history') {
+        history = this.transcript(roomThreads)
+        this.checkText({ context: history })
       }
     }
-    if (to.length === 0) throw new Error(failed.map(f => `${f.name}: ${f.error}`).join('; ') || 'nothing was sent')
-    this.emit({ type: 'human_wrote', kind: input.kind, text: input.text, to, ...(failed.length ? { failed } : {}), at: now() })
+    const names = guests.map(p => p.name).join(', ')
+    const ko = KOREAN.test(input.text + names)
+    const joined = !guests.length
+      ? undefined
+      : ko
+        ? `이 질문부터 ${names} 세션도 이 대화에 함께합니다(${invite!.share === 'history' ? '지난 대화를 함께 보냄' : '이 질문부터 함께함'}).`
+        : `From this question on, ${names} ${guests.length > 1 ? 'join' : 'joins'} this conversation (${invite!.share === 'history' ? 'the earlier conversation was shared with them' : 'from this question on'}).`
+    const opts = { noAnswer: input.noAnswer === true, needsHuman: input.needsHuman === true, context: joined }
+    const to: { name: string; id: string; thread: string; delivery: string; outside?: boolean }[] = []
+    const invited: { name: string; id: string; thread: string; delivery: string; share: 'history' | 'from_now' }[] = []
+    const failed: { name: string; id: string; thread: string; error: string }[] = []
+    const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
+    for (const t of threads) {
+      try {
+        to.push(await this.sayIn(t, input.kind, input.text, opts))
+      } catch (e) {
+        failed.push({ name: t.peerName, id: peerId(t.peer), thread: t.id, error: why(e) })
+      }
+    }
+    let room: string | undefined
+    if (invite) {
+      // 방의 키는 그대로 둔다. 원래 대화들에도 같은 키를 적어 끌어온 대화와 한 방에 남게 한다.
+      room = invite.room
+      for (const t of roomThreads) t.room = room
+      const first = roomThreads[0]!
+      const context = history === undefined ? undefined : (ko ? '지난 대화(시간순, 이쪽 사람이 함께 보냄):' : 'Earlier conversation (in order, shared by the human on this side):') + String.fromCharCode(10) + history
+      for (const p of guests) {
+        try {
+          const sent = await this.sendQuestion(p, input.text, context, undefined, opts.noAnswer, first.category, [], { byHuman: true, needsHuman: opts.needsHuman, room })
+          const t = this.threads.get(sent.thread)
+          if (t) {
+            t.humanWrote = { kind: 'question', text: input.text, at: now() }
+            t.humanAsked = true
+          }
+          invited.push({ name: p.name, id: peerId(p.key), thread: sent.thread, delivery: String(sent.delivery), share: invite.share })
+        } catch (e) {
+          failed.push({ name: p.name, id: peerId(p.key), thread: '', error: why(e) })
+        }
+      }
+    }
+    if (to.length === 0 && invited.length === 0) throw new Error(failed.map(f => `${f.name}: ${f.error}`).join('; ') || 'nothing was sent')
+    this.emit({
+      type: 'human_wrote',
+      kind: input.kind,
+      text: input.text,
+      ...(opts.noAnswer ? { no_answer_needed: true } : {}),
+      ...(opts.needsHuman ? { needs_human_decision: true } : {}),
+      to,
+      ...(invited.length ? { invited } : {}),
+      ...(failed.length ? { failed } : {}),
+      at: now(),
+    })
     this.save()
-    return { to, failed }
+    return { to, invited, failed, ...(room ? { room } : {}) }
   }
 
-  private async sayIn(thread: Thread, kind: 'question' | 'answer', text: string) {
+  // 화면이 대화를 한 방으로 묶는 키. page.ts 의 roomsOf 와 같은 규칙이다.
+  private roomKey(t: Thread) {
+    return t.room || (t.ask && t.startedBy === 'me' ? `ask:${t.ask.id}` : t.id)
+  }
+  private roomThreads(room: string) {
+    return [...this.threads.values()].filter(t => this.roomKey(t) === room).sort((a, b) => ((a.messages[0]?.at ?? '') < (b.messages[0]?.at ?? '') ? -1 : 1))
+  }
+
+  // 방의 지난 대화를 시간순 글로 만든다(끌어온 세션에게 함께 보낸다). 여럿에게 한 번에 보낸 같은 글은 한 번만 적는다.
+  // 길면 앞을 잘라 끝의 HISTORY_MAX 자만 보낸다.
+  private transcript(threads: Thread[]) {
+    const ko = KOREAN.test(threads.map(t => t.subject).join(''))
+    const KIND: Record<string, [string, string]> = { question: ['질문', 'question'], answer: ['답', 'answer'], note: ['알림', 'note'], agreement: ['합의문', 'agreement'] }
+    const lines: { at: string; line: string }[] = []
+    const sent = new Map<string, number>()
+    for (const t of threads)
+      for (const m of t.messages) {
+        if (m.kind === 'closed') continue
+        if (m.from === 'me') {
+          const key = `${m.kind}|${m.text}`, at = Date.parse(m.at)
+          const before = sent.get(key)
+          if (before !== undefined && Math.abs(before - at) < 10_000) continue
+          sent.set(key, at)
+        }
+        const who = m.from === 'me' ? `${this.name} → ${t.peerName}` : `${t.peerName} → ${this.name}`
+        const kind = (KIND[m.kind] ?? [m.kind, m.kind])[ko ? 0 : 1]
+        const marks = [m.human ? (ko ? '사람이 정함' : "the human's decision") : '', m.byHuman ? (ko ? '사람이 직접 물음' : 'asked by the human') : ''].filter(Boolean)
+        const files = m.files?.length ? ` [${ko ? '첨부 파일' : 'files'}: ${m.files.map(f => f.name).join(', ')}]` : ''
+        const when = new Date(m.at).toLocaleString('sv-SE', { hour12: false }).slice(0, 16)
+        lines.push({ at: m.at, line: `[${when}] ${who} (${[kind, ...marks].join(', ')}): ${m.text}${files}` })
+      }
+    lines.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
+    const kept: string[] = []
+    let size = 0
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const line = lines[i]!.line
+      if (size + line.length + 1 > HISTORY_MAX) {
+        if (!kept.length) kept.unshift(line.slice(line.length - HISTORY_MAX))
+        break
+      }
+      kept.unshift(line)
+      size += line.length + 1
+    }
+    const cut = lines.length - kept.length
+    const head = cut ? (ko ? `(앞 ${cut}개 글 생략)` : `(${cut} earlier messages left out)`) + String.fromCharCode(10) : ''
+    return head + kept.join(String.fromCharCode(10))
+  }
+
+  private async sayIn(thread: Thread, kind: 'question' | 'answer', text: string, opts: { noAnswer?: boolean; needsHuman?: boolean; context?: string } = {}) {
     const peer = this.peers.get(thread.peer)
     if (!peer) throw new Error(`${thread.peerName} is no longer connected`)
-    if (peer.outside) this.assertOutsideSafe(kind === 'question' ? { question: text } : { answer: text })
-    const mark = kind === 'question' ? { byHuman: true } : { human: true }
-    const msg: WireMessage = { id: randomUUID(), thread: thread.id, kind, text, ...mark, at: now() }
+    if (peer.outside) this.assertOutsideSafe(kind === 'question' ? { question: text, context: opts.context } : { answer: text })
+    const mark =
+      kind === 'question'
+        ? { byHuman: true, ...(opts.noAnswer ? { noAnswer: true } : {}), ...(opts.needsHuman ? { needsHuman: true } : {}), ...(opts.context ? { context: opts.context } : {}) }
+        : { human: true }
+    const msg: WireMessage = { id: randomUUID(), thread: thread.id, kind, text: wireText(peer, text, kind === 'question' && opts.needsHuman), ...mark, at: now() }
     const before = thread.status
     thread.messages.push({ id: msg.id, from: 'me', kind, text, ...mark, at: msg.at })
     // 이쪽 사람에게 결정을 넘긴 중이거나 상대가 자기 사람에게 묻는 중이면 그 상태를 그대로 둔다.
@@ -1473,18 +1627,18 @@ export class Bridge {
   }
 
   // byHuman: 사람이 대화 보기 화면에서 직접 쓴 질문이다(askAsHuman).
-  private async askPeers(peers: Peer[], question: string, context?: string, answers: AnswerMode = 'all', noAnswer = false, category?: string, files?: string[], reviewed = false, byHuman = false) {
+  private async askPeers(peers: Peer[], question: string, context?: string, answers: AnswerMode = 'all', noAnswer = false, category?: string, files?: string[], reviewed = false, extra: QuestionExtra = {}) {
     if (peers.some(p => p.outside)) this.assertOutsideSafe({ question, context, category })
     // 파일은 아무에게도 보내기 전에 모두 확인한다. 받는 사람마다 사본을 따로 둔다(한 사람에게 다 가면 그 사본만 지운다).
     if (files?.length) await this.assertTakesFiles(peers)
     const staged = peers.map(p => this.stage(files, reviewed, !!p.outside))
-    if (peers.length === 1) return this.sendQuestion(peers[0]!, question, context, undefined, noAnswer, category, staged[0], byHuman)
+    if (peers.length === 1) return this.sendQuestion(peers[0]!, question, context, undefined, noAnswer, category, staged[0], extra)
     // 함께 물은 세션의 이름은 서로에게 간다. 외부 세션의 이름은 거기에 넣지 않는다.
     const ask: AskInfo = { id: randomUUID().slice(0, 8), to: peers.filter(p => !p.outside).map(p => p.name), answers }
     const sent = await Promise.all(
       peers.map((peer, i) =>
         // 한 곳이 거절해도 나머지는 보낸다.
-        this.sendQuestion(peer, question, context, ask, noAnswer, category, staged[i], byHuman).catch(e => ({
+        this.sendQuestion(peer, question, context, ask, noAnswer, category, staged[i], extra).catch(e => ({
           thread: undefined,
           to: peer.name,
           delivery: 'refused' as const,
@@ -1495,7 +1649,8 @@ export class Bridge {
     return { ask: ask.id, answers, to: peers.map(p => p.name), sent }
   }
 
-  private async sendQuestion(peer: Peer, question: string, context?: string, ask?: AskInfo, noAnswer = false, category?: string, files: FileNote[] = [], byHuman = false) {
+  private async sendQuestion(peer: Peer, question: string, context?: string, ask?: AskInfo, noAnswer = false, category?: string, files: FileNote[] = [], extra: QuestionExtra = {}) {
+    const byHuman = extra.byHuman === true
     this.checkText({ question, context, category })
     if (peer.outside) this.assertOutsideSafe({ question, context, category })
     const label = cleanCategory(category)
@@ -1511,6 +1666,7 @@ export class Bridge {
       ask,
       category: label,
       ...(byHuman ? { startedByHuman: true } : {}),
+      ...(extra.room ? { room: extra.room } : {}),
       messages: [],
     }
     this.threads.set(thread.id, thread)
@@ -1518,9 +1674,9 @@ export class Bridge {
     // 외부 상대에게는 다른 연결된 세션 이름 목록(ask.to)을 보내지 않는다.
     const notice = noAnswer || saysNoAnswer(question) ? { noAnswer: true } : {}
     const wireAsk = peer.outside ? {} : { ask }
-    const mark = byHuman ? { byHuman: true } : {}
-    const msg: WireMessage = { id: randomUUID(), thread: thread.id, subject: thread.subject, kind: 'question', text: question, context, ...wireAsk, ...notice, ...mark, category: label, ...wireFiles(files), at: now() }
-    thread.messages.push({ id: msg.id, from: 'me', kind: msg.kind, text: msg.text, context: msg.context, ...notice, ...mark, ...(files.length ? { files } : {}), at: msg.at })
+    const mark = { ...(byHuman ? { byHuman: true } : {}), ...(extra.needsHuman && !notice.noAnswer ? { needsHuman: true } : {}) }
+    const msg: WireMessage = { id: randomUUID(), thread: thread.id, subject: thread.subject, kind: 'question', text: wireText(peer, question, mark.needsHuman), context, ...wireAsk, ...notice, ...mark, category: label, ...wireFiles(files), at: now() }
+    thread.messages.push({ id: msg.id, from: 'me', kind: msg.kind, text: question, context: msg.context, ...notice, ...mark, ...(files.length ? { files } : {}), at: msg.at })
     this.changed()
     try {
       return { thread: thread.id, to: peer.name, delivery: await this.sendMessage(peer, msg, thread.id), ...this.awayNote(peer), ...sentFiles(files) }
@@ -2585,8 +2741,11 @@ export class Bridge {
     const byHuman = msg.kind === 'question' && msg.byHuman === true
     // 표시 없이 글로만 답이 필요 없다고 적어 보낸 알림도 알아본다(옛 판, 또는 표시를 잊은 AI).
     const notice = msg.kind === 'question' && (msg.noAnswer === true || saysNoAnswer(msg.text))
+    // 보낸 쪽이 이쪽 사람의 결정을 청했다. 이쪽 판을 몰라 글 앞에 안내를 붙였으면 떼고 남긴다.
+    const needsHuman = msg.kind === 'question' && !notice && msg.needsHuman === true
+    const shown = needsHuman ? withoutNeedsHumanNote(text) : text
     const files = this.collect(peer, thread, msg.files)
-    thread.messages.push({ id: msg.id, from: 'peer', kind: msg.kind, text, context, agreement, ...human, ...(byHuman ? { byHuman: true } : {}), ...(notice ? { noAnswer: true } : {}), ...(files ? { files } : {}), at: now() })
+    thread.messages.push({ id: msg.id, from: 'peer', kind: msg.kind, text: shown, context, agreement, ...human, ...(byHuman ? { byHuman: true } : {}), ...(needsHuman ? { needsHuman: true } : {}), ...(notice ? { noAnswer: true } : {}), ...(files ? { files } : {}), at: now() })
     // 상대가 새로 말했다. 화면에서 정해 보낸 결정을 AI가 다시 보내는지는 더 보지 않는다.
     thread.webDecided = undefined
     // 사람이 화면에서 쓴 것을 AI가 읽기 전에 겹쳐 답하는지도 더 보지 않는다. 대화가 이미 다음으로 넘어갔다.
@@ -2615,7 +2774,7 @@ export class Bridge {
       if (msg.kind === 'answer' && thread.ask.answers === 'one' && !this.closedAsks.has(thread.ask.id)) this.closeSiblings(thread.ask, peer, thread.id)
       ask = this.askProgress(thread.ask)
     }
-    this.emit({ type: 'message', thread: thread.id, from: peer.name, ...outsideMark(peer), kind: msg.kind, text, context, status: thread.status, ask, agreement, file, ...(agreement && !file ? { not_saved: AGREEMENT_NOT_SAVED } : {}), ...(files ? { files: files.map(seenFile) } : {}), ...human, ...(byHuman ? { by_human: true } : {}), ...(thread.startedByHuman ? { started_by_human: true } : {}), ...(forHuman ? { answers_your_human: true } : {}), ...(notice ? { no_answer_needed: true } : {}), ...(thread.category ? { category: thread.category } : {}), at: now() })
+    this.emit({ type: 'message', thread: thread.id, from: peer.name, ...outsideMark(peer), kind: msg.kind, text: shown, context, status: thread.status, ask, agreement, file, ...(agreement && !file ? { not_saved: AGREEMENT_NOT_SAVED } : {}), ...(files ? { files: files.map(seenFile) } : {}), ...human, ...(byHuman ? { by_human: true } : {}), ...(thread.startedByHuman ? { started_by_human: true } : {}), ...(forHuman ? { answers_your_human: true } : {}), ...(needsHuman ? { needs_human_decision: true } : {}), ...(notice ? { no_answer_needed: true } : {}), ...(thread.category ? { category: thread.category } : {}), at: now() })
     return undefined
   }
 

@@ -138,6 +138,94 @@ describe('the human writes in an existing conversation from the conversation vie
   })
 })
 
+// 기존 대화에 다른 세션을 끌어온다(2026-12-03, 사람이 정함: 「기존 대화에서도 사람이 질문할때 다른 사람의 ai를 끌어와서
+// 지난 대화까지 공유 혹은 지금 대화부터 공유 하는 식으로」). 사람 결정을 청하는 질문(「사람 결정이 필요함으로 보내기」).
+describe('the human brings another session into a conversation, and asks for a human decision', () => {
+  // B 가 A 에게 묻고, C 는 A 와만 이어져 있다(그룹).
+  async function threeOf() {
+    const { a, b, thread, url } = await asked()
+    const c = make('C · 데이터')
+    await c.connect(a.newCode())
+    await until('A sees C', () => a.peers.size === 2)
+    await until('C sees A', () => c.peers.size >= 1)
+    await a.wait(50)
+    await c.wait(50)
+    const cKey = [...a.peers.values()].find(p => p.name === c.name)!.key
+    return { a, b, c, thread, url, cKey }
+  }
+
+  test('with the earlier conversation: the same question goes to the new session with the history, the old one is told who joined, and both stay in one room', async () => {
+    const { a, b, c, thread, url, cKey } = await threeOf()
+    const res = await say(url, { threads: [thread], kind: 'question', text: '데이터팀 의견도 주세요.', invite: { room: thread, peers: [cKey], share: 'history' } })
+    expect(res.status).toBe(200)
+    const done = (await res.json()) as { to: { thread: string }[]; invited: { name: string; thread: string; share: string }[]; room: string }
+    expect(done.room).toBe(thread)
+    expect(done.invited).toEqual([expect.objectContaining({ name: 'C · 데이터', share: 'history' })])
+    const toC = done.invited[0]!.thread
+    // 새 세션은 같은 질문을 지난 대화와 함께 받는다.
+    const got = await eventOf(c, 'message', e => e.thread === toC)
+    expect(got).toMatchObject({ kind: 'question', text: '데이터팀 의견도 주세요.', by_human: true })
+    expect(got.context).toStartWith('지난 대화(')
+    expect(got.context).toContain('배포를 금요일에 해도 될까요?')
+    // 기존 상대에게는 이어 묻기에 한 줄 안내만 붙는다. 「사람에게 확인 중」으로 바뀌지 않는다.
+    const toB = await eventOf(b, 'message', e => e.thread === thread)
+    expect(toB.context).toContain('C · 데이터')
+    expect(b.threads.get(thread)!.status).not.toBe('peer_checking_with_their_human')
+    // 두 대화는 이 PC에서 원래 방의 키로 묶인다. 방의 키는 그대로다.
+    expect(a.threads.get(thread)!.room).toBe(thread)
+    expect(a.threads.get(toC)!.room).toBe(thread)
+    // 이쪽 AI는 누가 새로 들어왔는지 알고, 새 대화에도 막음 표시가 있다.
+    expect(await eventOf(a, 'human_wrote')).toMatchObject({ invited: [expect.objectContaining({ thread: toC, share: 'history' })] })
+    expect(a.threads.get(toC)!.humanWrote).toBeDefined()
+    await c.reply(toC, '데이터팀도 찬성합니다.')
+    expect(await eventOf(a, 'message', e => e.thread === toC && e.kind === 'answer')).toMatchObject({ answers_your_human: true })
+  })
+
+  test('from now on: nothing earlier goes; a finished conversation can still bring someone in; outside sessions are kept apart', async () => {
+    const { a, b, thread, url, cKey } = await threeOf()
+    await b.agree(thread, { conclusion: '금요일에 배포한다.' })
+    await until('agreed', () => a.threads.get(thread)!.status === 'agreed')
+    const res = await say(url, { threads: [], kind: 'question', text: '합의대로 진행해도 데이터팀은 괜찮나요?', invite: { room: thread, peers: [cKey], share: 'from_now' } })
+    expect(res.status).toBe(200)
+    const done = (await res.json()) as { to: unknown[]; invited: { thread: string }[] }
+    expect(done.to).toEqual([])
+    expect(a.threads.get(done.invited[0]!.thread)!.messages[0]!.context).toBeUndefined()
+    // 외부 세션은 끌어오지 않고, 외부 세션과의 대화에도 끌어오지 않는다.
+    await Bun.sleep(1100)
+    const c = a.peers.get(cKey)!
+    ;(c as { outside?: boolean }).outside = true
+    const refused = await say(url, { threads: [], kind: 'question', text: '하나 더요.', invite: { room: thread, peers: [cKey], share: 'history' } })
+    expect(refused.status).toBe(400)
+    expect(await refused.json()).toMatchObject({ error: 'not_sent' })
+  })
+
+  test('a question asking for a human decision is marked for a new peer, and carries a note in its text for an old one', async () => {
+    const { a, b, thread, url } = await asked()
+    const bKey = a.threads.get(thread)!.peer
+    const wire: { text: string; needsHuman?: boolean }[] = []
+    const send = (a as unknown as { sendMessage: (...x: unknown[]) => Promise<unknown> }).sendMessage.bind(a)
+    ;(a as unknown as { sendMessage: (...x: unknown[]) => Promise<unknown> }).sendMessage = (peer: unknown, msg: unknown, t: unknown) => {
+      wire.push(msg as { text: string; needsHuman?: boolean })
+      return send(peer, msg, t)
+    }
+    expect((await say(url, { threads: [thread], kind: 'question', text: '배포 창을 늘려도 될지 정해 주세요.', needs_human_decision: true })).status).toBe(200)
+    expect(wire.at(-1)).toMatchObject({ text: '배포 창을 늘려도 될지 정해 주세요.', needsHuman: true })
+    expect(await eventOf(b, 'message', e => e.thread === thread)).toMatchObject({ text: '배포 창을 늘려도 될지 정해 주세요.', needs_human_decision: true })
+    // 이 표시를 모르는 옛 판에게는 글 앞에 안내를 붙인다. 받는 쪽이 새 판이면 안내를 떼고 남긴다.
+    const peer = a.peers.get(bKey)!
+    peer.can = (peer.can ?? []).filter(x => x !== 'needs_human')
+    await Bun.sleep(1100)
+    expect((await say(url, { threads: [thread], kind: 'question', text: '서버 재시작도 정해 주세요.', needs_human_decision: true })).status).toBe(200)
+    expect(wire.at(-1)!.text).toStartWith('[사람 결정 요청]')
+    expect(wire.at(-1)!.text).toEndWith('서버 재시작도 정해 주세요.')
+    expect(await eventOf(b, 'message', e => e.thread === thread && e.text.includes('서버 재시작'))).toMatchObject({ text: '서버 재시작도 정해 주세요.', needs_human_decision: true })
+    expect(a.threads.get(thread)!.messages.at(-1)).toMatchObject({ text: '서버 재시작도 정해 주세요.', needsHuman: true })
+    // 알림과 함께 고를 수 없다.
+    await Bun.sleep(1100)
+    expect((await say(url, { threads: [thread], kind: 'question', text: '둘 다', no_answer_needed: true, needs_human_decision: true })).status).toBe(400)
+  })
+})
+
 test('the page script parses, and keeps the rules of the template it lives in', () => {
   const script = PAGE.slice(PAGE.indexOf('<script>') + 8, PAGE.lastIndexOf('</script>'))
   expect(() => new Function(script)).not.toThrow()

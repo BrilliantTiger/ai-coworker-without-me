@@ -386,7 +386,7 @@ body.offline .dfoot .chip.main { opacity: .5; pointer-events: none; }
 /* 대화창 아래 입력 칸(2026-12-03, 사람이 정함: 「해당 대화창에 사람이 질문 한다더지 새로운 질문을 사람이 할때」, 「인풋창이 없잖아」).
    넓은 화면에서는 카드 맨 아래에 붙어 있고, 좁은 화면에서는 화면 아래에 붙어 따라온다. */
 .compose { flex: none; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; background: var(--card); }
-.compose[hidden], .cbar[hidden], .cbody[hidden], .ctop[hidden], .cto[hidden], .cmore[hidden], .crow[hidden], .cnew[hidden] { display: none; }
+.compose[hidden], .cbar[hidden], .cbody[hidden], .ctop[hidden], .cto[hidden], .cnew[hidden] { display: none; }
 .cbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 12.5px; color: var(--muted); }
 .cfold { font: inherit; font-size: 12.5px; padding: 7px 11px; border-radius: 10px; border: 1px dashed color-mix(in srgb, var(--muted) 45%, var(--line)); background: none; color: var(--text); cursor: pointer; transition: border-color .15s, background-color .15s; }
 .cfold:hover { border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); background: var(--soft); }
@@ -398,20 +398,52 @@ body.offline .dfoot .chip.main { opacity: .5; pointer-events: none; }
 .cnote { flex: 1 1 180px; min-width: 0; text-align: right; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .cnote.warn { color: var(--note-b); }
 .cto { display: flex; flex-wrap: wrap; gap: 6px; }
-.crow { display: flex; gap: 8px; align-items: flex-end; }
-.ctext { box-sizing: border-box; flex: 1 1 auto; min-width: 0; width: 100%; height: auto; field-sizing: content; min-block-size: calc(2lh + 20px); max-block-size: calc(8lh + 20px); overflow-y: auto; resize: none; font: inherit; font-size: 14px; line-height: 1.5; padding: 9px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--text); transition: border-color .15s; }
-.ctext:hover { border-color: color-mix(in srgb, var(--muted) 45%, var(--line)); }
-.ctext:focus-visible, .cmode:focus-visible, .cfold:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 1px; }
+/* 입력 상자: 테두리 하나에 글 칸과 도구줄을 담는다. 들어가 쓰면 상자 전체에 빛이 돈다. */
+.cbox { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 14px; background: var(--card); transition: border-color .15s, box-shadow .2s; }
+.cbox:hover { border-color: color-mix(in srgb, var(--muted) 40%, var(--line)); }
+.cbox:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 13%, transparent); }
+.cbox[hidden], .cshelf[hidden], .cextra[hidden], .ctog[hidden], .chint[hidden] { display: none; }
+.ctext { box-sizing: border-box; display: block; width: 100%; height: auto; field-sizing: content; min-block-size: calc(2lh + 16px); max-block-size: calc(8lh + 16px); overflow-y: auto; resize: none; font: inherit; font-size: 14px; line-height: 1.5; padding: 11px 14px 5px; border: 0; outline: none; background: transparent; color: var(--text); }
+.ctext:focus-visible { outline: none; }
 .ctext:disabled { opacity: .6; cursor: not-allowed; }
-.csend { flex: none; padding: 10px 16px; }
+.ctools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 8px 8px 10px; }
+.ctog { font: inherit; font-size: 12px; line-height: 1; padding: 6px 10px; border-radius: 99px; border: 1px solid var(--line); background: none; color: var(--muted); cursor: pointer; transition: border-color .15s, background-color .15s, color .15s; }
+.ctog:hover { border-color: color-mix(in srgb, var(--muted) 50%, var(--line)); color: var(--text); }
+.ctog[aria-pressed=true] { font-weight: 600; }
+.ctog.k-need[aria-pressed=true] { border-color: var(--note-b); color: var(--note-b); background: color-mix(in srgb, var(--note-b) 12%, var(--card)); }
+.ctog.k-quiet[aria-pressed=true] { border-color: var(--in-b); color: var(--in-b); background: color-mix(in srgb, var(--in-b) 11%, var(--card)); }
+.ctog.k-add[aria-pressed=true], .ctog.k-more[aria-pressed=true] { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 11%, var(--card)); }
+.cspace { flex: 1 1 auto; }
+.chint { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+/* 보내기 단추: 지금 보내는 것을 글로 말한다. 쓴 글이 없으면 흐리고, 쓰면 살아난다. 보내는 동안 화살표가 도는 고리로 바뀐다. */
+.csend { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 11px 0 14px; border-radius: 999px; border: 0; font: inherit; font-size: 13px; font-weight: 650; background: var(--soft); color: var(--muted); cursor: pointer; transition: background-color .2s, color .2s, box-shadow .2s, scale .2s var(--ease); }
+.csend.ready { background: var(--accent); color: var(--card); box-shadow: 0 3px 10px -4px color-mix(in srgb, var(--accent) 70%, transparent); }
+.csend.ready:hover { filter: brightness(1.08); }
+.on .csend.ready:active { scale: .96; }
+.csend:disabled { opacity: .55; cursor: not-allowed; box-shadow: none; }
+.csend:focus-visible, .ctog:focus-visible, .cseg button:focus-visible, .cshut:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 2px; }
+.csend svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.csend .spin { display: none; }
+.csend.busy .arrow { display: none; }
+.csend.busy .spin { display: block; }
+.on .csend.busy .spin { animation: spin .8s linear infinite; }
+@keyframes spin { to { rotate: 360deg; } }
+/* 사람 추가 선반: 상자 맨 위에 열린다. 끌어올 세션과 공유 범위를 고른다. */
+.cshelf { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; background: var(--soft); border-bottom: 1px solid var(--line); border-radius: 13px 13px 0 0; }
+.cshead { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 650; }
+.cshut { margin-left: auto; font: inherit; font-size: 12px; padding: 4px 9px; border-radius: 8px; border: 1px solid transparent; background: none; color: var(--muted); cursor: pointer; }
+.cshut:hover { background: var(--card); color: var(--text); }
+.cseg { display: inline-flex; align-self: flex-start; border: 1px solid var(--line); border-radius: 99px; overflow: hidden; background: var(--card); }
+.cseg button { font: inherit; font-size: 12px; padding: 6px 12px; border: 0; background: none; color: var(--muted); cursor: pointer; transition: background-color .15s, color .15s; }
+.cseg button[aria-pressed=true] { background: color-mix(in srgb, var(--accent) 12%, var(--card)); color: var(--accent); font-weight: 600; }
+.cextra { display: grid; gap: 8px; padding: 10px 12px 2px; }
+.cextra .field { margin: 0; }
 .cfoot { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; font-size: 12px; color: var(--muted); }
+.cfoot:has(.cinfo:empty) { display: none; }
 .cinfo { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
 .cinfo.bad { color: var(--warn); }
-.ckeys { margin-left: auto; white-space: nowrap; }
-.cmore summary { font-size: 12.5px; }
-.cmore .grid { display: grid; gap: 8px; margin-top: 8px; }
-.cmore .field { margin: 0; }
 body.offline .csend { opacity: .5; pointer-events: none; }
+.cmode:focus-visible, .cfold:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 1px; }
 /* 입력 칸 옆에서 같은 상대와 새 대화를 연다 */
 .cnew { flex: none; margin-left: auto; font: inherit; font-size: 12.5px; font-weight: 600; padding: 6px 10px; border-radius: 9px; border: 1px solid transparent; background: none; color: var(--accent); cursor: pointer; transition: background-color .15s; }
 .cnew:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
@@ -420,7 +452,7 @@ body.offline .csend { opacity: .5; pointer-events: none; }
 .newconv .subject, .newconv .sub, #newbox { flex: none; }
 .newconv .sub { margin-top: 6px; }
 .newconv .compose { margin-top: 14px; }
-.newconv .ctext { min-block-size: calc(4lh + 20px); }
+.newconv .ctext { min-block-size: calc(4lh + 16px); }
 .cans { gap: 6px; }
 @media (max-width: 860px) {
   .wrap .compose { position: sticky; bottom: 0; z-index: 5; margin: 12px -18px -16px; padding: 10px 18px max(12px, env(safe-area-inset-bottom, 0px)); border-radius: 0 0 16px 16px; box-shadow: 0 -10px 18px -14px rgba(0, 0, 0, .28); }
@@ -432,7 +464,8 @@ body.offline .csend { opacity: .5; pointer-events: none; }
 }
 @media (hover: none) and (pointer: coarse) {
   .ctext, .dtext, .field textarea, .field input.txt { font-size: 16px; }
-  .chip, .opt, .to, .cmode, .cfold, .pin { min-height: 44px; }
+  .chip, .opt, .to, .cmode, .cfold, .pin, .ctog, .cseg button, .newbtn, .cnew { min-height: 44px; }
+  .csend { height: 44px; padding: 0 14px 0 16px; }
 }
 
 /* 넓고 충분히 높은 화면에서는 화면 전체가 구르지 않는다(2026-11-17, 사람이 정함: 「대화 목록과 채팅 내용이 각각 따로 스크롤」).
@@ -458,7 +491,10 @@ body.offline .csend { opacity: .5; pointer-events: none; }
   .wrap[hidden] { display: none; }
   .conv { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
   .head, .sub, .people, .typing { flex: none; }
-  .scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; scrollbar-width: thin; }
+  .scroll { flex: 1 1 auto; min-height: 120px; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; scrollbar-width: thin; }
+  /* 입력 칸이 커져도(사람 추가, 긴 글) 대화 글 자리를 다 먹지 않게, 입력 칸은 카드의 절반 남짓까지만 자라고 그 안에서 구른다. */
+  .conv > .compose { max-height: 58%; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+  .newconv > #newbox .compose { max-height: none; }
 }
 
 /* 처음 나타날 때의 출발 모습. 맨 바깥에 둬야 브라우저가 읽는다. */
@@ -1158,14 +1194,17 @@ function bubble(c, m, everyone, to) {
   who.append(el('span', '', m.noAnswer ? '알림 · 답 필요 없음' : KIND[m.kind] ?? m.kind))
   if (m.human) who.append(el('span', 'hum', '사람이 정함'))
   if (m.byHuman) who.append(el('span', 'hum', '사람이 직접 물음'))
+  if (m.needsHuman) who.append(el('span', 'hum', '사람 결정 요청'))
   const dir = el('span', 'dir', to ? '나 → ' + to.join(', ') : m.from === 'me' ? '나 → ' + nameOf(c) : nameOf(c) + ' → 나')
-  li.dir = dir
+  // dir 은 요소의 글 방향 속성이라 다른 이름으로 들고 있는다.
+  li.toNode = dir
   who.append(dir, at)
   const text = el('div', 'text', m.text)
   b.append(who, text)
   if (m.context) {
     const d = el('details')
-    d.append(el('summary', '', '함께 보낸 배경'), el('div', 'text', m.context))
+    const past = m.context.startsWith('지난 대화(') || m.context.startsWith('Earlier conversation (')
+    d.append(el('summary', '', past ? '함께 보낸 지난 대화' : '함께 보낸 배경'), el('div', 'text', m.context))
     b.append(d)
   }
   li.append(b)
@@ -1175,20 +1214,24 @@ function bubble(c, m, everyone, to) {
 // (2026-11-16, 사람이 정함). 세션은 받는 사람마다 대화를 따로 두지만, 사람에게는 한 질문이다.
 // 받은 쪽에서는 다른 사람의 답이 오지 않으므로 묶을 것이 없다.
 function roomsOf(convs) {
-  const out = [], byAsk = new Map()
+  const out = [], byKey = new Map()
   for (const c of convs) {
-    if (!c.ask || c.startedBy !== 'me') {
+    // 사람이 다른 세션을 끌어온 대화는 원래 방의 키(room)로 묶는다. 이 PC에만 있는 키라 방의 키가 바뀌지 않는다.
+    const key = c.room || (c.ask && c.startedBy === 'me' ? 'ask:' + c.ask.id : '')
+    if (!key) {
       out.push({ id: c.id, convs: [c] })
       continue
     }
-    let room = byAsk.get(c.ask.id)
+    let room = byKey.get(key)
     if (!room) {
-      room = { id: 'ask:' + c.ask.id, convs: [] }
-      byAsk.set(c.ask.id, room)
+      room = { id: key, convs: [] }
+      byKey.set(key, room)
       out.push(room)
     }
     room.convs.push(c)
   }
+  // 묶인 방은 먼저 시작한 대화가 맨 앞이다. 그래야 방의 제목과 첫 글이 원래 대화의 것으로 남는다.
+  for (const room of out) if (room.convs.length > 1) room.convs.sort((a, b) => ((a.messages[0] ? a.messages[0].at : '') < (b.messages[0] ? b.messages[0].at : '') ? -1 : 1))
   return out
 }
 // 방 전체의 단계. 한 사람이라도 기다리게 하면 기다리는 중이다.
@@ -1217,7 +1260,7 @@ function paint(v, room, live, index, news) {
     v.pin.title = v.pinned ? '고정 풀기' : '맨 위에 고정'
   }
   const what = first && first.noAnswer ? '알림' : '질문'
-  put(v.badge, group ? '여럿에게 보낸 ' + what : mine ? '보낸 ' + what : '받은 ' + what)
+  put(v.badge, group ? (mine ? '여럿에게 보낸 ' + what : '함께 나누는 대화') : mine ? '보낸 ' + what : '받은 ' + what)
   v.badge.classList.toggle('out', mine)
   put(v.subject, c.subject)
   put(v.isub, c.subject)
@@ -1268,11 +1311,15 @@ function paint(v, room, live, index, news) {
   }
   // 한 방에 보일 글. 여럿에게 보낸 질문은 대화마다 같은 질문이 들어 있으므로 하나만 남기고, 나머지는 온 차례대로 섞는다.
   const items = [], merged = new Map()
+  const askId = c.ask && c.startedBy === 'me' ? c.ask.id : ''
+  const askNames = convs.filter(one => askId && one.ask && one.ask.id === askId).map(nameOf)
   convs.forEach((one, k) =>
     one.messages.forEach((m, i) => {
-      if (group && k > 0 && i === 0 && m.kind === 'question') return
-      if (group && i === 0 && m.kind === 'question') return items.push({ c: one, m, id: m.id || one.id + ':' + i, to: names })
-      // 사람이 이 방의 여러 대화에 한 번에 이어 물은 글은 한 번만 보이고, 간 곳을 모두 적는다.
+      // 여럿에게 한 번에 보낸 첫 질문은 한 번만 보이고, 함께 받은 사람을 모두 적는다.
+      const together = group && i === 0 && m.kind === 'question' && m.from === 'me' && !!askId && !!one.ask && one.ask.id === askId
+      if (together && k > 0) return
+      if (together) return items.push({ c: one, m, id: m.id || one.id + ':' + i, to: askNames })
+      // 사람이 이 방의 여러 대화에 한 번에 쓴 글(끌어온 세션에게 간 첫 질문도)은 한 번만 보이고, 간 곳을 모두 적는다.
       if (group && m.from === 'me' && m.byHuman) {
         const key = m.kind + '|' + m.text, same = merged.get(key)
         if (same && Math.abs(Date.parse(m.at) - Date.parse(same.m.at)) < 10000) return same.to.push(nameOf(one))
@@ -1310,7 +1357,7 @@ function paint(v, room, live, index, news) {
       if (live) news.unshift({ c: it.c, m: it.m, v, node })
     }
     // 같은 글이 다른 대화로도 간 것을 나중에 알았으면 간 곳을 고친다.
-    if (it.to && node.dir) put(node.dir, '나 → ' + it.to.join(', '))
+    if (it.to && node.toNode) put(node.toNode, '나 → ' + it.to.join(', '))
     syncFiles(node, it.m)
     after = node
   }
@@ -1796,16 +1843,24 @@ function showRoom(id) {
 }
 
 // 대화창 아래 입력 칸과 「새 대화」 카드(2026-12-03, 사람이 정함: 「해당 대화창에 사람이 질문 한다더지 새로운 질문을 사람이 할때」,
-// 「인풋창이 없잖아」, 「새 대화는 어케 여는데?!」, 「모달 쓰지말고」).
+// 「인풋창이 없잖아」, 「새 대화는 어케 여는데?!」, 「모달 쓰지말고」, 「보내기 버튼 ui좀,,, 어케 해봐 ..」).
+// 입력 칸은 테두리 하나로 묶인 상자다. 위는 글 칸, 아래 도구줄의 왼쪽에 토글들, 오른쪽 끝에 보내기 단추가 있다.
+// 보내기 단추의 글은 지금 보내는 것을 말한다(보내기, 답 보내기, 결정 요청, 알림 보내기, 함께 보내기). 쓴 글이 없으면 흐리고, 쓰면 살아난다.
 // 열린 대화의 입력 칸은 그 대화 안의 일만 한다. 상대가 물은 것이 답을 기다리면 「답하기」(상대에게 「사람이 정함」)가 먼저고 「되묻기」가 옆에 있다.
-// 그 밖의 열린 대화는 「이 대화에 이어서」 묻는다(상대 화면에 「사람이 직접 물음」). 끝난 대화(마감, 합의)에는 쓰지 않는다.
-// 새 대화는 한 가지 카드로 연다: 대화 목록 맨 위의 「+ 새 대화」, 또는 입력 칸 옆의 「+ 이 상대와 새 대화」. 둘 다 오른쪽 대화 자리에 연다.
+// 그 밖의 열린 대화는 이 대화에 이어 묻는다(상대 화면에 「사람이 직접 물음」). 끝난 대화(마감, 합의)에는 쓰지 않는다.
+// 「+ 사람 추가」로 이 대화에 다른 세션을 끌어온다(2026-12-03, 사람이 정함: 「기존 대화에서도 사람이 질문할때 다른 사람의 ai를 끌어와서
+// 지난 대화까지 공유 혹은 지금 대화부터 공유 하는 식으로」). 같은 질문이 그 세션과의 새 대화로 가고, 그 대화는 이 방에 묶인다.
+// 외부 세션은 끌어오지 않고, 외부 세션과의 대화에도 끌어오지 않는다. 끝난 대화에도 끌어올 수 있다(그때는 새 세션에게만 간다).
+// 「답 필요 없음」과 「사람 결정 필요」(2026-12-03, 사람이 정함: 「답이 필요 없는 알림으로 보내기가 잇으면 사람 결정이 필요함으로 보내기 가 있어야겟지?」)는
+// 질문에만 붙고 함께 고르지 않는다.
+// 새 대화는 한 가지 카드로 연다: 대화 목록 맨 위의 「+ 새 대화」, 또는 입력 칸 위의 「+ 이 상대와 새 대화」. 둘 다 오른쪽 대화 자리에 연다.
 // 내 AI가 넘긴 결정이 떠 있으면 입력 칸을 한 줄로 접어 둔다. 답은 그 결정 상자로 보내고, 펼치면 되묻기만 된다.
 // 상대 AI가 꺼졌거나 다시 붙는 중이어도 보낸다(그 PC가 받아 두거나, 붙는 대로 간다). 막는 것은 브릿지가 닫혔을 때와 상대와의 연결이 끝났을 때뿐이다.
 // 한글을 조합하는 중의 Enter 는 보내지 않는다. 손가락으로만 쓰는 기기에서는 Enter 가 줄바꿈이고 단추로 보낸다. Ctrl/Cmd+Enter 는 어디서나 보낸다.
 const NEW = ':new'
 const MODE_LABEL = { answer: '답하기', ask: '이 대화에 이어서', back: '되묻기', fresh: '새 대화' }
 const ANSWER_LABEL = { all: '모두에게 답 받기', one: '한 명만 답하면 끝' }
+const SHARE_LABEL = { history: '지난 대화까지 공유', from_now: '지금부터' }
 const touchOnly = matchMedia('(hover: none) and (pointer: coarse)')
 const growsBySelf = !!(window.CSS && CSS.supports && CSS.supports('field-sizing', 'content'))
 const SAY_ERROR = {
@@ -1814,19 +1869,36 @@ const SAY_ERROR = {
   empty: '보낼 글을 쓰세요.',
   too_long: '글이 너무 깁니다. 2만 자까지 보낼 수 있습니다.',
   too_many_requests: '방금 보냈습니다. 잠시 뒤에 다시 보내세요.',
-  finished: '이 대화는 끝났습니다. 「+ 이 상대와 새 대화」로 물으세요.',
+  finished: '이 대화는 끝났습니다. 「+ 사람 추가」나 「+ 이 상대와 새 대화」로 이어 가세요.',
   gone: '이 대화가 세션에 없습니다.',
   decide_pending: '답은 위 「내 결정이 필요합니다」 상자에서 보냅니다.',
   bad_request: '받는 쪽을 고르세요.',
 }
 const DONE_LABEL = { closed: '마감됐습니다', agreed: '합의로 끝났습니다' }
 const BRIDGE_SHUT = '브릿지가 닫혀 있어서 보낼 수 없습니다. AI에게 「브릿지 열어줘」라고 하세요.'
+const ARROW_PATH = 'M8 13V3.5M3.8 7.6L8 3.4l4.2 4.2'
+const SPIN_PATH = 'M8 2.5a5.5 5.5 0 1 1-5.5 5.5'
+function svgIcon(cls, d) {
+  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), path = document.createElementNS(NS, 'path')
+  svg.setAttribute('class', cls)
+  svg.setAttribute('viewBox', '0 0 16 16')
+  svg.setAttribute('aria-hidden', 'true')
+  path.setAttribute('d', d)
+  svg.append(path)
+  return svg
+}
 function grow(t) {
   if (growsBySelf) return
   t.style.height = 'auto'
   t.style.height = Math.min(t.scrollHeight + 2, 240) + 'px'
 }
-// fresh: 「새 대화」 카드의 칸이다. 받는 쪽, 답 방식, 배경 · 분류 · 알림이 있다.
+function toggle(cls, label) {
+  const b = el('button', 'ctog ' + cls, label)
+  b.type = 'button'
+  b.setAttribute('aria-pressed', 'false')
+  return b
+}
+// fresh: 「새 대화」 카드의 칸이다. 받는 쪽, 답 방식, 배경 · 분류가 있다.
 function makeCompose(fresh) {
   const root = el('div', 'compose'), bar = el('div', 'cbar'), fold = el('button', 'cfold', '결정 전에 상대에게 먼저 묻기')
   fold.type = 'button'
@@ -1841,13 +1913,19 @@ function makeCompose(fresh) {
   const ans = el('div', 'ctop cans')
   ans.setAttribute('role', 'group')
   ans.setAttribute('aria-label', '여럿에게 물을 때')
-  const row = el('div', 'crow'), text = el('textarea', 'ctext'), send = el('button', 'chip main csend', '보내기')
-  text.rows = 2
-  text.maxLength = 20000
-  send.type = 'button'
-  row.append(text, send)
-  const more = el('details', 'cmore'), grid = el('div', 'grid')
-  more.append(el('summary', '', '배경 · 분류 · 알림 (선택)'))
+  // 입력 상자: 끌어오기 선반, 배경 · 분류 칸, 글 칸, 도구줄.
+  const box = el('div', 'cbox')
+  const shelf = el('div', 'cshelf'), shead = el('div', 'cshead'), shut = el('button', 'cshut', '닫기'), guests = el('div', 'cto'), seg = el('div', 'cseg')
+  shut.type = 'button'
+  shut.setAttribute('aria-label', '사람 추가 닫기')
+  shead.append(el('span', '', '이 대화에 함께할 세션'), shut)
+  guests.setAttribute('role', 'group')
+  guests.setAttribute('aria-label', '끌어올 세션')
+  seg.setAttribute('role', 'group')
+  seg.setAttribute('aria-label', '공유 범위')
+  shelf.append(shead, guests, seg)
+  shelf.hidden = true
+  const extra = el('div', 'cextra')
   const ctxField = el('label', 'field'), ctx = el('textarea')
   ctx.rows = 2
   ctx.maxLength = 20000
@@ -1857,37 +1935,82 @@ function makeCompose(fresh) {
   cat.autocomplete = 'off'
   cat.setAttribute('list', 'knowncats')
   catField.append(el('span', '', '분류 (예: 배포 · 보안)'), cat)
-  const noteField = el('label', 'field check'), notice = el('input')
-  notice.type = 'checkbox'
-  noteField.append(notice, el('span', '', '답이 필요 없는 알림으로 보내기'))
-  grid.append(ctxField, catField, noteField)
-  more.append(grid)
-  more.hidden = !fresh
-  const foot = el('div', 'cfoot'), info = el('span', 'cinfo'), keys = el('span', 'ckeys')
+  extra.append(ctxField, catField)
+  extra.hidden = true
+  const text = el('textarea', 'ctext')
+  text.rows = 2
+  text.maxLength = 20000
+  const tools = el('div', 'ctools'), quiet = toggle('k-quiet', '답 필요 없음'), need = toggle('k-need', '사람 결정 필요'), add = toggle('k-add', '+ 사람 추가'), more = toggle('k-more', '배경 · 분류')
+  const hint = el('span', 'chint', 'Enter ↵'), send = el('button', 'csend'), sendLabel = el('span', '', '보내기')
+  hint.title = 'Enter 보내기 · Shift+Enter 줄바꿈'
+  send.type = 'button'
+  send.append(sendLabel, svgIcon('arrow', ARROW_PATH), svgIcon('spin', SPIN_PATH))
+  tools.append(quiet, need, add, more, el('span', 'cspace'), hint, send)
+  box.append(shelf, extra, text, tools)
+  const foot = el('div', 'cfoot'), info = el('span', 'cinfo')
   info.setAttribute('role', 'status')
-  foot.append(info, keys)
-  body.append(top, to, ans, row, more, foot)
+  foot.append(info)
+  body.append(top, to, ans, box, foot)
   root.append(bar, body)
-  const c = { root, bar, fold, body, top, modes, note, newBtn, to, ans, row, text, send, more, ctx, cat, notice, info, keys, fresh, mode: fresh ? 'fresh' : '', options: fresh ? ['fresh'] : [], answers: 'all', unfolded: false, picked: new Set(), touched: false, again: null, onNew: null, target: null, fixedCat: '', lastFilter: '' }
+  const c = { root, bar, fold, body, top, modes, note, newBtn, to, ans, box, shelf, guests, seg, extra, text, tools, quiet, need, add, more, hint, send, sendLabel, ctx, cat, info, fresh, mode: fresh ? 'fresh' : '', options: fresh ? ['fresh'] : [], answers: 'all', unfolded: false, picked: new Set(), touched: false, again: null, onNew: null, target: null, fixedCat: '', lastFilter: '', noAnswer: false, needsHuman: false, inviting: false, guestKeys: new Set(), share: 'history', extraOpen: false }
+  const redraw = () => {
+    if (c.again) c.again()
+  }
   for (const key of ['all', 'one']) {
     const b = el('button', 'cmode', ANSWER_LABEL[key])
     b.type = 'button'
     b.dataset.key = key
     b.addEventListener('click', () => {
       c.answers = key
-      if (c.again) c.again()
+      redraw()
     })
     ans.append(b)
   }
+  for (const key of ['history', 'from_now']) {
+    const b = el('button', '', SHARE_LABEL[key])
+    b.type = 'button'
+    b.dataset.key = key
+    b.addEventListener('click', () => {
+      c.share = key
+      redraw()
+    })
+    seg.append(b)
+  }
+  quiet.addEventListener('click', () => {
+    c.noAnswer = !c.noAnswer
+    if (c.noAnswer) c.needsHuman = false
+    redraw()
+  })
+  need.addEventListener('click', () => {
+    c.needsHuman = !c.needsHuman
+    if (c.needsHuman) c.noAnswer = false
+    redraw()
+  })
+  add.addEventListener('click', () => {
+    c.inviting = !c.inviting
+    redraw()
+    text.focus()
+  })
+  shut.addEventListener('click', () => {
+    c.inviting = false
+    redraw()
+  })
+  more.addEventListener('click', () => {
+    c.extraOpen = !c.extraOpen
+    redraw()
+  })
   fold.addEventListener('click', () => {
     c.unfolded = true
-    if (c.again) c.again()
+    redraw()
     text.focus()
   })
   newBtn.addEventListener('click', () => {
     if (c.onNew) c.onNew()
   })
-  text.addEventListener('input', () => grow(text))
+  text.addEventListener('input', () => {
+    grow(text)
+    paintSend(c)
+  })
   text.addEventListener('keydown', e => {
     if (e.key !== 'Enter' || e.shiftKey || e.altKey) return
     if (e.isComposing || e.keyCode === 229) return
@@ -1924,34 +2047,42 @@ function syncModes(c) {
     }),
   )
 }
-// 받는 쪽 고르기. 「모두」와 외부 세션은 혼자만 고른다.
-function syncChoices(c, choices, defaults) {
-  c.to.hidden = choices.length === 0
-  for (const k of [...c.picked]) if (!choices.some(x => x.key === k && !x.disabled)) c.picked.delete(k)
-  if (!c.picked.size && !c.touched) for (const k of defaults) c.picked.add(k)
+// 고르는 칩들. 「모두」와 외부 세션은 혼자만 고른다. picked 는 고른 키의 모음이다.
+function syncPick(holder, picked, choices, onChange) {
+  holder.hidden = choices.length === 0
+  for (const k of [...picked]) if (!choices.some(x => x.key === k && !x.disabled)) picked.delete(k)
   const sig = JSON.stringify(choices)
-  if (c.to.dataset.sig !== sig) {
-    c.to.dataset.sig = sig
-    c.to.replaceChildren(
+  if (holder.dataset.sig !== sig) {
+    holder.dataset.sig = sig
+    holder.replaceChildren(
       ...choices.map(x => {
         const label = el('label', 'to'), input = el('input')
         input.type = 'checkbox'
         input.value = x.key
         input.disabled = x.disabled
         input.addEventListener('change', () => {
-          c.touched = true
           if (input.checked) {
-            for (const y of choices) if (y.key !== x.key && (!!y.outside || !!x.outside || !!y.all || !!x.all)) c.picked.delete(y.key)
-            c.picked.add(x.key)
-          } else c.picked.delete(x.key)
-          if (c.again) c.again()
+            for (const y of choices) if (y.key !== x.key && (!!y.outside || !!x.outside || !!y.all || !!x.all)) picked.delete(y.key)
+            picked.add(x.key)
+          } else picked.delete(x.key)
+          onChange()
         })
         label.append(input, el('span', '', x.name), el('span', 'tos', x.sub))
         return label
       }),
     )
   }
-  for (const input of c.to.querySelectorAll('input')) input.checked = c.picked.has(input.value)
+  for (const input of holder.querySelectorAll('input')) input.checked = picked.has(input.value)
+}
+function syncChoices(c, choices, defaults) {
+  if (!c.picked.size && !c.touched) for (const k of defaults) c.picked.add(k)
+  // 방에 새로 들어온 대화(끌어온 세션)는 처음부터 받는 쪽에 넣는다.
+  if (c.known) for (const k of defaults) if (!c.known.has(k)) c.picked.add(k)
+  c.known = new Set(choices.map(x => x.key))
+  syncPick(c.to, c.picked, choices, () => {
+    c.touched = true
+    if (c.again) c.again()
+  })
 }
 // 연결 상태 안내. 막지는 않고, 보내면 어떻게 되는지만 알린다.
 function linkNote(ls) {
@@ -1960,19 +2091,44 @@ function linkNote(ls) {
   if (ls.some(l => l.outside)) return { text: '외부 세션입니다. 비밀값과 이 컴퓨터에 관한 것은 보내지 않습니다.', warn: false }
   return { text: '', warn: false }
 }
+// 보내기 단추: 지금 보내는 것을 글로 말하고, 쓴 글이 있을 때만 살아난다.
+function paintSend(c) {
+  const inviting = c.inviting && c.guestKeys.size > 0
+  const label = c.mode === 'answer' ? '답 보내기' : inviting ? '함께 보내기' : c.needsHuman ? '결정 요청' : c.noAnswer ? '알림 보내기' : '보내기'
+  put(c.sendLabel, label)
+  c.send.setAttribute('aria-label', label)
+  c.send.classList.toggle('ready', !!c.text.value.trim() && !c.text.disabled)
+}
 function drawCompose(c, o) {
   syncModes(c)
   const locked = o.locked || ''
   c.bar.hidden = !(o.pending && !c.unfolded) || !!locked
   c.body.hidden = !c.bar.hidden
-  const shut = !!o.finished
-  c.row.hidden = shut
+  // 끝난 대화는 사람을 끌어오는 동안만 글 칸이 열린다.
+  c.box.hidden = !!o.finished && !c.inviting
   c.text.disabled = !!locked
   c.send.disabled = !!locked
   c.newBtn.hidden = !o.newLabel
   put(c.newBtn, o.newLabel || '')
   c.ans.hidden = !o.many
   for (const b of c.ans.children) b.setAttribute('aria-pressed', String(b.dataset.key === c.answers))
+  // 질문에만 붙는 토글. 답할 때는 숨긴다.
+  const asking = c.mode !== 'answer'
+  if (!asking) {
+    c.noAnswer = false
+    c.needsHuman = false
+  }
+  c.quiet.hidden = !asking
+  c.need.hidden = !asking
+  c.quiet.setAttribute('aria-pressed', String(c.noAnswer))
+  c.need.setAttribute('aria-pressed', String(c.needsHuman))
+  c.add.hidden = !o.canInvite
+  c.add.setAttribute('aria-pressed', String(c.inviting))
+  c.shelf.hidden = !c.inviting
+  for (const b of c.seg.children) b.setAttribute('aria-pressed', String(b.dataset.key === c.share))
+  c.more.hidden = !c.fresh
+  c.more.setAttribute('aria-pressed', String(c.extraOpen))
+  c.extra.hidden = !c.fresh || !c.extraOpen
   if (c.fresh && o.category && c.fixedCat !== o.category && !c.cat.value) c.cat.value = o.category
   c.fixedCat = o.category || ''
   const n = o.note || { text: '', warn: false }
@@ -1982,13 +2138,15 @@ function drawCompose(c, o) {
   const who = o.who || '상대'
   const place = locked ? locked
     : c.mode === 'answer' ? who + '에게 답하기 · 상대에게 「사람이 정함」으로 갑니다'
+    : c.needsHuman ? who + '에게 사람 결정 요청하기 · 받는 쪽 사람이 정해서 답합니다'
+    : c.noAnswer ? who + '에게 알림 보내기 · 답이 필요 없습니다'
     : c.mode === 'back' ? who + '에게 이 대화로 되묻기'
     : c.mode === 'ask' ? who + '에게 이 대화로 이어 묻기'
     : who + '에게 물을 것을 쓰세요'
   if (c.text.placeholder !== place) c.text.placeholder = place
   c.text.setAttribute('aria-label', place)
-  put(c.send, c.mode === 'answer' ? '답 보내기' : '보내기')
-  put(c.keys, touchOnly.matches || locked || shut ? '' : 'Enter 보내기 · Shift+Enter 줄바꿈')
+  c.hint.hidden = touchOnly.matches || !!locked
+  paintSend(c)
 }
 function syncRoomCompose(v, room, links, me) {
   const c = v.compose, convs = room.convs, group = convs.length > 1
@@ -1998,29 +2156,40 @@ function syncRoomCompose(v, room, links, me) {
   const peers = [...new Set(convs.map(one => one.peer))].filter(k => linkOf(k))
   const pending = convs.some(one => askingMap.has(one.id))
   const asked = !group && live.length === 1 && peerAsked(convs[0])
+  // 끌어올 수 있는 세션: 이 방에 없는 동료 세션. 외부 세션과의 대화에는 끌어오지 않는다.
+  const candidates = links.filter(l => !l.outside && !convs.some(one => one.peer === l.key))
+  const canInvite = !!me.open && candidates.length > 0 && !convs.some(one => one.outside)
+  if (!canInvite) c.inviting = false
   c.options = []
-  if (asked && !pending) c.options.push('answer')
+  if (asked && !pending && !c.inviting) c.options.push('answer')
   if (live.length) c.options.push(asked || pending ? 'back' : 'ask')
+  else if (c.inviting) c.options.push('ask')
   if (!c.options.includes(c.mode)) c.mode = c.options[0] || ''
-  const locked = !me.open ? BRIDGE_SHUT : !peers.length ? '이 상대와의 연결이 끝났습니다. 다시 이으려면 새 접근키가 있어야 합니다.' : ''
-  if (group && live.length) {
+  const locked = !me.open ? BRIDGE_SHUT : !peers.length && !c.inviting ? '이 상대와의 연결이 끝났습니다. 다시 이으려면 새 접근키가 있어야 합니다.' : ''
+  // 받는 쪽: 여럿이 있는 방, 또는 사람을 끌어오는 중이면 이 방의 대화마다 고른다(끌어온 세션에게만 물을 수도 있다).
+  if ((group || c.inviting) && live.length) {
     const choices = convs.map(one => {
       const l = linkOf(one.peer)
-      return { key: one.id, name: nameOf(one), sub: done(one) ? (one.status === 'agreed' ? '합의됨' : '마감됨') : !l ? '연결 끝남' : LINK_STATE[l.state] || l.state, disabled: done(one) || !l, outside: !!one.outside }
+      return { key: one.id, name: nameOf(one), sub: done(one) ? (one.status === 'agreed' ? '합의됨' : '마감됨') : !l ? '연결 끝남' : c.inviting ? '이 대화 상대' : LINK_STATE[l.state] || l.state, disabled: done(one) || !l, outside: !!one.outside }
     })
     syncChoices(c, choices, choices.filter(x => !x.disabled).map(x => x.key))
   } else syncChoices(c, [], [])
-  const picked = group ? [...c.picked] : live.map(one => one.id)
-  c.target = { threads: picked }
-  const targetLinks = picked.map(id => linkOf((convs.find(one => one.id === id) || {}).peer)).filter(Boolean)
-  const who = group ? (picked.length ? convs.filter(one => picked.includes(one.id)).map(nameOf).join(', ') : '고른 쪽') : nameOf(convs[0])
+  syncPick(c.guests, c.guestKeys, c.inviting ? candidates.map(l => ({ key: l.key, name: l.name, sub: LINK_STATE[l.state] || l.state, disabled: false })) : [], () => {
+    if (c.again) c.again()
+  })
+  const picked = (group || c.inviting) && live.length ? [...c.picked] : live.map(one => one.id)
+  const guestKeys = c.inviting ? [...c.guestKeys] : []
+  c.target = { threads: picked, invite: guestKeys.length ? { room: room.id, peers: guestKeys, share: c.share } : undefined }
+  const targetLinks = picked.map(id => linkOf((convs.find(one => one.id === id) || {}).peer)).concat(guestKeys.map(linkOf)).filter(Boolean)
+  const whoList = convs.filter(one => picked.includes(one.id)).map(nameOf).concat(guestKeys.map(k => (linkOf(k) || {}).name).filter(Boolean))
+  const who = whoList.length ? whoList.join(', ') : group || c.inviting ? '고른 쪽' : nameOf(convs[0])
   const finished = !live.length && !locked
-  const note = finished
-    ? { text: group ? '이 방의 대화는 모두 끝났습니다. 더 물으려면 새 대화를 여세요.' : '이 대화는 ' + (DONE_LABEL[convs[0].status] || '끝났습니다') + '. 더 물으려면 새 대화를 여세요.', warn: false }
+  const note = finished && !c.inviting
+    ? { text: group ? '이 방의 대화는 모두 끝났습니다. 더 물으려면 사람을 추가하거나 새 대화를 여세요.' : '이 대화는 ' + (DONE_LABEL[convs[0].status] || '끝났습니다') + '. 더 물으려면 사람을 추가하거나 새 대화를 여세요.', warn: false }
     : linkNote(targetLinks)
   c.onNew = () => openNew(true, { peers, category: convs[0].category || '' })
   c.again = () => syncRoomCompose(v, room, (lastData && lastData.links) || links, (lastData && lastData.me) || me)
-  drawCompose(c, { locked, pending, who, note, finished, newLabel: peers.length && me.open ? (group ? '+ 이 사람들과 새 대화' : '+ 이 상대와 새 대화') : '' })
+  drawCompose(c, { locked, pending, who, note, finished, canInvite, newLabel: peers.length && me.open ? (group ? '+ 이 사람들과 새 대화' : '+ 이 상대와 새 대화') : '' })
 }
 // 「새 대화」 카드. 오른쪽 대화 자리에 열린다. 세션 이름표나 연결 그림으로 고른 세션이 미리 골라져 있다.
 const newButton = byId('newconv'), newWrap = byId('newwrap'), newLabel = byId('newlabel'), rnone = byId('rnone')
@@ -2102,39 +2271,44 @@ function syncNew() {
 }
 newButton.addEventListener('click', () => openNew(true))
 async function sendCompose(c) {
-  if (c.send.disabled) return
+  if (c.send.disabled || c.send.classList.contains('busy')) return
   const text = c.text.value.trim()
   if (!text) return say(c.info, SAY_ERROR.empty, true)
   // 보내는 동안 화면이 다시 그려져 방식이 바뀌어도, 보낸 때의 방식으로 알린다.
   const t = c.target || {}, mode = c.mode, fresh = mode === 'fresh'
-  if (fresh ? !(t.everyone || (t.peers && t.peers.length)) : !(t.threads && t.threads.length)) return say(c.info, SAY_ERROR.bad_request, true)
-  c.send.disabled = true
+  if (fresh ? !(t.everyone || (t.peers && t.peers.length)) : !((t.threads && t.threads.length) || t.invite)) return say(c.info, SAY_ERROR.bad_request, true)
+  const flags = { no_answer_needed: (mode !== 'answer' && c.noAnswer) || undefined, needs_human_decision: (mode !== 'answer' && c.needsHuman) || undefined }
+  c.send.classList.add('busy')
   say(c.info, '보내는 중…', false)
   quietSelfUntil = Date.now() + 8000
   try {
     const res = fresh
-      ? await post('/ask', { everyone: t.everyone || undefined, peers: t.everyone ? undefined : t.peers, question: text, context: c.ctx.value.trim() || undefined, category: c.cat.value.trim() || undefined, answers: c.answers, no_answer_needed: c.notice.checked || undefined })
-      : await post('/say', { threads: t.threads, kind: mode === 'answer' ? 'answer' : 'question', text })
+      ? await post('/ask', { everyone: t.everyone || undefined, peers: t.everyone ? undefined : t.peers, question: text, context: c.ctx.value.trim() || undefined, category: c.cat.value.trim() || undefined, answers: c.answers, ...flags })
+      : await post('/say', { threads: t.threads || [], kind: mode === 'answer' ? 'answer' : 'question', text, invite: t.invite, ...flags })
     if (!res.ok) throw new Error(await refusal(res, SAY_ERROR, '보낼 수 없습니다'))
-    const done = await res.json(), failed = done.failed || []
+    const done = await res.json(), failed = done.failed || [], invited = done.invited || []
     c.text.value = ''
     grow(c.text)
     c.ctx.value = ''
-    c.notice.checked = false
-    const went = done.to.map(x => x.name + (x.delivery === 'queued' ? ' (붙는 대로 감)' : '')).join(', ')
-    const what = mode === 'answer' ? '답을' : '질문을'
+    c.noAnswer = false
+    c.needsHuman = false
+    if (invited.length) {
+      c.inviting = false
+      c.guestKeys.clear()
+    }
+    const name = x => x.name + (x.delivery === 'queued' ? ' (붙는 대로 감)' : '')
+    const went = done.to.map(name).concat(invited.map(x => name(x) + ' (새로 함께)')).join(', ')
+    const what = mode === 'answer' ? '답을' : flags.needs_human_decision ? '결정 요청을' : flags.no_answer_needed ? '알림을' : '질문을'
     const lost = failed.length ? ' 보내지 못한 곳: ' + failed.map(f => f.name + ' (' + f.error + ')').join(', ') : ''
     say(c.info, went + '에게 ' + what + ' 보냈습니다. 내 AI도 알았습니다.' + lost, failed.length > 0)
     put(said, went + '에게 ' + what + ' 보냈습니다.')
-    if (fresh) {
-      flash(went + '에게 ' + what + ' 보냈습니다.' + lost)
-      showRoom(done.room)
-    }
+    if (fresh || failed.length) flash(went + '에게 ' + what + ' 보냈습니다.' + lost)
+    if (fresh) showRoom(done.room)
   } catch (e) {
     say(c.info, e instanceof TypeError ? UNREACHED : e.message, true)
     quietSelfUntil = 0
   } finally {
-    c.send.disabled = false
+    c.send.classList.remove('busy')
     if (c.again) c.again()
   }
 }
