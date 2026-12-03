@@ -361,15 +361,57 @@ export class Viewer {
     const peers = body?.peers
     if (!everyone && !(Array.isArray(peers) && peers.length > 0 && peers.length <= 64 && peers.every(k => typeof k === 'string' && k.length > 0 && k.length <= 300))) return bad('choose who to ask: peers (session keys) or everyone')
     const answers = body?.answers === 'one' ? 'one' : 'all'
-    const now = Date.now()
-    if (now - this.askedAt < ASK_GAP_MS) return Response.json({ error: 'too_many_requests' }, { status: 429, headers })
-    this.askedAt = now
+    const gap = this.gap(headers)
+    if (gap) return gap
     try {
       const sent = await this.bridge.askAsHuman({ peers: everyone ? undefined : (peers as string[]), everyone, question, context, category: body?.category as string | undefined, answers, noAnswer: body?.no_answer_needed === true })
       return Response.json(sent, { headers })
     } catch (e) {
+      // 보내지 못했으면 고쳐서 바로 다시 보낼 수 있다.
+      this.askedAt = 0
       return Response.json({ error: 'not_sent', message: e instanceof Error ? e.message : String(e) }, { status: 400, headers })
     }
+  }
+
+  // 사람이 화면에서 이미 있는 대화에 직접 쓴다(2026-12-03, 사람이 정함: 「해당 대화창에 사람이 질문 한다든지」).
+  // threads: 쓸 대화(여럿에게 물은 방이면 여러 개). kind question: 이어 묻기. kind answer: 상대가 물은 것에 사람이 답하기.
+  // 이쪽 AI는 human_wrote 이벤트로 알게 되고, 그 대화를 읽기 전에는 그 대화에 쓰지 못한다.
+  private async say(req: Request, headers: Record<string, string>): Promise<Response> {
+    const refused = this.refuse(req, headers)
+    if (refused) return refused
+    if (this.bridge.movedAway) return Response.json({ error: 'moved' }, { status: 409, headers })
+    if (!this.bridge.isOpen) return Response.json({ error: 'closed' }, { status: 409, headers })
+    const body = (await req.json().catch(() => null)) as Record<string, unknown> | null
+    const bad = (message: string) => Response.json({ error: 'bad_request', message }, { status: 400, headers })
+    const kind = body?.kind === 'answer' ? 'answer' : body?.kind === 'question' ? 'question' : undefined
+    if (!kind) return bad('kind must be question or answer')
+    const threads = body?.threads
+    if (!(Array.isArray(threads) && threads.length > 0 && threads.length <= 64 && threads.every(t => typeof t === 'string' && t.length > 0 && t.length <= 100))) return bad('choose the conversations to write in')
+    const text = typeof body?.text === 'string' ? body.text.trim() : ''
+    if (!text) return Response.json({ error: 'empty', message: 'write something' }, { status: 400, headers })
+    if (text.length > MAX_HUMAN_TEXT) return Response.json({ error: 'too_long', message: `write at most ${MAX_HUMAN_TEXT} characters` }, { status: 400, headers })
+    for (const id of threads as string[]) {
+      const t = this.bridge.threads.get(id)
+      if (!t) return Response.json({ error: 'gone' }, { status: 409, headers })
+      if (t.status === 'closed' || t.status === 'agreed') return Response.json({ error: 'finished', status: t.status }, { status: 409, headers })
+    }
+    if (kind === 'answer' && this.bridge.humanQuestions().some(q => q.thread === threads[0])) return Response.json({ error: 'decide_pending' }, { status: 409, headers })
+    const gap = this.gap(headers)
+    if (gap) return gap
+    try {
+      return Response.json(await this.bridge.sayAsHuman({ threads: threads as string[], kind, text }), { headers })
+    } catch (e) {
+      this.askedAt = 0
+      return Response.json({ error: 'not_sent', message: e instanceof Error ? e.message : String(e) }, { status: 400, headers })
+    }
+  }
+
+  // 한 번 누른 것이 두 번 가지 않게, 사람이 보내는 글 사이에 짧은 틈을 둔다. 보내지 못하면 틈을 풀어 바로 다시 보낼 수 있다.
+  private gap(headers: Record<string, string>) {
+    const now = Date.now()
+    if (now - this.askedAt < ASK_GAP_MS) return Response.json({ error: 'too_many_requests' }, { status: 429, headers })
+    this.askedAt = now
+    return undefined
   }
 
   // 백그라운드 명령이 지금 기다리고 있는지.
@@ -419,6 +461,7 @@ export class Viewer {
     if (what === 'POST group') return this.group(req, headers)
     if (what === 'POST decide') return this.decide(req, headers)
     if (what === 'POST ask') return this.ask(req, headers)
+    if (what === 'POST say') return this.say(req, headers)
     if (what === 'GET events') return this.events(req, headers)
     if (outside) return none()
     if (what === 'GET status') return Response.json(this.status(), { headers })
@@ -589,6 +632,7 @@ const WHAT: Record<Exclude<BridgeEvent['type'], 'message'>, string> = {
   undelivered: 'undelivered',
   decision: 'decision by your human',
   asked_by_human: 'question your human asked',
+  human_wrote: 'your human wrote in a conversation',
   moved: 'moved to another session',
   clock: 'clocks differ',
   peer_human_slow: 'their human is slow to decide',

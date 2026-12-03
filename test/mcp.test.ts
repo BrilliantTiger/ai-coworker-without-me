@@ -656,6 +656,25 @@ test('the human decides in the conversation view while the question window is op
   expect(shown).toHaveLength(1)
 })
 
+// 사람이 대화 보기 화면의 입력 칸으로 상대에게 직접 답한다(2026-12-03, 사람이 정함: 「해당 대화창에 사람이 질문 한다더지」).
+// AI는 소식을 받고, 그 대화를 읽기 전에는 그 대화에 쓰지 못한다. 채널이 소식을 바로 가져가도 막음은 남는다.
+test('after the human writes in a conversation from the view, the AI may write there only once it has read it', async () => {
+  const claude = await session('claude-code')
+  const codex = await session('codex-mcp-client')
+  const opened = await claude('open_bridge', {})
+  await codex('connect', { code: opened.code })
+  await claude('wait_for_message', { timeout_sec: 5 })
+  const asked = await codex('send_question', { question: '배포를 언제 할까요?' })
+  await claude('wait_for_message', { timeout_sec: 5 })
+  const res = await fetch(`${opened.viewer}/say`, { method: 'POST', headers: { 'x-coworker-viewer': '1', 'content-type': 'application/json' }, body: JSON.stringify({ threads: [asked.thread], kind: 'answer', text: '금요일에 하세요.' }) })
+  expect(res.status).toBe(200)
+  expect((await codex('wait_for_message', { timeout_sec: 5 })).events).toEqual([expect.objectContaining({ kind: 'answer', text: '금요일에 하세요.', human: true })])
+  expect((await claude('wait_for_message', { timeout_sec: 5 })).events).toEqual([expect.objectContaining({ type: 'human_wrote', kind: 'answer', text: '금요일에 하세요.' })])
+  await expect(claude('reply', { thread: asked.thread, text: '월요일이 좋겠습니다.' })).rejects.toThrow(/wrote in this conversation themselves/)
+  expect((await claude('read_conversation', { thread: asked.thread })).humanWrote).toMatchObject({ kind: 'answer', text: '금요일에 하세요.' })
+  expect(await claude('reply', { thread: asked.thread, text: '배포 시각은 오후 2시입니다.' })).toMatchObject({ delivery: 'delivered' })
+})
+
 test('closing the question window without answering tells the AI to ask in text', async () => {
   const { client } = windowClient(() => ({ action: 'cancel' }))
   const claude = await session('claude-code', {}, client)
