@@ -628,6 +628,34 @@ test('a decision opens a question window for the human, and their answer goes to
   expect((await claude('inbox')).waiting_for_your_human).toBeUndefined()
 })
 
+// 질문 창이 떠 있는 동안 사람이 대화 보기 화면에서 정한다(2026-12-03). 결정은 한 번만 가고, AI는 화면에서 정한 것을 알고,
+// 같은 결정을 대화 글로 다시 보내려 하면 막힌다.
+test('the human decides in the conversation view while the question window is open: one decision goes, and the AI may not send it again', async () => {
+  const { client, shown } = windowClient(() => new Promise<ElicitResult>(() => {}))
+  const claude = await session('claude-code', {}, client)
+  const codex = await session('codex-mcp-client')
+  const opened = await claude('open_bridge', {})
+  await codex('connect', { code: opened.code })
+  await claude('wait_for_message', { timeout_sec: 5 })
+  const asked = await codex('send_question', { question: '배포를 언제 할까요?' })
+  await claude('wait_for_message', { timeout_sec: 5 })
+  expect((await claude('check_with_human', { thread: asked.thread, question: '보안 담당이 묻습니다. 언제 할까요?', options: ['금요일', '월요일'], recommend: 2 })).window).toBe('open')
+  for (let i = 0; i < 40 && shown.length === 0; i++) await Bun.sleep(50)
+  expect(shown).toHaveLength(1)
+  const view = (await (await fetch(`${opened.viewer}/data`)).json()) as { asking: { thread: string }[] }
+  expect(view.asking.map(q => q.thread)).toEqual([asked.thread])
+
+  const res = await fetch(`${opened.viewer}/decide`, { method: 'POST', headers: { 'x-coworker-viewer': '1', 'content-type': 'application/json' }, body: JSON.stringify({ thread: asked.thread, choice: 1 }) })
+  expect(res.status).toBe(200)
+  const got: { kind?: string; text?: string; human?: boolean }[] = []
+  for (let i = 0; i < 10 && !got.some(e => e.kind === 'answer'); i++) got.push(...(await codex('wait_for_message', { timeout_sec: 2 })).events)
+  expect(got.filter(e => e.kind === 'answer')).toEqual([expect.objectContaining({ text: '사람이 정했습니다: 금요일', human: true })])
+  expect((await claude('wait_for_message', { timeout_sec: 5 })).events).toEqual([expect.objectContaining({ type: 'decision', thread: asked.thread, via: 'web', choice: '금요일', delivery: 'delivered' })])
+  expect((await claude('inbox')).waiting_for_your_human).toBeUndefined()
+  await expect(claude('reply', { thread: asked.thread, text: '금요일로 하겠습니다.', decided_by_human: true })).rejects.toThrow(/already decided this in the conversation view/)
+  expect(shown).toHaveLength(1)
+})
+
 test('closing the question window without answering tells the AI to ask in text', async () => {
   const { client } = windowClient(() => ({ action: 'cancel' }))
   const claude = await session('claude-code', {}, client)

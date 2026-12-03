@@ -1,7 +1,7 @@
 import type { Server } from 'bun'
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { connect } from 'node:net'
-import { openQuestion, OUTSIDE_ONLY } from './bridge'
+import { MAX_CATEGORY, MAX_HUMAN_TEXT, openQuestion, OUTSIDE_ONLY } from './bridge'
 import type { Bridge, BridgeEvent, ViewerAddress } from './bridge'
 import { randomToken } from './crypto'
 import { hostForUrl } from './net'
@@ -13,7 +13,9 @@ import { viewAddress, type ViewAddressDeps, type ViewAddressSetting } from './vi
 // 주인이 대화 보기 주소를 정했으면(viewaddr.ts) 그 주소에서도 같은 포트로 연다. 그때도 토큰 없이는 아무것도 답하지 않는다.
 // 상대가 보낸 글은 화면에 글자로만 넣는다. HTML 로 해석하지 않는다.
 // 정한 주소에서는 브라우저가 쓰는 것(화면, 읽기, 접근키, 고정)만 준다. 이 PC 안의 도우미가 부르는 주소(/status, /next, /wake, /about)는 127.0.0.1 에서만 답한다.
-// 사람이 화면에서 할 수 있는 일은 하나다: 접근키(연결 코드)를 새로 만드는 것(/code). 나머지는 모두 보기만 한다.
+// 사람이 화면에서 할 수 있는 일: 접근키(연결 코드) 만들기(/code), 대화 고정(/pin), 개인용 상대를 그룹에 넣기(/group),
+// AI가 사람에게 넘긴 결정에 답하기(/decide), 상대에게 직접 묻기(/ask). 나머지는 모두 보기만 한다.
+// 결정과 질문은 사람의 이름으로 상대에게 간다. 그래서 정한 주소에서 연 화면에서도 할 수 있다는 것을 링크 안내에 적는다.
 // 채널 없이 켠 Claude Code 가 백그라운드 명령으로 기다리는 주소(/next)도 여기에 둔다.
 // 주소는 브릿지가 기억한다. 같은 세션을 다시 켜면 같은 포트와 토큰으로 열어, 사람이 열어 둔 화면이 끊기지 않고 이어서 보여 준다.
 export class Viewer {
@@ -25,6 +27,8 @@ export class Viewer {
   private wakers = new Set<(text: string) => void>()
   // 화면에서 접근키를 마지막으로 만든 때. 너무 잦은 요청을 막는다.
   private issuedAt = 0
+  // 화면에서 마지막으로 질문을 보낸 때. 잘못 눌러 여러 번 가지 않게 한다.
+  private askedAt = 0
   // 주인이 정한 대화 보기 주소와, 그 주소에서 연 서버. 정하지 않았으면 없다.
   private readonly address?: ViewAddressSetting
   private outsideServers = new Map<string, Server<undefined>>()
@@ -127,7 +131,7 @@ export class Viewer {
         continue
       }
       try {
-        this.outsideServers.set(addr, Bun.serve({ hostname: addr, port, idleTimeout: 0, fetch: req => this.handle(req, true) }))
+        this.outsideServers.set(addr, Bun.serve({ hostname: addr, port, idleTimeout: 0, maxRequestBodySize: MAX_BODY, fetch: req => this.handle(req, true) }))
       } catch {
         this.outsideFailed = `coworker could not listen on ${addr} port ${port}; that address is not on this computer right now, or another program uses the port there`
       }
@@ -154,7 +158,7 @@ export class Viewer {
     if (port === undefined) return undefined
     try {
       // 바뀔 때만 밀어 주는 연결은 오래 조용할 수 있다. Bun 은 10초 동안 조용한 연결을 끊으므로 끄지 않게 한다.
-      return Bun.serve({ hostname: '127.0.0.1', port, idleTimeout: 0, fetch: req => this.handle(req) })
+      return Bun.serve({ hostname: '127.0.0.1', port, idleTimeout: 0, maxRequestBodySize: MAX_BODY, fetch: req => this.handle(req) })
     } catch (e) {
       if (port === 0) throw e
       return undefined
@@ -172,8 +176,9 @@ export class Viewer {
 
   // links: 연결된 세션마다 지금 닿는지. 화면의 연결 그림과 Claude Code 의 채팅창 위 띠가 본다.
   // unread: 이쪽 AI가 아직 읽어 가지 않은 글이 있는 대화. 화면이 「아직 읽지 않은 질문」을 계속 눈에 띄게 둔다.
+  // asking: AI가 이쪽 사람에게 넘긴 결정. 화면이 그 대화에 결정 상자를 보인다.
   data() {
-    return { me: this.bridge.describe(), links: this.bridge.links(), connecting: this.bridge.connecting(), unread: this.bridge.unreadThreads(), conversations: [...this.bridge.threads.values()] }
+    return { me: this.bridge.describe(), links: this.bridge.links(), connecting: this.bridge.connecting(), unread: this.bridge.unreadThreads(), asking: this.bridge.humanQuestions(), conversations: [...this.bridge.threads.values()] }
   }
 
   // Claude Code 의 채팅창 위 띠(plugin/claude/band.tsx)가 몇 초마다 읽는 짧은 요약. 대화 전체는 넣지 않고, 수와 최근 글 몇 개의 앞부분만 넣는다.
@@ -186,8 +191,11 @@ export class Viewer {
     const waiting = { yours: 0, theirs: 0, yourHuman: 0, theirHuman: 0 }
     const quiet = this.options.quietAfterMs ?? QUIET_AFTER_MS
     const unread = new Set(this.bridge.unreadThreads())
+    // 이쪽 사람의 결정은 AI가 넘긴 질문 수로 센다. 합의문을 쓴 뒤에 넘긴 결정은 대화 상태가 바뀌지 않기 때문이다.
+    const asking = new Set(this.bridge.humanQuestions().map(q => q.thread))
+    waiting.yourHuman = asking.size
     for (const t of this.bridge.threads.values()) {
-      if (t.status === 'checking_with_your_human') waiting.yourHuman++
+      if (asking.has(t.id) || t.status === 'checking_with_your_human') continue
       else if (t.status === 'peer_checking_with_their_human') waiting.theirHuman++
       else {
         const asked = openQuestion(t)
@@ -204,7 +212,7 @@ export class Viewer {
     const counts = { conversations: new Set(threads.map(t => (t.ask && t.startedBy === 'me' ? `ask:${t.ask.id}` : t.id))).size, messages: threads.reduce((n, t) => n + t.messages.length, 0) }
     // 가장 최근에 오간 글 몇 개. 띠가 새로 받은 질문과 답을 펼쳐 보인다(2026-11-17). 글은 앞부분만 준다.
     const recent = threads
-      .flatMap(t => t.messages.map(m => ({ id: m.id, thread: t.id, at: m.at, from: m.from, peer: t.peerName, kind: m.kind, text: m.text.slice(0, RECENT_TEXT), category: t.category, noAnswer: m.noAnswer || undefined, human: m.human || undefined, outside: t.outside || undefined })))
+      .flatMap(t => t.messages.map(m => ({ id: m.id, thread: t.id, at: m.at, from: m.from, peer: t.peerName, kind: m.kind, text: m.text.slice(0, RECENT_TEXT), category: t.category, noAnswer: m.noAnswer || undefined, human: m.human || undefined, byHuman: m.byHuman || undefined, outside: t.outside || undefined })))
       .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
       .slice(-RECENT)
     // 정한 주소에서 열려 있으면 띠가 사람에게 보일 링크도 함께 준다.
@@ -305,6 +313,65 @@ export class Viewer {
     }
   }
 
+  // 사람이 화면에서 AI가 넘긴 결정에 답한다(2026-12-03, 사람이 정함: 「사람이 정해야하는 것들에 대해서 사람이 정할 수 있게」).
+  // 질문 창에 답한 것과 똑같이 「사람이 정함」으로 상대에게 가고, AI는 decision 이벤트(via web)를 받는다. 질문 창은 닫힌다.
+  // choice 는 보기의 번호(1부터), text 는 직접 쓴 답이나 덧붙일 말이다. 둘 중 하나는 있어야 한다.
+  // 보내지 못하면(쓴 말에 보낼 수 없는 것이 있거나 상대가 거절함) 묻던 것은 그대로 남고, 까닭을 돌려준다. 사람이 고쳐서 다시 보낸다.
+  private async decide(req: Request, headers: Record<string, string>): Promise<Response> {
+    const refused = this.refuse(req, headers)
+    if (refused) return refused
+    const body = (await req.json().catch(() => null)) as { thread?: unknown; choice?: unknown; text?: unknown } | null
+    const thread = body?.thread
+    if (typeof thread !== 'string' || !thread || thread.length > 200) return Response.json({ error: 'bad_request', message: 'expected { thread: string, choice?: number, text?: string }' }, { status: 400, headers })
+    const asked = this.bridge.humanQuestions().find(q => q.thread === thread)
+    if (!asked) return Response.json({ error: 'already_decided' }, { status: 409, headers })
+    const choice = body?.choice
+    if (choice !== undefined && (typeof choice !== 'number' || !Number.isInteger(choice) || choice < 1 || choice > asked.options.length))
+      return Response.json({ error: 'bad_request', message: `choice must be a number from 1 to ${asked.options.length}` }, { status: 400, headers })
+    if (body?.text !== undefined && typeof body.text !== 'string') return Response.json({ error: 'bad_request', message: 'text must be a string' }, { status: 400, headers })
+    const written = typeof body?.text === 'string' ? body.text.trim() || undefined : undefined
+    if (written && written.length > MAX_HUMAN_TEXT) return Response.json({ error: 'too_long', message: `write at most ${MAX_HUMAN_TEXT} characters` }, { status: 400, headers })
+    const picked = typeof choice === 'number' ? asked.options[choice - 1] : undefined
+    if (!picked && !written) return Response.json({ error: 'empty', message: 'choose an option or write an answer' }, { status: 400, headers })
+    const done = await this.bridge.decide(thread, picked, written, 'web')
+    if (done.state === 'decided') return Response.json({ state: 'decided', delivery: done.delivery, text: done.text }, { headers })
+    if (done.state === 'failed') return Response.json({ error: 'not_sent', message: done.error }, { status: 400, headers })
+    return Response.json({ error: done.state === 'busy' ? 'in_progress' : done.state === 'moved' ? 'moved' : 'already_decided' }, { status: 409, headers })
+  }
+
+  // 사람이 화면에서 상대에게 직접 묻는다(2026-12-03, 사람이 정함: 「사람이 웹에서 직접 물어볼 수 잇게」,
+  // 「상대 AI한테는 다이렉트로 갈거고, 그리고나서 상대 AI가 답변을 주면 내 AI가 받아서 대응하고 웹에서도 알려주고」).
+  // 받는 쪽은 세션의 키(links 의 key)로 고르거나, everyone 으로 이쪽 그룹과 동료 모두를 고른다. 이름으로는 고르지 않는다.
+  // 질문은 바로 상대에게 가고, 이쪽 AI는 asked_by_human 이벤트로 알게 된다. 답은 여느 질문처럼 그 대화로 온다.
+  private async ask(req: Request, headers: Record<string, string>): Promise<Response> {
+    const refused = this.refuse(req, headers)
+    if (refused) return refused
+    if (this.bridge.movedAway) return Response.json({ error: 'moved' }, { status: 409, headers })
+    if (!this.bridge.isOpen) return Response.json({ error: 'closed' }, { status: 409, headers })
+    const body = (await req.json().catch(() => null)) as Record<string, unknown> | null
+    const bad = (message: string) => Response.json({ error: 'bad_request', message }, { status: 400, headers })
+    const question = typeof body?.question === 'string' ? body.question.trim() : ''
+    if (!question) return Response.json({ error: 'empty', message: 'write a question' }, { status: 400, headers })
+    if (question.length > MAX_HUMAN_TEXT) return Response.json({ error: 'too_long', message: `write at most ${MAX_HUMAN_TEXT} characters` }, { status: 400, headers })
+    const context = typeof body?.context === 'string' ? body.context.trim() || undefined : undefined
+    if (body?.context !== undefined && typeof body.context !== 'string') return bad('context must be a string')
+    if (context && context.length > MAX_HUMAN_TEXT) return Response.json({ error: 'too_long', message: `write at most ${MAX_HUMAN_TEXT} characters` }, { status: 400, headers })
+    if (body?.category !== undefined && (typeof body.category !== 'string' || body.category.length > MAX_CATEGORY * 4)) return bad('category must be a short string')
+    const everyone = body?.everyone === true
+    const peers = body?.peers
+    if (!everyone && !(Array.isArray(peers) && peers.length > 0 && peers.length <= 64 && peers.every(k => typeof k === 'string' && k.length > 0 && k.length <= 300))) return bad('choose who to ask: peers (session keys) or everyone')
+    const answers = body?.answers === 'one' ? 'one' : 'all'
+    const now = Date.now()
+    if (now - this.askedAt < ASK_GAP_MS) return Response.json({ error: 'too_many_requests' }, { status: 429, headers })
+    this.askedAt = now
+    try {
+      const sent = await this.bridge.askAsHuman({ peers: everyone ? undefined : (peers as string[]), everyone, question, context, category: body?.category as string | undefined, answers, noAnswer: body?.no_answer_needed === true })
+      return Response.json(sent, { headers })
+    } catch (e) {
+      return Response.json({ error: 'not_sent', message: e instanceof Error ? e.message : String(e) }, { status: 400, headers })
+    }
+  }
+
   // 백그라운드 명령이 지금 기다리고 있는지.
   get listening() {
     return this.listener !== undefined
@@ -350,6 +417,8 @@ export class Viewer {
     if (what === 'POST code') return this.issue(req, headers)
     if (what === 'POST pin') return this.pin(req, headers)
     if (what === 'POST group') return this.group(req, headers)
+    if (what === 'POST decide') return this.decide(req, headers)
+    if (what === 'POST ask') return this.ask(req, headers)
     if (what === 'GET events') return this.events(req, headers)
     if (outside) return none()
     if (what === 'GET status') return Response.json(this.status(), { headers })
@@ -479,6 +548,10 @@ const RECENT_TEXT = 400
 // 화면에서 만든 접근키를 쓸 수 있는 시간과, 다시 만들 수 있는 간격.
 const ISSUE_TTL_MS = 60 * 60_000
 const ISSUE_GAP_MS = 1000
+// 화면에서 질문을 다시 보낼 수 있는 간격.
+const ASK_GAP_MS = 1000
+// 화면이 보내는 요청 본문의 상한. 질문과 배경을 다 담고도 남는다.
+const MAX_BODY = 256 * 1024
 
 // 백그라운드 명령이 찍는 한 줄. 무엇이 몇 건 왔는지만 알린다. 상대가 정한 이름이나 보낸 글은 넣지 않는다.
 // 내용은 AI가 inbox 로 읽는다. 아무 일도 없으면 아무것도 돌려주지 않아 명령이 계속 기다린다.
@@ -515,6 +588,7 @@ const WHAT: Record<Exclude<BridgeEvent['type'], 'message'>, string> = {
   grouped: 'joined the group',
   undelivered: 'undelivered',
   decision: 'decision by your human',
+  asked_by_human: 'question your human asked',
   moved: 'moved to another session',
   clock: 'clocks differ',
   peer_human_slow: 'their human is slow to decide',

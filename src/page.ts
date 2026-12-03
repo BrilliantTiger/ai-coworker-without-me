@@ -332,6 +332,46 @@ dialog p { margin: 0 0 10px; font-size: 13.5px; color: var(--muted); }
 .code { font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; min-height: 3em; max-height: 180px; overflow: auto; padding: 10px 12px; margin-bottom: 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--soft); overflow-wrap: anywhere; -webkit-user-select: all; user-select: all; }
 .row { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
 
+/* 사람이 정할 것: AI가 넘긴 결정을 대화 카드 안에서 바로 정한다(2026-12-03) */
+.decide { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.decide[hidden] { display: none; }
+.dbox { padding: 12px 14px; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--note-b) 38%, var(--line)); background: color-mix(in srgb, var(--note) 72%, var(--card)); }
+.on .dbox { animation: rise .35s var(--ease) both; }
+@keyframes rise { from { opacity: 0; translate: 0 6px; } }
+.dhead { display: flex; flex-wrap: wrap; gap: 3px 10px; align-items: baseline; font-size: 12.5px; font-weight: 650; color: var(--note-b); }
+.dsub { font-weight: 400; color: var(--muted); }
+.dq { margin: 6px 0 10px; font-size: 14px; line-height: 1.5; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.opts { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.opt { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; font: inherit; font-size: 13px; line-height: 1.35; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; text-align: left; overflow-wrap: anywhere; transition: border-color .15s, background-color .15s, box-shadow .15s; }
+.opt:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.opt[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 11%, var(--card)); box-shadow: inset 0 0 0 1px var(--accent); }
+.rec { flex: none; font-size: 11px; font-weight: 650; padding: 1px 6px; border-radius: 6px; color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.dtext, .field textarea, .field input.txt { box-sizing: border-box; width: 100%; font: inherit; font-size: 13.5px; line-height: 1.5; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--text); resize: vertical; }
+.dtext:focus-visible, .field textarea:focus-visible, .field input.txt:focus-visible, .opt:focus-visible, .to:focus-within { outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 1px; }
+.dfoot { display: flex; gap: 8px; align-items: center; justify-content: flex-end; flex-wrap: wrap; margin-top: 8px; }
+.dinfo { margin-right: auto; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+.dinfo.bad { color: var(--warn); }
+body.offline .dfoot .chip.main, body.offline #askbtn { opacity: .5; pointer-events: none; }
+
+/* 상대에게 직접 묻는 창 */
+#askbox { width: min(600px, calc(100vw - 32px)); }
+.field { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0 0 12px; padding: 0; border: 0; font-size: 12.5px; color: var(--muted); }
+.field legend { padding: 0; margin-bottom: 6px; }
+.pick { display: flex; flex-wrap: wrap; gap: 6px; }
+.to { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; font-size: 13px; color: var(--text); padding: 7px 11px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); cursor: pointer; transition: border-color .15s, background-color .15s; }
+.to:has(input:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--card)); }
+.to:has(input:disabled) { opacity: .45; cursor: not-allowed; }
+.to input { margin: 0; accent-color: var(--accent); }
+.tos { font-size: 11.5px; color: var(--muted); }
+.modes { display: flex; gap: 16px; flex-wrap: wrap; font-size: 13px; color: var(--text); margin: -2px 0 12px; }
+.modes[hidden] { display: none; }
+.modes label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+.more { margin: 0 0 12px; }
+.more summary { cursor: pointer; font-size: 12.5px; color: var(--muted); margin-bottom: 8px; }
+.check { flex-direction: row; align-items: center; gap: 8px; color: var(--text); font-size: 13px; }
+.askinfo { min-height: 1.3em; margin: 0 0 10px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.askinfo.bad { color: var(--warn); }
+
 /* 넓고 충분히 높은 화면에서는 화면 전체가 구르지 않는다(2026-11-17, 사람이 정함: 「대화 목록과 채팅 내용이 각각 따로 스크롤」).
    머리와 연결 그림은 그대로 있고, 대화 목록과 채팅 내용이 저마다 따로 구른다. 좁거나 낮은 화면에서는 전처럼 화면 전체가 구른다. */
 @media (min-width: 861px) and (min-height: 680px) {
@@ -379,6 +419,7 @@ dialog p { margin: 0 0 10px; font-size: 13.5px; color: var(--muted); }
   </div>
   <div class="chips">
     <span class="live" id="live"><i class="beacon" aria-hidden="true"></i><span id="liveText">연결하는 중</span></span>
+    <button class="chip main" id="askbtn" type="button">질문하기</button>
     <button class="chip" id="issue" type="button">접근키 발급</button>
     <button class="chip" id="follow" type="button">새 글 따라가기 끄기</button>
     <button class="chip" id="motion" type="button">모션 끄기</button>
@@ -428,6 +469,27 @@ dialog p { margin: 0 0 10px; font-size: 13.5px; color: var(--muted); }
     <button class="chip" id="keyclose" type="button">닫기</button>
   </div>
 </dialog>
+<dialog id="askbox" aria-labelledby="asktitle">
+  <h2 id="asktitle">상대에게 직접 묻기</h2>
+  <p>질문은 고른 세션의 AI에게 바로 갑니다. 내 AI도 이 질문을 알게 되고, 답이 오면 내 AI가 받아 이어서 맡습니다. 답은 이 화면에도 바로 보입니다.</p>
+  <fieldset class="field"><legend>받는 쪽</legend><div class="pick" id="askto"></div></fieldset>
+  <div class="modes" id="askmode" role="radiogroup" aria-label="여럿에게 물을 때" hidden>
+    <label><input type="radio" name="askmode" value="all" checked> 모두에게 답 받기</label>
+    <label><input type="radio" name="askmode" value="one"> 한 명만 답하면 끝</label>
+  </div>
+  <label class="field"><span>질문</span><textarea id="askq" rows="4" maxlength="20000"></textarea></label>
+  <details class="more">
+    <summary>배경 · 분류 · 알림</summary>
+    <label class="field"><span>함께 보낼 배경 (선택)</span><textarea id="askctx" rows="3" maxlength="20000"></textarea></label>
+    <label class="field"><span>분류 (선택, 예: 배포 · 보안)</span><input class="txt" id="askcat" list="askcats" maxlength="30" autocomplete="off"><datalist id="askcats"></datalist></label>
+    <label class="field check"><input type="checkbox" id="asknote"> 답이 필요 없는 알림으로 보내기</label>
+  </details>
+  <p class="askinfo" id="askinfo" role="status"></p>
+  <div class="row">
+    <button class="chip main" id="asksend" type="button">보내기</button>
+    <button class="chip" id="askclose" type="button">닫기</button>
+  </div>
+</dialog>
 <div id="toasts" role="log" aria-live="polite"></div>
 <script>
 const KIND = { question: '질문', answer: '답', note: '알림', closed: '마감', agreement: '합의문' }
@@ -436,7 +498,7 @@ const KIND = { question: '질문', answer: '답', note: '알림', closed: '마�
 const PHASE = {
   waiting_for_peer: '답 기다리는 중',
   your_turn: '답할 차례',
-  checking_with_your_human: '이쪽 사람에게 확인 중',
+  checking_with_your_human: '내 결정을 기다리는 중',
   peer_checking_with_their_human: '상대가 자기 사람에게 확인 중',
   unread: '새 질문 · AI가 아직 읽지 않음',
   unread_notice: '새 알림 · AI가 아직 읽지 않음',
@@ -455,7 +517,7 @@ const WAIT = {
   your_turn: '이쪽 AI가 답할 차례',
   unread: '이쪽 AI가 아직 읽지 않았습니다',
   unread_notice: '이쪽 AI가 아직 읽지 않았습니다',
-  checking_with_your_human: '이쪽 사람의 결정을 기다리는 중',
+  checking_with_your_human: '내 결정을 기다리는 중 · 아래에서 정할 수 있습니다',
   peer_checking_with_their_human: '상대 쪽 사람의 결정을 기다리는 중',
 }
 // 답이 필요 없는 알림도 질문으로 온다. 그래서 답 없이 이만큼 지난 질문은 더 돌리지 않고 조용히 둔다.
@@ -966,7 +1028,10 @@ function makeCard(id) {
   scroll.setAttribute('role', 'region')
   scroll.setAttribute('aria-label', '주고받은 글')
   scroll.append(msgs)
-  card.append(head, sub, people, scroll, typing)
+  // AI가 이쪽 사람에게 넘긴 결정. 있을 때만 보인다.
+  const decide = el('div', 'decide')
+  decide.hidden = true
+  card.append(head, sub, people, scroll, decide, typing)
   wrap.append(card)
   wrap.hidden = true
   // 왼쪽 목록의 한 줄: 분류와 제목, 마지막 글의 때, 상태, 상대, 그리고 고정했는지와 새 글이 왔는지. 누르면 이 대화가 열린다.
@@ -982,7 +1047,7 @@ function makeCard(id) {
   inew.append(el('span', 'plain', '새 글'))
   imarks.append(ipin, inew)
   item.append(ititle, iago, istate, imarks)
-  const v = { id, wrap, card, badge, cat, subject, status, stext, tick: ck.firstChild, pin, ago: agoEl, meta, people, msgs, scroll, stuck: false, typing, tlabel, timer, item, icat, isub, iago, ilabel, iwho, unseen: false, seen: new Map(), st: undefined, label: '', peers: [], category: '', threads: [], pinned: false }
+  const v = { id, wrap, card, decide, badge, cat, subject, status, stext, tick: ck.firstChild, pin, ago: agoEl, meta, people, msgs, scroll, stuck: false, typing, tlabel, timer, item, icat, isub, iago, ilabel, iwho, unseen: false, seen: new Map(), st: undefined, label: '', peers: [], category: '', threads: [], pinned: false }
   pin.addEventListener('click', () => togglePin(v))
   item.addEventListener('click', () => activate(id, true))
   return v
@@ -1033,6 +1098,7 @@ function bubble(c, m, everyone) {
   }
   who.append(el('span', '', m.noAnswer ? '알림 · 답 필요 없음' : KIND[m.kind] ?? m.kind))
   if (m.human) who.append(el('span', 'hum', '사람이 정함'))
+  if (m.byHuman) who.append(el('span', 'hum', '사람이 직접 물음'))
   const shared = everyone && m.from === 'me' && m.kind === 'question'
   who.append(el('span', 'dir', shared ? '나 → ' + everyone.join(', ') : m.from === 'me' ? '나 → ' + nameOf(c) : nameOf(c) + ' → 나'), at)
   const text = el('div', 'text', m.text)
@@ -1176,6 +1242,90 @@ function paint(v, room, live, index, news) {
     }
     syncFiles(node, it.m)
     after = node
+  }
+  syncDecide(v, convs, group)
+}
+
+// AI가 이쪽 사람에게 넘긴 결정(check_with_human)을 카드 안에서 정한다(2026-12-03, 사람이 정함:
+// 「거기서도 사람이 정해야하는 것들에 대해서 사람이 정할 수 있게」). 질문 창에서 정한 것과 똑같이 「사람이 정함」으로 상대에게 간다.
+// 여럿에게 보낸 방이면 대화마다 따로 묻고, 누구와의 대화인지 적는다.
+// 같은 질문이면 상자를 다시 만들지 않는다. 그래야 다른 대화에 새 글이 와도 고른 것과 쓰던 글이 그대로 남는다.
+let askingMap = new Map()
+function syncDecide(v, convs, group) {
+  const qs = []
+  for (const one of convs) {
+    const q = askingMap.get(one.id)
+    if (q) qs.push({ c: one, q })
+  }
+  const sig = qs.map(x => [x.q.thread, x.q.at, x.q.question, x.q.options.join('|'), x.q.recommend || 0, x.q.text ? 't' : ''].join('|')).join('||')
+  if (v.decide.dataset.sig === sig) return
+  v.decide.dataset.sig = sig
+  v.decide.hidden = qs.length === 0
+  v.decide.replaceChildren(...qs.map(x => decideBox(x.c, x.q, group)))
+}
+function decideBox(c, q, group) {
+  const box = el('div', 'dbox'), head = el('div', 'dhead', '내 결정이 필요합니다'), opts = el('div', 'opts'), text = el('textarea', 'dtext')
+  const foot = el('div', 'dfoot'), info = el('span', 'dinfo'), send = el('button', 'chip main', '정해서 보내기')
+  if (group) head.append(el('span', 'dsub', nameOf(c) + '와(과)의 대화'))
+  head.append(el('span', 'dsub', q.text ? 'AI가 대화창에서도 묻고 있습니다' : '질문 창에서도 답할 수 있습니다'))
+  info.setAttribute('role', 'status')
+  let picked = 0
+  q.options.forEach((o, i) => {
+    const b = el('button', 'opt')
+    b.type = 'button'
+    b.setAttribute('aria-pressed', 'false')
+    b.append(el('span', '', (i + 1) + '. ' + o))
+    if (q.recommend === i + 1) b.append(el('span', 'rec', '추천'))
+    b.addEventListener('click', () => {
+      picked = picked === i + 1 ? 0 : i + 1
+      Array.from(opts.children).forEach((node, k) => node.setAttribute('aria-pressed', String(k + 1 === picked)))
+    })
+    opts.append(b)
+  })
+  text.rows = 2
+  text.maxLength = 20000
+  text.placeholder = '보기에 없으면 여기에 쓰세요. 고른 것에 덧붙일 말도 여기에 씁니다.'
+  text.setAttribute('aria-label', '직접 쓰기 또는 덧붙일 말')
+  send.type = 'button'
+  send.addEventListener('click', () => sendDecision(q.thread, picked, text, info, send))
+  foot.append(info, send)
+  box.append(head, el('p', 'dq', q.question), opts, text, foot)
+  return box
+}
+const DECIDE_ERROR = {
+  already_decided: '이미 정해졌습니다. 질문 창이나 다른 화면에서 먼저 답했습니다.',
+  in_progress: '다른 곳에서 지금 이 결정을 보내고 있습니다.',
+  moved: '이 브릿지는 같은 PC의 다른 세션으로 옮겨 갔습니다. 그 세션의 화면에서 정하세요.',
+  empty: '보기를 고르거나 답을 쓰세요.',
+  too_long: '글이 너무 깁니다. 2만 자까지 보낼 수 있습니다.',
+}
+function say(node, text, bad) {
+  put(node, text)
+  node.classList.toggle('bad', !!bad)
+}
+function post(path, body) {
+  return fetch(location.pathname + path, { method: 'POST', headers: { 'x-coworker-viewer': '1', 'content-type': 'application/json' }, body: JSON.stringify(body) })
+}
+// 세션이 거절한 까닭. 아는 까닭이면 그 말을, 보내지 못했으면 세션이 알려 준 까닭을 쓴다.
+async function refusal(res, words, cannot) {
+  const told = await res.clone().json().catch(() => null)
+  if (told && words[told.error]) return words[told.error]
+  if (told && told.error === 'not_sent' && told.message) return '보내지 못했습니다: ' + told.message
+  return whyNot(res, cannot)
+}
+async function sendDecision(thread, picked, text, info, button) {
+  const written = text.value.trim()
+  if (!picked && !written) return say(info, DECIDE_ERROR.empty, true)
+  button.disabled = true
+  say(info, '보내는 중…', false)
+  try {
+    const res = await post('/decide', { thread, choice: picked || undefined, text: written || undefined })
+    if (!res.ok) throw new Error(await refusal(res, DECIDE_ERROR, '결정을 보낼 수 없습니다'))
+    say(info, '보냈습니다. 상대에게 「사람이 정함」으로 갔고, 내 AI도 알았습니다.', false)
+    put(said, '결정을 보냈습니다.')
+  } catch (e) {
+    say(info, e instanceof TypeError ? UNREACHED : e.message, true)
+    button.disabled = false
   }
 }
 
@@ -1434,14 +1584,21 @@ let follow = saved.get('coworker.follow') !== 'off'
 // 새로 온 글을 알린다: 연결선을 따라 점이 건너가고, 새 글에 테두리가 잠깐 둘린다.
 // 「새 글 따라가기」를 켰으면 그 글이 온 대화를 언제나 연다(2026-11-17, 사람이 정함: 「신규 질답이 오면 그 창이 활성화 되게」).
 // 껐으면 열어 둔 대화를 그대로 둔다. 열어 두지 않은 대화에 온 글은 목록에 표시하고 알림으로 띄운다.
+// 사람이 결정 상자에 쓰고 있거나 질문 창을 열어 두었으면 열어 둔 대화를 바꾸지 않는다. 쓰던 것을 잃지 않게 한다.
+// 사람이 화면에서 막 보낸 질문은 그 사람이 쓴 것이라 새 글로 알리지 않는다.
+function busyHere() {
+  const a = document.activeElement
+  return askbox.open || !!(a && a.closest && a.closest('.decide'))
+}
 function announce(news) {
-  const newest = news[news.length - 1], jump = follow
+  const newest = news[news.length - 1], jump = follow && !busyHere()
   if (jump) activate(newest.v.id, false)
   news.forEach((n, i) => {
     const recent = i >= news.length - 3
     if (i < 6) net.send(n.m.from === 'me' ? ME : n.c.peer, n.m.from === 'me' ? n.c.peer : ME, n.m.kind, i * 180)
     if (recent) mark(n.node)
     if (n.v.id === active) return
+    if (n.m.from === 'me' && Date.now() < quietSelfUntil) return
     if (!n.v.unseen) {
       n.v.unseen = true
       n.v.item.classList.add('unseen')
@@ -1473,7 +1630,9 @@ function render(data) {
   const convs = [...data.conversations].sort((a, b) => (b.messages[0]?.at ?? '').localeCompare(a.messages[0]?.at ?? ''))
   const links = data.links || []
   const up = links.filter(l => l.state === 'connected').length
-  const asking = convs.filter(c => c.status === 'checking_with_your_human' || c.status === 'peer_checking_with_their_human').length
+  askingMap = new Map((data.asking || []).map(q => [q.thread, q]))
+  // 이쪽 사람의 결정은 AI가 넘긴 질문 수로 센다(합의문을 쓴 뒤 넘긴 결정도 센다). 상대 쪽 사람의 결정 대기도 더한다.
+  const asking = askingMap.size + convs.filter(c => c.status === 'peer_checking_with_their_human').length
   const unanswered = convs.filter(c => ['waiting_for_peer', 'your_turn', 'unread'].includes(phase(c))).length
   // 답이 필요 없는 알림은 「답 기다림」에 세지 않는다.
   // 답 없이 시간이 지나 조용해질 대화가 있으면, 그때 화면을 한 번 다시 맞춘다.
@@ -1497,6 +1656,7 @@ function render(data) {
   stats.set('humans', '사람 결정 대기', asking, asking > 0)
   net.update(data, convs)
   issueButton.disabled = !me.open
+  askButton.disabled = !me.open || links.length === 0
   syncDowns(links)
   syncPrivates(links, me.open)
 
@@ -1531,7 +1691,128 @@ function render(data) {
   applyFilter(false)
   settle(before)
   if (news.length) announce(news)
+  if (openRoom && cards.has(openRoom)) showRoom(openRoom)
 }
+
+// 사람이 상대에게 직접 묻는다(2026-12-03, 사람이 정함: 「사람이 웹에서 직접 물어볼 수 잇게」).
+// 받는 쪽은 세션의 키로 보낸다. 「모두」는 이쪽 그룹과 동료 모두이고 외부 세션은 빠진다. 외부 세션은 혼자만 고를 수 있다.
+const askbox = byId('askbox'), askButton = byId('askbtn'), askto = byId('askto'), askmode = byId('askmode')
+const askq = byId('askq'), askctx = byId('askctx'), askcat = byId('askcat'), asknote = byId('asknote'), askinfo = byId('askinfo'), asksend = byId('asksend')
+let quietSelfUntil = 0
+let openRoom = ''
+const LINK_STATE = { connected: '연결됨', ai_closed: AI_OFF, reconnecting: '다시 붙는 중' }
+const ASK_ERROR = {
+  closed: '브릿지가 닫혀 있어서 보낼 수 없습니다. AI에게 「브릿지 열어줘」라고 하세요.',
+  moved: '이 브릿지는 같은 PC의 다른 세션으로 옮겨 갔습니다. 그 세션의 화면에서 물으세요.',
+  empty: '질문을 쓰세요.',
+  too_long: '글이 너무 깁니다. 2만 자까지 보낼 수 있습니다.',
+  too_many_requests: '잠시 뒤에 다시 보내세요.',
+  bad_request: '받는 쪽을 고르세요.',
+}
+function toChoice(key, name, sub, disabled) {
+  const label = el('label', 'to'), input = el('input')
+  input.type = 'checkbox'
+  input.value = key
+  input.disabled = disabled
+  input.addEventListener('change', () => syncTo(input))
+  label.append(input, el('span', '', name), el('span', 'tos', sub))
+  return { label, input }
+}
+// 고른 것을 맞춘다. 「모두」와 하나하나 고르기는 함께 쓰지 않는다. 외부 세션은 혼자만 고른다.
+function syncTo(changed) {
+  const inputs = Array.from(askto.querySelectorAll('input'))
+  if (changed && changed.checked)
+    for (const i of inputs) {
+      if (i === changed) continue
+      const apart = !!changed.dataset.outside || !!i.dataset.outside || !!changed.dataset.all || !!i.dataset.all
+      if (apart) i.checked = false
+    }
+  const all = inputs.some(i => i.dataset.all && i.checked)
+  askmode.hidden = !all && inputs.filter(i => i.checked).length < 2
+}
+function openAsk() {
+  const links = (lastData && lastData.links) || []
+  const own = links.filter(l => !l.outside)
+  // 창을 닫았다 다시 열어도 고른 것은 그대로 둔다. 쓰던 질문도 지우지 않는다.
+  const before = new Set(Array.from(askto.querySelectorAll('input')).filter(i => i.checked).map(i => i.value || ':all'))
+  const everyone = toChoice('', '모두', own.length ? '동료 ' + own.length + '명 · 외부 세션은 빠짐' : '동료 세션 없음', own.length < 2)
+  everyone.input.dataset.all = '1'
+  everyone.input.checked = before.has(':all') && !everyone.input.disabled
+  askto.replaceChildren(everyone.label)
+  for (const l of links) {
+    const one = toChoice(l.key, l.name, (l.outside ? '외부 · ' : '') + (LINK_STATE[l.state] || l.state), false)
+    if (l.outside) one.input.dataset.outside = '1'
+    if (before.size ? before.has(l.key) : filter === l.key || links.length === 1) one.input.checked = true
+    askto.append(one.label)
+  }
+  syncTo()
+  const known = new Set()
+  for (const c of (lastData && lastData.conversations) || []) if (c.category) known.add(c.category)
+  byId('askcats').replaceChildren(
+    ...Array.from(known).map(k => {
+      const o = el('option')
+      o.value = k
+      return o
+    }),
+  )
+  if (!askcat.value && catFilter && catFilter !== ':none') askcat.value = catFilter
+  say(askinfo, '', false)
+  asksend.disabled = false
+  if (!askbox.open) askbox.showModal()
+  askq.focus()
+}
+async function sendAsk() {
+  const inputs = Array.from(askto.querySelectorAll('input'))
+  const everyone = inputs.some(i => i.dataset.all && i.checked)
+  const peers = inputs.filter(i => i.checked && !i.dataset.all).map(i => i.value)
+  const question = askq.value.trim()
+  if (!everyone && peers.length === 0) return say(askinfo, ASK_ERROR.bad_request, true)
+  if (!question) return say(askinfo, ASK_ERROR.empty, true)
+  const mode = askmode.querySelector('input:checked')
+  asksend.disabled = true
+  say(askinfo, '보내는 중…', false)
+  quietSelfUntil = Date.now() + 8000
+  try {
+    const res = await post('/ask', { everyone: everyone || undefined, peers: everyone ? undefined : peers, question, context: askctx.value.trim() || undefined, category: askcat.value.trim() || undefined, answers: mode ? mode.value : 'all', no_answer_needed: asknote.checked || undefined })
+    if (!res.ok) throw new Error(await refusal(res, ASK_ERROR, '질문을 보낼 수 없습니다'))
+    const done = await res.json()
+    const to = done.to.map(t => t.name).join(', '), failed = done.failed || []
+    askq.value = ''
+    askctx.value = ''
+    asknote.checked = false
+    put(said, to + '에게 질문을 보냈습니다.')
+    // 보내지 못한 곳이 있으면 창을 닫지 않고 알린다. 보낸 곳의 대화는 뒤에서 열어 둔다.
+    if (failed.length) say(askinfo, to + '에게 보냈습니다. 보내지 못한 곳: ' + failed.map(f => f.name + ' (' + f.error + ')').join(', '), true)
+    else askbox.close()
+    showRoom(done.room)
+  } catch (e) {
+    say(askinfo, e instanceof TypeError ? UNREACHED : e.message, true)
+    quietSelfUntil = 0
+  } finally {
+    asksend.disabled = false
+  }
+}
+// 보낸 질문의 대화를 연다. 아직 화면에 오지 않았으면 오는 대로 연다. 고른 세션이나 분류가 그 대화를 가리면 풀고 연다.
+function showRoom(id) {
+  const v = cards.get(id)
+  if (!v) {
+    openRoom = id
+    return
+  }
+  openRoom = ''
+  if (filtered(v)) {
+    filter = ''
+    catFilter = ''
+    applyFilter(true)
+  }
+  activate(id, true)
+}
+askButton.addEventListener('click', openAsk)
+asksend.addEventListener('click', sendAsk)
+byId('askclose').addEventListener('click', () => askbox.close())
+askbox.addEventListener('click', e => {
+  if (e.target === askbox) askbox.close()
+})
 
 // 기다린 시간과 「몇 초 전」을 1초마다 새로 쓴다.
 setInterval(() => {

@@ -448,7 +448,7 @@ describe('viewer address in a session', () => {
     // 사람에게 줄 링크는 정한 주소다. 이 PC 안에서 AI가 돌리는 기다리는 명령만 127.0.0.1 을 쓴다.
     expect(open.next.replace(/curl(\.exe)? -s \S+/g, '')).not.toContain('http://127.0.0.1')
     expect(open.listen_command).toMatch(/^curl(\.exe)? -s http:\/\/127\.0\.0\.1:/)
-    expect(open.next).toContain('make an access key and pin a conversation')
+    expect(open.next).toContain('make an access key, pin a conversation, put a private session in the group, answer the decisions put to your human and ask other sessions questions in your human\'s name, and nothing else')
     expect(open.next).toContain('never send it to another session')
     expect(await reaches(open.viewer)).toBe(200)
     const listed = await call('list_connections')
@@ -469,7 +469,7 @@ describe('viewer address in a session', () => {
     const call = await session({})
     const open = await call('open_bridge')
     expect(open.viewer).toStartWith('http://127.0.0.1:')
-    expect(open.next).toContain(`It opens, in a browser on this PC, every question and answer of this session, with whom and when, and updates by itself; the link stays the same when this session restarts: ${open.viewer}`)
+    expect(open.next).toContain(`It opens, in a browser on this PC, every question and answer of this session, with whom and when, and updates by itself; there your human can also answer the decisions you put to them and ask other sessions directly; the link stays the same when this session restarts: ${open.viewer}`)
     const listed = await call('list_connections')
     expect(listed.viewer).toBe(open.viewer)
     expect('viewer_address' in listed).toBe(false)

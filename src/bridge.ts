@@ -264,6 +264,8 @@ export type ThreadMessage = {
   agreement?: Agreement
   // 사람이 질문 창에서 고르거나 직접 써서 정한 답.
   human?: boolean
+  // 사람이 대화 보기 화면에서 직접 쓴 질문(2026-12-03). 질문에만 붙는다.
+  byHuman?: boolean
   // 답이 필요 없는 알림으로 보낸 질문(2026-11-16). 받은 쪽은 답하지 않아도 되고, 답해도 된다.
   noAnswer?: boolean
   // 글에 붙여 보내거나 받은 파일.
@@ -292,6 +294,12 @@ export type Thread = {
   humanSince?: string
   // 그 사실을 상대가 알림 없이 답 글로만 알렸다(0.7 이하 판). 질문 창이 열렸는지는 알 수 없다.
   saidInText?: boolean
+  // 이쪽 사람이 대화 보기 화면에서 직접 시작한 대화(2026-12-03). 이 PC에만 남고 상대에게는 보내지 않는다.
+  // 답이 오면 이쪽 AI가 사람이 물었던 것의 답임을 바로 알게 한다.
+  startedByHuman?: boolean
+  // 이쪽 사람이 대화 보기 화면에서 정해 보낸 결정. 상대의 새 글이 오면 지운다.
+  // 그사이 AI가 같은 결정을 대화 글로 받아 다시 보내려 하면 막는다.
+  webDecided?: { text: string; at: string }
   // 오래 기다린다고 이쪽에 알린 횟수. nudgeMs 마다 하나씩 는다.
   nudges?: number
   // 상대가 알려 준 질문 창 상태(0.8 이상 판). 연결 상태를 볼 때와 기다리는 동안 1분마다 새로 받는다.
@@ -336,6 +344,10 @@ export type BridgeEvent =
       not_saved?: string
       // 상대 쪽 사람이 정한 답이다.
       human?: boolean
+      // 상대 쪽 사람이 대화 보기 화면에서 직접 쓴 질문이다.
+      by_human?: boolean
+      // 이쪽 사람이 대화 보기 화면에서 직접 시작한 대화에 온 글이다.
+      started_by_human?: boolean
       // 답이 필요 없는 알림이다. 답하지 않아도 되고, 덧붙일 것이 있으면 답해도 된다.
       no_answer_needed?: boolean
       // 그 대화에 붙은 분류.
@@ -356,7 +368,22 @@ export type BridgeEvent =
   // 두 PC의 시계가 너무 달라서 그 상대와 주고받지 못한다. 시계를 맞출 때까지 메시지는 보내지 않고 들고 있다.
   | { type: 'clock'; peer: string; fix: string; at: string }
   // 이쪽 사람이 질문 창에 답했다. 고른 것과 쓴 말은 상대에게 이미 보냈다. closed: 답하지 않고 창을 닫았다. error: 보내지 못한 까닭.
-  | { type: 'decision'; thread: string; peer: string; choice?: string; text?: string; delivery?: 'delivered' | 'queued'; closed?: boolean; opens_again_at?: string; error?: string; at: string }
+  // via web: 사람이 질문 창이 아니라 대화 보기 화면에서 정했다.
+  | { type: 'decision'; thread: string; peer: string; choice?: string; text?: string; delivery?: 'delivered' | 'queued'; closed?: boolean; opens_again_at?: string; error?: string; via?: 'window' | 'web'; at: string }
+  // 이쪽 사람이 대화 보기 화면에서 상대에게 직접 물었다(2026-12-03). 이미 보냈다. AI는 같은 질문을 다시 보내지 않는다.
+  // to: 받은 세션마다 이름, id, 대화, 보낸 결과. room: 화면이 여는 방. failed: 보내지 못한 세션과 까닭.
+  | {
+      type: 'asked_by_human'
+      question: string
+      context?: string
+      category?: string
+      no_answer_needed?: boolean
+      ask?: string
+      answers?: AnswerMode
+      to: { name: string; id: string; thread: string; delivery: string; outside?: boolean }[]
+      failed?: { name: string; id: string; error: string }[]
+      at: string
+    }
   // 상대가 자기 사람에게 묻기 시작한 지 오래됐다(기본 30분, 그 뒤로 30분마다). 이쪽 사람이 전화나 메신저로 재촉할 수 있게 알린다.
   | { type: 'peer_human_slow'; thread: string; peer: string; subject: string; since: string; minutes: number; their_window?: WaitState; said_in_text?: boolean; at: string }
 
@@ -395,6 +422,8 @@ type WireMessage = {
   ask?: AskInfo
   agreement?: Agreement
   human?: boolean
+  // 사람이 대화 보기 화면에서 직접 쓴 질문. 이 항목을 모르는 옛 판은 그냥 질문으로 받는다.
+  byHuman?: boolean
   // 답이 필요 없는 알림. 이 항목을 모르는 옛 판은 그냥 질문으로 받는다.
   noAnswer?: boolean
   // 질문에 붙인 분류. 대화의 첫 글에만 쓴다.
@@ -627,6 +656,14 @@ function isHumanQuestion(v: unknown): v is HumanQuestion {
 export type RelayState = 'off' | 'connecting' | 'ok' | { error: string }
 
 const now = () => new Date().toISOString()
+export const KOREAN = /[\u3131-\u318E\uAC00-\uD7A3]/
+// 상대에게 가는 사람의 결정. 번호는 상대가 보지 못한 목록의 것이라 빼고, 고른 말과 쓴 말만 보낸다.
+export const decisionText = (picked: string | undefined, written: string | undefined, ko: boolean) =>
+  ko
+    ? `사람이 정했습니다: ${picked ?? written}${picked && written ? `\n덧붙인 말: ${written}` : ''}`
+    : `My human decided: ${picked ?? written}${picked && written ? `\nAdded: ${written}` : ''}`
+// 사람이 화면에서 직접 쓰는 질문과 배경, 결정에 덧붙이는 말의 길이 상한.
+export const MAX_HUMAN_TEXT = 20_000
 // 합의문을 받아 보여 줬지만 파일로 남기지 못했을 때 AI가 사람에게 전할 말.
 export const AGREEMENT_NOT_SAVED =
   'this agreement was shown but could not be saved as a file on this PC. Tell your human, and keep its text another way if it is needed later'
@@ -782,6 +819,10 @@ export class Bridge {
   private viewerAddress?: ViewerAddress
   // 이쪽 사람에게 띄운 질문 창. 대화 id 마다 하나.
   private asking = new Map<string, HumanQuestion>()
+  // 사람의 결정을 지금 보내고 있는 대화. 질문 창과 화면이 거의 같은 때 답해도 한 번만 보낸다.
+  private deciding = new Set<string>()
+  // 사람이 정해서 보냈다. 세션이 그 대화의 질문 창을 닫고 다시 알리기를 멈춘다.
+  onDecided?: (thread: string) => void
   private lastWaitPing = 0
   // 상대가 오래 답하지 않을 때 부른다. 세션이 이쪽 사람에게 OS 알림을 띄운다.
   onSlow?: (event: Extract<BridgeEvent, { type: 'peer_human_slow' }>) => void
@@ -997,6 +1038,11 @@ export class Bridge {
       pid: process.pid,
       savedAt: now(),
     }
+  }
+
+  // 이 브릿지를 같은 PC의 다른 세션이 이어받아, 이 세션은 곧 내려놓는다.
+  get movedAway() {
+    return this.handedOver
   }
 
   get isOpen() {
@@ -1292,18 +1338,68 @@ export class Bridge {
   // noAnswer: 답이 필요 없는 알림으로 보낸다. 받은 쪽은 답하지 않아도 되고, 답해도 된다.
   // category: 사람이 골라 볼 수 있게 붙이는 짧은 분류.
   async askMany(to: string | string[] | undefined, question: string, context?: string, answers: AnswerMode = 'all', noAnswer = false, category?: string, files?: string[], reviewed = false) {
-    const peers = await this.resolvePeers(to)
+    return this.askPeers(await this.resolvePeers(to), question, context, answers, noAnswer, category, files, reviewed)
+  }
+
+  // 사람이 대화 보기 화면에서 상대에게 직접 묻는다(2026-12-03, 사람이 정함: 「사람이 웹에서 직접 물어볼 수 잇게」,
+  // 「사람이 웹에서 물어보면 내 AI가 알아야할거고, 상대 AI한테는 다이렉트로 갈거고」).
+  // 받는 쪽은 이름이 아니라 키로 받는다. 이름은 상대가 정한 글이라 「everyone」 같은 이름으로 다른 세션들을 가리킬 수 있다.
+  // everyone: 이쪽 그룹과 동료 모두(외부 세션은 빼고). 외부 세션은 혼자만 고를 수 있다.
+  // 한 곳에라도 보냈으면 이쪽 AI에게 asked_by_human 을 알린다. AI는 같은 질문을 다시 보내지 않고, 답이 오면 이어서 맡는다.
+  async askAsHuman(input: { peers?: string[]; everyone?: boolean; question: string; context?: string; category?: string; answers?: AnswerMode; noAnswer?: boolean }) {
+    if (this.handedOver) throw new Error('this bridge moved to another session on this PC')
+    if (!this.isOpen) throw new Error('the bridge is closed')
+    let peers: Peer[]
+    if (input.everyone) {
+      const own = [...this.peers.values()].filter(p => !p.outside)
+      if (own.length === 0) throw new Error('no session of your own side is connected')
+      peers = await this.withoutLeftBehind(own)
+    } else {
+      const keys = [...new Set(input.peers ?? [])]
+      if (keys.length === 0) throw new Error('choose who to ask')
+      peers = keys.map(k => {
+        const p = this.peers.get(k)
+        if (!p) throw new Error('a chosen session is no longer connected')
+        return p
+      })
+    }
+    if (peers.length > 1 && peers.some(p => p.outside)) throw new Error('an outside session is asked on its own, not together with other sessions')
+    const result = await this.askPeers(peers, input.question, input.context, input.answers ?? 'all', input.noAnswer === true, input.category, undefined, false, true)
+    const sent = 'sent' in result ? result.sent : [result]
+    const byName = (name: string) => peers.find(p => p.name === name)
+    const to = sent.flatMap(r => (r.thread ? [{ name: r.to, id: peerId(this.threads.get(r.thread)!.peer), thread: r.thread, delivery: String(r.delivery), ...(this.threads.get(r.thread)!.outside ? { outside: true } : {}) }] : []))
+    const failed = sent.flatMap(r => (r.thread ? [] : [{ name: r.to, id: byName(r.to) ? peerId(byName(r.to)!.key) : '', error: 'error' in r ? String(r.error) : 'not sent' }]))
+    if (to.length === 0) throw new Error(failed.map(f => `${f.name}: ${f.error}`).join('; ') || 'nothing was sent')
+    const ask = 'ask' in result ? result.ask : undefined
+    const label = cleanCategory(input.category)
+    this.emit({
+      type: 'asked_by_human',
+      question: input.question,
+      ...(input.context ? { context: input.context } : {}),
+      ...(label ? { category: label } : {}),
+      ...(input.noAnswer === true || saysNoAnswer(input.question) ? { no_answer_needed: true } : {}),
+      ...(ask ? { ask, answers: input.answers ?? 'all' } : {}),
+      to,
+      ...(failed.length ? { failed } : {}),
+      at: now(),
+    })
+    this.save()
+    return { room: ask ? `ask:${ask}` : to[0]!.thread, to, failed }
+  }
+
+  // byHuman: 사람이 대화 보기 화면에서 직접 쓴 질문이다(askAsHuman).
+  private async askPeers(peers: Peer[], question: string, context?: string, answers: AnswerMode = 'all', noAnswer = false, category?: string, files?: string[], reviewed = false, byHuman = false) {
     if (peers.some(p => p.outside)) this.assertOutsideSafe({ question, context, category })
     // 파일은 아무에게도 보내기 전에 모두 확인한다. 받는 사람마다 사본을 따로 둔다(한 사람에게 다 가면 그 사본만 지운다).
     if (files?.length) await this.assertTakesFiles(peers)
     const staged = peers.map(p => this.stage(files, reviewed, !!p.outside))
-    if (peers.length === 1) return this.sendQuestion(peers[0]!, question, context, undefined, noAnswer, category, staged[0])
+    if (peers.length === 1) return this.sendQuestion(peers[0]!, question, context, undefined, noAnswer, category, staged[0], byHuman)
     // 함께 물은 세션의 이름은 서로에게 간다. 외부 세션의 이름은 거기에 넣지 않는다.
     const ask: AskInfo = { id: randomUUID().slice(0, 8), to: peers.filter(p => !p.outside).map(p => p.name), answers }
     const sent = await Promise.all(
       peers.map((peer, i) =>
         // 한 곳이 거절해도 나머지는 보낸다.
-        this.sendQuestion(peer, question, context, ask, noAnswer, category, staged[i]).catch(e => ({
+        this.sendQuestion(peer, question, context, ask, noAnswer, category, staged[i], byHuman).catch(e => ({
           thread: undefined,
           to: peer.name,
           delivery: 'refused' as const,
@@ -1314,7 +1410,7 @@ export class Bridge {
     return { ask: ask.id, answers, to: peers.map(p => p.name), sent }
   }
 
-  private async sendQuestion(peer: Peer, question: string, context?: string, ask?: AskInfo, noAnswer = false, category?: string, files: FileNote[] = []) {
+  private async sendQuestion(peer: Peer, question: string, context?: string, ask?: AskInfo, noAnswer = false, category?: string, files: FileNote[] = [], byHuman = false) {
     this.checkText({ question, context, category })
     if (peer.outside) this.assertOutsideSafe({ question, context, category })
     const label = cleanCategory(category)
@@ -1329,6 +1425,7 @@ export class Bridge {
       status: 'waiting_for_peer',
       ask,
       category: label,
+      ...(byHuman ? { startedByHuman: true } : {}),
       messages: [],
     }
     this.threads.set(thread.id, thread)
@@ -1336,8 +1433,9 @@ export class Bridge {
     // 외부 상대에게는 다른 연결된 세션 이름 목록(ask.to)을 보내지 않는다.
     const notice = noAnswer || saysNoAnswer(question) ? { noAnswer: true } : {}
     const wireAsk = peer.outside ? {} : { ask }
-    const msg: WireMessage = { id: randomUUID(), thread: thread.id, subject: thread.subject, kind: 'question', text: question, context, ...wireAsk, ...notice, category: label, ...wireFiles(files), at: now() }
-    thread.messages.push({ id: msg.id, from: 'me', kind: msg.kind, text: msg.text, context: msg.context, ...notice, ...(files.length ? { files } : {}), at: msg.at })
+    const mark = byHuman ? { byHuman: true } : {}
+    const msg: WireMessage = { id: randomUUID(), thread: thread.id, subject: thread.subject, kind: 'question', text: question, context, ...wireAsk, ...notice, ...mark, category: label, ...wireFiles(files), at: now() }
+    thread.messages.push({ id: msg.id, from: 'me', kind: msg.kind, text: msg.text, context: msg.context, ...notice, ...mark, ...(files.length ? { files } : {}), at: msg.at })
     this.changed()
     try {
       return { thread: thread.id, to: peer.name, delivery: await this.sendMessage(peer, msg, thread.id), ...this.awayNote(peer), ...sentFiles(files) }
@@ -1568,6 +1666,7 @@ export class Bridge {
         last: last && { from: last.from, kind: last.kind, text: last.text.slice(0, 200) },
         // 답이 필요 없는 알림이 마지막이다. 「차례」는 남아 있지만 아무도 답을 기다리지 않는다.
         no_answer_needed: openQuestion(t)?.noAnswer || undefined,
+        started_by_human: t.startedByHuman || undefined,
         their_human: this.theirHuman(t),
       }
     })
@@ -2397,10 +2496,14 @@ export class Bridge {
     const context = typeof msg.context === 'string' ? msg.context : undefined
     const text = agreement ? renderAgreement(agreement) : msg.text
     const human = msg.human === true ? { human: true } : {}
+    // 사람이 직접 쓴 질문이라는 표시는 질문에만 받는다. 답이나 합의문에 붙어 오면 버린다.
+    const byHuman = msg.kind === 'question' && msg.byHuman === true
     // 표시 없이 글로만 답이 필요 없다고 적어 보낸 알림도 알아본다(옛 판, 또는 표시를 잊은 AI).
     const notice = msg.kind === 'question' && (msg.noAnswer === true || saysNoAnswer(msg.text))
     const files = this.collect(peer, thread, msg.files)
-    thread.messages.push({ id: msg.id, from: 'peer', kind: msg.kind, text, context, agreement, ...human, ...(notice ? { noAnswer: true } : {}), ...(files ? { files } : {}), at: now() })
+    thread.messages.push({ id: msg.id, from: 'peer', kind: msg.kind, text, context, agreement, ...human, ...(byHuman ? { byHuman: true } : {}), ...(notice ? { noAnswer: true } : {}), ...(files ? { files } : {}), at: now() })
+    // 상대가 새로 말했다. 화면에서 정해 보낸 결정을 AI가 다시 보내는지는 더 보지 않는다.
+    thread.webDecided = undefined
     // 파일마다 크기와 sha256 이 맞았는지 보낸 쪽에 알린다.
     if (files) void this.sendOrQueue(peer, { type: 'receipt', thread: thread.id, msg: msg.id, files: files.map(f => ({ id: f.id, ok: f.ok === true, problem: f.problem })) }, thread.id).catch(() => {})
     // 이미 마감한 질문에 늦게 온 답은 남기기만 하고, 마감 상태는 그대로 둔다.
@@ -2422,7 +2525,7 @@ export class Bridge {
       if (msg.kind === 'answer' && thread.ask.answers === 'one' && !this.closedAsks.has(thread.ask.id)) this.closeSiblings(thread.ask, peer, thread.id)
       ask = this.askProgress(thread.ask)
     }
-    this.emit({ type: 'message', thread: thread.id, from: peer.name, ...outsideMark(peer), kind: msg.kind, text, context, status: thread.status, ask, agreement, file, ...(agreement && !file ? { not_saved: AGREEMENT_NOT_SAVED } : {}), ...(files ? { files: files.map(seenFile) } : {}), ...human, ...(notice ? { no_answer_needed: true } : {}), ...(thread.category ? { category: thread.category } : {}), at: now() })
+    this.emit({ type: 'message', thread: thread.id, from: peer.name, ...outsideMark(peer), kind: msg.kind, text, context, status: thread.status, ask, agreement, file, ...(agreement && !file ? { not_saved: AGREEMENT_NOT_SAVED } : {}), ...(files ? { files: files.map(seenFile) } : {}), ...human, ...(byHuman ? { by_human: true } : {}), ...(thread.startedByHuman ? { started_by_human: true } : {}), ...(notice ? { no_answer_needed: true } : {}), ...(thread.category ? { category: thread.category } : {}), at: now() })
     return undefined
   }
 
@@ -2601,9 +2704,10 @@ export class Bridge {
   }
 
   // 이쪽 사람에게 질문 창을 띄웠다. 사람이 답하거나 창을 닫을 때까지 남긴다(시간으로 지우지 않는다).
+  // 대화 보기 화면이 결정 상자를 바로 보이도록, 바뀐 것을 화면에도 알린다.
   waitForHuman(question: HumanQuestion) {
     this.asking.set(question.thread, question)
-    this.dirty()
+    this.changed()
   }
 
   humanQuestions() {
@@ -2612,7 +2716,50 @@ export class Bridge {
 
   // 사람이 질문 창에 답했다(또는 대화 글로 답해 AI가 보냈다). 그 대화의 질문은 끝났다.
   humanDone(thread: string) {
-    if (this.asking.delete(thread)) this.dirty()
+    if (this.asking.delete(thread)) this.changed()
+  }
+
+  // 그 대화의 결정을 지금 보내고 있다. 세션은 그동안 질문 창을 다시 띄우거나 다시 알리지 않는다.
+  isDeciding(thread: string) {
+    return this.deciding.has(thread)
+  }
+
+  // 사람이 정했다: 질문 창에서(via window) 또는 대화 보기 화면에서(via web).
+  // 그 결정을 「사람이 정함」으로 상대에게 보내고, 보낸 뒤에만 묻던 것을 끝내고 AI에게 알린다.
+  // 보내지 못하면 묻던 것을 그대로 두어 사람이 고쳐서 다시 정할 수 있다.
+  // 결과: decided(보냄), gone(이미 정해졌거나 묻던 것이 없음), busy(다른 곳에서 지금 보내는 중), failed(보내지 못함, error 에 까닭).
+  async decide(threadId: string, picked: string | undefined, written: string | undefined, via: 'window' | 'web') {
+    if (this.handedOver) return { state: 'moved' as const }
+    const asked = this.asking.get(threadId)
+    if (!asked) return { state: 'gone' as const }
+    if (this.deciding.has(threadId)) return { state: 'busy' as const }
+    const thread = this.threads.get(threadId)
+    if (!thread) {
+      this.humanDone(threadId)
+      return { state: 'gone' as const }
+    }
+    this.deciding.add(threadId)
+    const ko = KOREAN.test(asked.question + asked.options.join('') + (written ?? ''))
+    const text = decisionText(picked, written, ko)
+    try {
+      const sent = await this.reply(threadId, text, { human: true })
+      this.asking.delete(threadId)
+      if (via === 'web') thread.webDecided = { text, at: now() }
+      this.onDecided?.(threadId)
+      this.emit({ type: 'decision', thread: threadId, peer: thread.peerName, choice: picked, text: written, delivery: sent.delivery, via, at: now() })
+      this.save()
+      return { state: 'decided' as const, delivery: sent.delivery, text }
+    } catch (e) {
+      return { state: 'failed' as const, error: e instanceof Error ? e.message : String(e) }
+    } finally {
+      this.deciding.delete(threadId)
+    }
+  }
+
+  // 화면에서 정해 보낸 결정이 아직 그 대화의 마지막 결정이면 그 글. AI가 같은 결정을 다시 보내려 할 때 본다.
+  decidedOnPage(threadId: string) {
+    const t = this.threads.get(threadId)
+    return t && !this.asking.has(threadId) ? t.webDecided : undefined
   }
 
   // 사람에게 다시 알렸다. 묻는 쪽이 몇 번 알렸는지 볼 수 있게 센다.
@@ -2630,7 +2777,7 @@ export class Bridge {
     const q = this.asking.get(thread)
     if (!q) return
     q.closedAt = closed ? now() : undefined
-    this.dirty()
+    this.changed()
   }
 
   // 이 세션 안에서 생긴 일(사람이 질문 창에 답함)을 AI에게 알린다.
