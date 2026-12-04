@@ -29383,7 +29383,7 @@ button { font: inherit; color: inherit; }
 .plain { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* \uB9E8 \uC704: \uC774\uB984, \uC2E4\uC2DC\uAC04 \uD45C\uC2DC, \uB2E8\uCD94. \uD654\uBA74\uC744 \uB0B4\uB9AC\uBA74 \uC544\uB798 \uAE08\uC774 \uB098\uD0C0\uB09C\uB2E4. */
-.top { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; padding: 12px max(16px, calc((100vw - 1180px) / 2 + 16px)); background: color-mix(in srgb, var(--bg) 80%, transparent); -webkit-backdrop-filter: blur(14px) saturate(1.3); backdrop-filter: blur(14px) saturate(1.3); border-bottom: 1px solid var(--line); }
+.top { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; padding: 12px max(16px, calc((100vw - 1680px) / 2 + 16px)); background: color-mix(in srgb, var(--bg) 80%, transparent); -webkit-backdrop-filter: blur(14px) saturate(1.3); backdrop-filter: blur(14px) saturate(1.3); border-bottom: 1px solid var(--line); }
 @supports (animation-timeline: scroll()) {
   .top { border-bottom-color: transparent; animation: edge linear both; animation-timeline: scroll(root); animation-range: 0px 72px; }
   @keyframes edge { to { border-bottom-color: var(--line); } }
@@ -29415,7 +29415,7 @@ button.chip.main:hover { background: linear-gradient(135deg, var(--accent), var(
 .live.off .beacon { background: var(--warn); }
 .on .live.off .beacon::after { animation: none; }
 
-main { max-width: 1180px; margin: 0 auto; padding: 18px 16px 90px; transition: opacity .3s; }
+main { max-width: 1680px; margin: 0 auto; padding: 18px 16px 90px; transition: opacity .3s; }
 .offline main { opacity: .55; }
 .on.boot .panel, .on.boot .info { animation: enter .6s var(--ease) both; }
 .on.boot .info { animation-delay: .08s; }
@@ -29491,18 +29491,80 @@ button.sess:hover { background: var(--soft); }
 /* \uAC1C\uC778\uC6A9\uC73C\uB85C \uC774\uC5B4\uC9C4 \uC138\uC158. \uADF8\uB8F9\uC5D0 \uB123\uC744 \uC218 \uC788\uB2E4. */
 .privrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); padding: 7px 10px; border-radius: 10px; background: var(--soft); }
 .privrow > span { flex: 1 1 220px; }
+/* \uC5F0\uACB0 \uB760: \uD3C9\uC18C\uC5D0\uB294 \uC5F0\uACB0 \uADF8\uB9BC\uC744 \uD55C \uC904\uB85C \uC811\uB294\uB2E4(2026-12-04, \uC0AC\uB78C\uC774 \uC815\uD568: \u300C\uC704\uC5D0 \uC5F0\uACB0 \uC138\uC158\uC744 \uC880 \uC791\uAC8C \uD574\uC8FC\uB358\uAC00\u300D).
+   \uC138\uC158\uC740 \uC791\uC740 \uC54C\uC57D\uC774 \uB418\uACE0, \uC22B\uC790\uB294 \uB300\uD654 \xB7 \uB2F5 \uAE30\uB2E4\uB9BC \xB7 \uC0AC\uB78C \uACB0\uC815 \uB300\uAE30\uB9CC \uB0A8\uB294\uB2E4. \u300C\uC790\uC138\uD788\u300D\uB97C \uB204\uB974\uBA74 \uC5F0\uACB0 \uADF8\uB9BC \uC804\uCCB4\uAC00 \uD3BC\uCCD0\uC9C4\uB2E4. */
+.panel { position: relative; }
+.pextra { display: none; }
+.sflag { display: none; }
+.pmore { display: block; width: 100%; padding: 6px 0 7px; border: 0; border-top: 1px solid var(--line); background: none; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; transition: background-color .15s, color .15s; }
+.pmore:hover { background: var(--soft); color: var(--text); }
+.panel.slim { display: flex; align-items: center; gap: 8px 10px; padding: 5px 6px 5px 10px; margin-bottom: 12px; }
+.panel.slim .net { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 2px 0; background: none; max-height: none; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.panel.slim #wires, .panel.slim .downs { display: none; }
+.panel.slim .sess.me { flex: none; gap: 9px; max-width: 280px; padding: 0 12px 0 0; border-right: 1px solid var(--line); border-radius: 0; }
+.panel.slim .sess.me .avatar { width: 30px; height: 30px; font-size: 13px; box-shadow: none; }
+.panel.slim .sess.me .sname { font-size: 13.5px; }
+.panel.slim .sess.me .ssub { font-size: 11.5px; }
+.panel.slim .sess.me .ssub + .ssub, .panel.slim .sess.me .stag { display: none; }
+.panel.slim .peers { flex: none; flex-direction: row; gap: 6px; padding: 0; }
+.panel.slim .sess:not(.me) { flex: none; width: auto; gap: 7px; padding: 3px 10px 3px 3px; border: 1px solid var(--line); border-radius: 99px; }
+.panel.slim .sess:not(.me) .avatar { width: 24px; height: 24px; font-size: 11px; }
+.panel.slim .sess:not(.me) .st { width: 8px; height: 8px; }
+.panel.slim .sess:not(.me) .ssub { display: none; }
+.panel.slim .sess:not(.me) .sname { font-size: 12.5px; max-width: 240px; }
+.panel.slim .sess:not(.me) .stag { padding: 3px 7px; font-size: 11px; }
+.panel.slim .sess.think .stag > span:last-child { display: none; }
+.panel.slim .sflag:not(:empty) { display: inline; flex: none; font-size: 11px; font-weight: 600; color: var(--muted); }
+.panel.slim .sess.down .sflag { color: var(--warn); }
+.panel.slim .nopeer { padding: 0; font-size: 12.5px; white-space: nowrap; }
+.panel.slim .stats { display: flex; flex: none; gap: 2px; border: 0; overflow: visible; }
+.panel.slim .stat { flex-direction: row; align-items: baseline; gap: 5px; padding: 4px 8px; margin: 0; border: 0; border-radius: 8px; font-size: 12px; white-space: nowrap; }
+.panel.slim .stat .num { font-size: 14px; }
+.panel.slim .stat.hot { background: color-mix(in srgb, var(--note-b) 12%, transparent); }
+.panel.slim .stat[data-key=links], .panel.slim .stat[data-key=msgs] { display: none; }
+.panel.slim .pextra { display: flex; flex: none; gap: 6px; }
+.panel.slim .pextra:empty { display: none; }
+.palert { font: inherit; font-size: 12px; font-weight: 600; line-height: 1; padding: 6px 10px; border-radius: 99px; border: 1px solid var(--line); background: var(--soft); color: var(--muted); cursor: pointer; white-space: nowrap; }
+.palert.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, var(--line)); background: color-mix(in srgb, var(--warn) 9%, transparent); }
+.panel.slim .pmore { flex: none; width: auto; padding: 6px 11px; border: 1px solid var(--line); border-radius: 9px; }
+@container panel (max-width: 719px) {
+  .panel.slim .stat:not(.hot) { display: none; }
+}
 /* \uC22B\uC790 \uB760. \uCE78 \uB108\uBE44\uAC00 \uAC19\uC544\uC11C \uC904\uC774 \uB9DE\uB294\uB2E4. */
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(108px, 1fr)); border-top: 1px solid var(--line); overflow: hidden; }
 .stat { display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 11px 20px 12px; margin: -1px 0 0 -1px; border-left: 1px solid var(--line); border-top: 1px solid var(--line); font-size: 12px; line-height: 1.4; color: var(--muted); }
 .num { display: block; font-weight: 650; font-size: 20px; line-height: 1.25; color: var(--text); font-variant-numeric: tabular-nums; }
 .stat.hot, .stat.hot .num { color: var(--note-b); }
-.info { display: flex; flex-wrap: wrap; gap: 2px 14px; justify-content: space-between; margin: 0 4px 18px; color: var(--muted); font-size: 12.5px; }
+/* \uD3EC\uD2B8\uC640 \uC911\uACC4 \uC11C\uBC84\uB294 \uC5F0\uACB0 \uB760\uC5D0, \uB9C8\uC9C0\uB9C9 \uBCC0\uACBD \uC2DC\uAC01\uC740 \u300C\uC2E4\uC2DC\uAC04\u300D \uD45C\uC2DC\uC758 \uD480\uC774\uC5D0 \uC788\uB2E4. \uC774 \uC904\uC740 \uC138\uC158\uC5D0 \uB2FF\uC9C0 \uC54A\uC744 \uB54C\uB9CC \uBCF4\uC778\uB2E4. */
+.info { display: none; flex-wrap: wrap; gap: 2px 14px; justify-content: space-between; margin: 0 4px 18px; color: var(--muted); font-size: 12.5px; }
 .me, .refresh { margin: 0; }
+.offline .info { display: flex; }
 .offline .refresh { color: var(--warn); font-weight: 600; }
 
-/* \uC138\uC158\uC774\uB098 \uBD84\uB958\uB97C \uACE8\uB77C \uADF8 \uB300\uD654\uB9CC \uBCF8\uB2E4 */
-.filterbar { display: flex; flex-wrap: wrap; gap: 8px 22px; }
-.filters { display: flex; gap: 6px; flex-wrap: wrap; }
+/* \uC138\uC158\uC774\uB098 \uBD84\uB958\uB97C \uACE8\uB77C \uADF8 \uB300\uD654\uB9CC \uBCF8\uB2E4. \uC67C\uCABD \uC5F4 \u300C+ \uC0C8 \uB300\uD654\u300D \uBC11\uC758 \uB450 \uB2E8\uCD94\uB97C \uB204\uB974\uBA74 \uADF8 \uC790\uB9AC\uC5D0\uC11C \uBAA9\uB85D\uC774 \uD3BC\uCCD0\uC9C4\uB2E4
+   (2026-12-04, \uC0AC\uB78C\uC774 \uC815\uD568: \u300C\uD544\uD130\uB97C \uC67C\uCABD\uC774\uB098 \uC624\uB978\uCABD\uC73C\uB85C \uBE7C\uC8FC\uACE0\u300D). */
+.shead { display: flex; flex-direction: column; gap: 8px; flex: none; }
+.fbar { display: flex; gap: 6px; align-items: stretch; }
+.fbar:not(:has(button:not([hidden]))) { display: none; }
+.fbtn { flex: 1 1 0; min-width: 0; display: inline-flex; align-items: center; gap: 6px; padding: 7px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--text); font: inherit; font-size: 12.5px; line-height: 1.3; cursor: pointer; transition: border-color .15s, background-color .15s; }
+.fbtn:hover { border-color: color-mix(in srgb, var(--muted) 45%, var(--line)); }
+.fbtn[hidden], .fclear[hidden] { display: none; }
+.fk { flex: none; color: var(--muted); }
+.fv { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; font-weight: 600; }
+.chev { flex: none; color: var(--muted); font-size: 13px; line-height: 1; }
+.on .chev { transition: rotate .25s var(--ease); }
+.fbtn[aria-expanded=true] { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.fbtn[aria-expanded=true] .chev { rotate: 180deg; }
+.fbtn.picked { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); background: color-mix(in srgb, var(--accent) 9%, var(--card)); }
+.fbtn.picked .fv { color: var(--accent); }
+.fclear { flex: none; font: inherit; font-size: 15px; line-height: 1; padding: 0 9px; border-radius: 10px; border: 1px solid transparent; background: none; color: var(--accent); cursor: pointer; }
+.fclear:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.fbtn:focus-visible, .fclear:focus-visible, .pmore:focus-visible, .palert:focus-visible, .sub[tabindex]:focus-visible, .ctosum:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 1px; }
+.filters { display: flex; flex-direction: column; gap: 2px; max-height: 38vh; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); box-shadow: var(--shadow); }
+.filters .chip { display: flex; justify-content: space-between; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: none; text-align: left; cursor: pointer; }
+.filters .chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.filters .chip:hover { background: var(--soft); }
+.filters .chip.sel { background: color-mix(in srgb, var(--accent) 12%, var(--card)); }
 .filters[hidden], .wrap[hidden], .room[hidden], .board[hidden] { display: none; }
 
 /* \uB300\uD654 \uCE74\uB4DC */
@@ -29544,10 +29606,13 @@ button.sess:hover { background: var(--soft); }
 @media (max-width: 860px) {
   .board { grid-template-columns: minmax(0, 1fr); }
   .pane, .side { grid-column: 1; grid-row: auto; }
-  .side { position: static; flex-direction: row; align-items: stretch; max-height: none; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x proximity; padding: 3px 3px 8px; margin: -3px; }
-  .rooms { flex-direction: row; flex: none; overflow: visible; padding: 0; margin: 0; }
-  .newbtn { width: auto; position: sticky; left: 0; z-index: 2; background: var(--card); box-shadow: 6px 0 10px -6px rgba(0, 0, 0, .18); }
-  .rnone { align-self: center; white-space: nowrap; padding: 0 6px; }
+  .side { position: static; max-height: none; }
+  .rooms { flex-direction: row; flex: none; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x proximity; padding: 3px 3px 8px; margin: -3px; }
+  .shead { flex-direction: row; flex-wrap: wrap; align-items: stretch; }
+  .newbtn { width: auto; flex: 0 0 auto; }
+  .fbar { flex: 1 1 220px; }
+  .filters { flex: 1 1 100%; }
+  .rnone { white-space: nowrap; padding: 0 6px; }
   .room { flex: 0 0 min(80%, 300px); scroll-snap-align: start; }
 }
 .conv { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px 18px; box-shadow: var(--shadow); --ring: var(--muted); }
@@ -29565,7 +29630,8 @@ button.sess:hover { background: var(--soft); }
 /* \uC9C8\uBB38\uC5D0 \uBD99\uC740 \uBD84\uB958 */
 .cat { flex: none; margin-top: 2px; font-size: 11.5px; font-weight: 650; line-height: 1.3; padding: 3px 8px; border-radius: 7px; color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); white-space: nowrap; }
 .cat:empty { display: none; }
-.subject { font-size: 16px; font-weight: 650; line-height: 1.4; letter-spacing: -.005em; margin: 0; overflow-wrap: anywhere; flex: 1 1 240px; min-width: 0; }
+.subject { font-size: 15px; font-weight: 650; line-height: 1.4; letter-spacing: -.005em; margin: 0; overflow-wrap: anywhere; flex: 1 1 240px; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.newconv .subject { display: block; }
 .status { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; line-height: 1.3; padding: 4px 10px; border-radius: 99px; color: var(--ring); background: color-mix(in srgb, var(--ring) 12%, transparent); transition: color .25s, background-color .25s; }
 .sdot { position: relative; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
 /* \uB2F5\uC774 \uC624\uAC04 \uB300\uD654\uC640 \uD569\uC758\uD55C \uB300\uD654\uB294 \uC810 \uB300\uC2E0 \uCCB4\uD06C\uB85C \uB05D\uB0AC\uC74C\uC744 \uBCF4\uC778\uB2E4 */
@@ -29581,12 +29647,15 @@ button.sess:hover { background: var(--soft); }
 .pin[aria-pressed=true] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .pin[aria-pressed=true] svg { rotate: 0deg; fill: currentColor; }
 .sub { margin-top: 5px; font-size: 12.5px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
+/* \uBC1B\uB294 \uCABD \xB7 \uC8FC\uC18C \xB7 \uC2DC\uC791 \uC2DC\uAC01\uC740 \uD55C \uC904\uB85C \uC904\uC5EC \uB450\uACE0, \uB204\uB974\uBA74 \uB2E4 \uD3BC\uCE5C\uB2E4. */
+.conv:not(.newconv) > .sub { margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; border-radius: 6px; }
+.conv:not(.newconv) > .sub.full { white-space: normal; }
 .badge { font-weight: 650; color: var(--in-b); margin-right: 8px; white-space: nowrap; }
 .badge.out { color: var(--out-b); }
 /* \uC5EC\uB7FF\uC5D0\uAC8C \uBCF4\uB0B8 \uC9C8\uBB38: \uBC1B\uC740 \uC0AC\uB78C\uB9C8\uB2E4 \uB2F5\uD588\uB294\uC9C0 */
-.people { display: flex; gap: 6px; flex-wrap: wrap; margin: 9px 0 0; }
+.people { display: flex; gap: 6px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 7px 0 0; }
 .people:empty { display: none; }
-.pp { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; line-height: 1.3; padding: 3px 9px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); }
+.pp { flex: none; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; line-height: 1.3; padding: 3px 9px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); }
 .pp::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .pp.ok { color: var(--out-b); border-color: color-mix(in srgb, var(--out-b) 35%, var(--line)); }
 .pp.wait { color: var(--in-b); border-color: color-mix(in srgb, var(--in-b) 35%, var(--line)); }
@@ -29594,14 +29663,14 @@ button.sess:hover { background: var(--soft); }
 
 /* \uC8FC\uACE0\uBC1B\uC740 \uAE00 */
 /* \uCC44\uD305 \uB0B4\uC6A9\uC774 \uAD6C\uB974\uB294 \uC790\uB9AC. \uB113\uC740 \uD654\uBA74\uC5D0\uC11C\uB294 \uC774 \uC548\uC5D0\uC11C\uB9CC \uAD6C\uB978\uB2E4. */
-.scroll { margin-top: 14px; border-top: 1px solid var(--line); }
+.scroll { margin-top: 10px; border-top: 1px solid var(--line); }
 .scroll:focus-visible { outline-offset: -2px; }
 .msgs { list-style: none; margin: 0; padding: 14px 6px 6px 4px; display: flex; flex-direction: column; gap: 10px; }
-.msg { max-width: min(86%, 640px); min-width: 0; }
+.msg { max-width: min(80%, 740px); min-width: 0; }
 .msg.peer { align-self: flex-start; }
 .msg.mine { align-self: flex-end; }
 .msg.note { align-self: center; max-width: 92%; }
-.msg.agreement { align-self: stretch; max-width: none; margin-top: 4px; }
+.msg.agreement { align-self: stretch; max-width: 900px; margin-top: 4px; }
 .on .msg { transition: opacity .3s ease-out, translate .45s var(--ease); transition-delay: calc(var(--i, 0) * 40ms); }
 .bubble { position: relative; padding: 9px 13px 10px; border-radius: 14px; background: var(--in); --b: var(--in-b); }
 .peer .bubble { border-bottom-left-radius: 5px; }
@@ -29693,11 +29762,17 @@ body.offline .dfoot .chip.main { opacity: .5; pointer-events: none; }
 .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0 0 12px; padding: 0; border: 0; font-size: 12.5px; color: var(--muted); }
 .field legend { padding: 0; margin-bottom: 6px; }
 .pick { display: flex; flex-wrap: wrap; gap: 6px; }
-.to { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; font-size: 13px; color: var(--text); padding: 7px 11px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); cursor: pointer; transition: border-color .15s, background-color .15s; }
+.to { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; font-size: 12.5px; color: var(--text); padding: 5px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); cursor: pointer; transition: border-color .15s, background-color .15s; }
 .to:has(input:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--card)); }
 .to:has(input:disabled) { opacity: .45; cursor: not-allowed; }
 .to input { margin: 0; accent-color: var(--accent); }
 .tos { font-size: 11.5px; color: var(--muted); }
+.tos:empty { display: none; }
+/* \uC5EC\uB7FF\uC774 \uC788\uB294 \uBC29\uC758 \uBC1B\uB294 \uCABD\uC740 \uD3C9\uC18C\uC5D0 \uD55C \uB2E8\uCD94\uB85C \uC811\uC5B4 \uB454\uB2E4. \uB204\uB974\uBA74 \uC138\uC158\uB9C8\uB2E4 \uACE0\uB974\uB294 \uCE78\uC774 \uD3BC\uCCD0\uC9C4\uB2E4. */
+.ctosum { font: inherit; font-size: 12.5px; line-height: 1; padding: 7px 11px; border-radius: 99px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; }
+.ctosum[hidden] { display: none; }
+.ctosum:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.ctosum[aria-expanded=true] { border-color: var(--accent); color: var(--accent); }
 .modes { display: flex; gap: 16px; flex-wrap: wrap; font-size: 13px; color: var(--text); margin: -2px 0 12px; }
 .modes[hidden] { display: none; }
 .modes label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
@@ -29729,6 +29804,7 @@ body.offline .dfoot .chip.main { opacity: .5; pointer-events: none; }
 .cbox[hidden], .cshelf[hidden], .cextra[hidden], .ctog[hidden], .chint[hidden] { display: none; }
 .ctext { box-sizing: border-box; display: block; width: 100%; height: auto; field-sizing: content; min-block-size: calc(2lh + 16px); max-block-size: calc(8lh + 16px); overflow-y: auto; resize: none; font: inherit; font-size: 14px; line-height: 1.5; padding: 11px 14px 5px; border: 0; outline: none; background: transparent; color: var(--text); }
 .ctext:focus-visible { outline: none; }
+.conv:not(.newconv) .ctext { min-block-size: calc(1lh + 16px); }
 .ctext:disabled { opacity: .6; cursor: not-allowed; }
 .ctools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 8px 8px 10px; }
 .ctog { font: inherit; font-size: 12px; line-height: 1; padding: 6px 10px; border-radius: 99px; border: 1px solid var(--line); background: none; color: var(--muted); cursor: pointer; transition: border-color .15s, background-color .15s, color .15s; }
@@ -29788,19 +29864,20 @@ body.offline .csend { opacity: .5; pointer-events: none; }
 }
 @media (hover: none) and (pointer: coarse) {
   .ctext, .dtext, .field textarea, .field input.txt { font-size: 16px; }
-  .chip, .opt, .to, .cmode, .cfold, .pin, .ctog, .cseg button, .newbtn, .cnew { min-height: 44px; }
+  .chip, .opt, .to, .cmode, .cfold, .pin, .ctog, .cseg button, .newbtn, .cnew, .fbtn, .fclear, .pmore, .palert, .ctosum { min-height: 44px; }
   .csend { height: 44px; padding: 0 14px 0 16px; }
 }
 
 /* \uB113\uACE0 \uCDA9\uBD84\uD788 \uB192\uC740 \uD654\uBA74\uC5D0\uC11C\uB294 \uD654\uBA74 \uC804\uCCB4\uAC00 \uAD6C\uB974\uC9C0 \uC54A\uB294\uB2E4(2026-11-17, \uC0AC\uB78C\uC774 \uC815\uD568: \u300C\uB300\uD654 \uBAA9\uB85D\uACFC \uCC44\uD305 \uB0B4\uC6A9\uC774 \uAC01\uAC01 \uB530\uB85C \uC2A4\uD06C\uB864\u300D).
    \uBA38\uB9AC\uC640 \uC5F0\uACB0 \uADF8\uB9BC\uC740 \uADF8\uB300\uB85C \uC788\uACE0, \uB300\uD654 \uBAA9\uB85D\uACFC \uCC44\uD305 \uB0B4\uC6A9\uC774 \uC800\uB9C8\uB2E4 \uB530\uB85C \uAD6C\uB978\uB2E4. \uC881\uAC70\uB098 \uB0AE\uC740 \uD654\uBA74\uC5D0\uC11C\uB294 \uC804\uCC98\uB7FC \uD654\uBA74 \uC804\uCCB4\uAC00 \uAD6C\uB978\uB2E4. */
-@media (min-width: 861px) and (min-height: 680px) {
+@media (min-width: 861px) and (min-height: 560px) {
   body { display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; }
   .top { position: static; flex: none; border-bottom-color: var(--line); animation: none; }
   main { flex: 1 1 auto; min-height: 0; width: 100%; display: flex; flex-direction: column; padding-bottom: 16px; }
-  .panel, .info, .filterbar { flex: none; }
+  .panel, .info { flex: none; }
   /* \uCC44\uD305 \uC790\uB9AC\uB97C \uB113\uD788\uB824\uACE0 \uC22B\uC790 \uC904\uC744 \uC5F0\uACB0 \uADF8\uB9BC \uC606\uC5D0 \uB454\uB2E4. \uC5F0\uACB0\uB41C \uC138\uC158\uC774 \uB9CE\uC73C\uBA74 \uC5F0\uACB0 \uADF8\uB9BC \uC548\uC5D0\uC11C \uAD6C\uB978\uB2E4. */
-  .panel { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .panel:not(.slim) { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .pmore { grid-column: 1 / -1; }
   .net { grid-column: 1; grid-row: 1; max-height: 30vh; overflow-y: auto; overscroll-behavior: contain; }
   .stats { grid-column: 2; grid-row: 1; grid-template-columns: repeat(2, minmax(104px, auto)); align-content: center; border-top: 0; border-left: 1px solid var(--line); }
   .stat { padding: 8px 18px; }
@@ -29818,6 +29895,8 @@ body.offline .csend { opacity: .5; pointer-events: none; }
   .scroll { flex: 1 1 auto; min-height: 120px; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; scrollbar-width: thin; }
   /* \uC785\uB825 \uCE78\uC774 \uCEE4\uC838\uB3C4(\uC0AC\uB78C \uCD94\uAC00, \uAE34 \uAE00) \uB300\uD654 \uAE00 \uC790\uB9AC\uB97C \uB2E4 \uBA39\uC9C0 \uC54A\uAC8C, \uC785\uB825 \uCE78\uC740 \uCE74\uB4DC\uC758 \uC808\uBC18 \uB0A8\uC9D3\uAE4C\uC9C0\uB9CC \uC790\uB77C\uACE0 \uADF8 \uC548\uC5D0\uC11C \uAD6C\uB978\uB2E4. */
   .conv > .compose { max-height: 58%; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+  /* AI\uAC00 \uB118\uAE34 \uACB0\uC815\uC774 \uAE38\uC5B4\uB3C4 \uB300\uD654 \uAE00\uC774 \uBCF4\uC774\uAC8C, \uACB0\uC815 \uC0C1\uC790\uB3C4 \uCE74\uB4DC\uC758 \uC77C\uBD80\uAE4C\uC9C0\uB9CC \uC790\uB77C\uACE0 \uADF8 \uC548\uC5D0\uC11C \uAD6C\uB978\uB2E4. */
+  .conv > .decide { flex: none; max-height: 42%; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
   .newconv > #newbox .compose { max-height: none; }
 }
 
@@ -29849,7 +29928,7 @@ body.offline .csend { opacity: .5; pointer-events: none; }
   </div>
 </header>
 <main>
-  <section class="panel" aria-label="\uC5F0\uACB0 \uC0C1\uD0DC">
+  <section class="panel slim" id="panel" aria-label="\uC5F0\uACB0 \uC0C1\uD0DC">
     <div class="net" id="net">
       <svg id="wires" aria-hidden="true"></svg>
       <div class="peers" id="peers"></div>
@@ -29857,20 +29936,27 @@ body.offline .csend { opacity: .5; pointer-events: none; }
     </div>
     <div class="downs" id="downs"></div>
     <div class="downs" id="privs"></div>
+    <div class="pextra" id="pextra"></div>
     <div class="stats" id="stats"></div>
+    <button class="pmore" id="pmore" type="button" aria-expanded="false">\uC790\uC138\uD788 \u25BE</button>
   </section>
   <div class="info">
     <p class="me" id="me"></p>
     <p class="refresh" id="refresh" role="status"></p>
   </div>
-  <div class="filterbar">
-    <div class="filters" id="filters" role="group" aria-label="\uC138\uC158\uC744 \uACE8\uB77C \uBCF4\uAE30" hidden></div>
-    <div class="filters" id="cats" role="group" aria-label="\uBD84\uB958\uB97C \uACE8\uB77C \uBCF4\uAE30" hidden></div>
-  </div>
   <p class="plain" id="said" role="status"></p>
   <div class="board" id="board" hidden>
     <div class="side">
-      <button class="newbtn" id="newconv" type="button" aria-current="false"><span class="plus" aria-hidden="true">+</span><span id="newlabel">\uC0C8 \uB300\uD654</span></button>
+      <div class="shead">
+        <button class="newbtn" id="newconv" type="button" aria-current="false"><span class="plus" aria-hidden="true">+</span><span id="newlabel">\uC0C8 \uB300\uD654</span></button>
+        <div class="fbar">
+          <button class="fbtn" id="fsess" type="button" aria-expanded="false" aria-controls="filters" hidden><span class="fk">\uC138\uC158</span><span class="fv" id="fsessv">\uC804\uCCB4</span><span class="chev" aria-hidden="true">\u25BE</span></button>
+          <button class="fbtn" id="fcat" type="button" aria-expanded="false" aria-controls="cats" hidden><span class="fk">\uBD84\uB958</span><span class="fv" id="fcatv">\uC804\uCCB4</span><span class="chev" aria-hidden="true">\u25BE</span></button>
+          <button class="fclear" id="fclear" type="button" aria-label="\uACE0\uB978 \uC138\uC158\uACFC \uBD84\uB958 \uD480\uAE30" title="\uACE0\uB978 \uC138\uC158\uACFC \uBD84\uB958 \uD480\uAE30" hidden>\xD7</button>
+        </div>
+        <div class="filters" id="filters" role="group" aria-label="\uC138\uC158\uC744 \uACE8\uB77C \uBCF4\uAE30" hidden></div>
+        <div class="filters" id="cats" role="group" aria-label="\uBD84\uB958\uB97C \uACE8\uB77C \uBCF4\uAE30" hidden></div>
+      </div>
       <p class="rnone" id="rnone" hidden></p>
       <nav class="rooms" id="rooms" aria-label="\uB300\uD654 \uBAA9\uB85D"></nav>
     </div>
@@ -29976,8 +30062,18 @@ function el(tag, cls, text) {
   return e
 }
 // \uC678\uBD80\uC6A9 \uCF54\uB4DC\uB85C \uC774\uC5B4\uC9C4 \uC138\uC158\uC740 \uC774\uB984 \uB4A4\uC5D0 \uD45C\uC2DC\uB97C \uBD99\uC5EC \uBCF4\uC778\uB2E4. \uADF8 \uC774\uB984\uC740 \uADF8\uCABD\uC774 \uC815\uD55C \uAE00\uC774\uB77C \uB3D9\uB8CC\uC758 \uC774\uB984\uACFC \uAC19\uC744 \uC218\uB3C4 \uC788\uB2E4.
+// \uD654\uBA74\uC5D0 \uC4F0\uB294 \uC138\uC158 \uC774\uB984\uC740 \uB4A4\uC758 \u300C@ \uCEF4\uD4E8\uD130 \uC774\uB984\u300D\uC744 \uB5C0\uB2E4. \uB5BC\uBA74 \uB2E4\uB978 \uC138\uC158\uACFC \uC774\uB984\uC774 \uAC19\uC544\uC9C8 \uB54C\uB9CC \uADF8\uB300\uB85C \uB454\uB2E4. \uC804\uCCB4 \uC774\uB984\uC740 \uD480\uC774(title)\uC640 \uB300\uD654 \uC815\uBCF4\uC5D0 \uC788\uB2E4.
+let knownNames = []
+function shortName(name, all) {
+  const at = name.indexOf(' @ ')
+  if (at < 1) return name
+  const end = name.indexOf(' ', at + 3)
+  const short = name.slice(0, at) + (end < 0 ? '' : name.slice(end))
+  if (all !== false && knownNames.some(n => n !== name && shortName(n, false) === short)) return name
+  return short
+}
 function nameOf(c) {
-  return c.peerName + (c.outside ? ' (\uC678\uBD80)' : '')
+  return shortName(c.peerName) + (c.outside ? ' (\uC678\uBD80)' : '')
 }
 function put(node, text) {
   if (node.textContent !== text) node.textContent = text
@@ -30055,7 +30151,7 @@ const net = (() => {
     if (t) return t
     const node = el(kind === 'peer' ? 'button' : 'div', 'sess ' + kind)
     const avatar = el('span', 'avatar'), ini = el('span'), ring = el('i', 'ring'), info = el('span', 'sinfo'), name = el('span', 'sname'), sub = el('span', 'ssub'), about = el('span', 'ssub')
-    const tag = el('span', 'stag'), dots = el('span', 'dots'), tagText = el('span')
+    const tag = el('span', 'stag'), dots = el('span', 'dots'), tagText = el('span'), flag = el('span', 'sflag')
     avatar.setAttribute('aria-hidden', 'true')
     avatar.append(ini, ring, el('i', 'st'))
     dots.setAttribute('aria-hidden', 'true')
@@ -30068,7 +30164,7 @@ const net = (() => {
       info.append(about, tag)
       box.insertBefore(node, peersBox)
     } else {
-      node.append(tag)
+      node.append(flag, tag)
       node.style.setProperty('--tone', toneOf(key))
       wire = document.createElementNS(NS, 'path')
       wire.setAttribute('class', kind === 'ghost' ? 'wire ghost' : 'wire')
@@ -30079,7 +30175,7 @@ const net = (() => {
       node.setAttribute('aria-pressed', 'false')
       node.addEventListener('click', () => setFilter(key))
     }
-    t = { key, kind, node, avatar, ini, ring, name, sub, about, tagText, wire, drawn: false }
+    t = { key, kind, node, avatar, ini, ring, name, sub, about, tagText, flag, wire, drawn: false }
     tiles.set(key, t)
     return t
   }
@@ -30090,7 +30186,7 @@ const net = (() => {
   }
   function fill(t, name, sub, about) {
     put(t.ini, (Array.from(name.trim())[0] || '?').toUpperCase())
-    put(t.name, name)
+    put(t.name, shortName(name))
     put(t.sub, sub)
     put(t.about, about)
     const full = [name, sub, about].filter(Boolean).join(' \xB7 ')
@@ -30144,7 +30240,8 @@ const net = (() => {
         else if (WAIT[ph] && !toward.has(c.peer)) toward.set(c.peer, 'back')
       }
       const who = about => (about ? [about.app, about.model, about.effort].filter(Boolean).join(' \xB7 ') : '')
-      fill(me, data.me.name, data.me.open ? (data.me.outside_only ? '\uC774 \uC138\uC158 \xB7 \uC678\uBD80\uC6A9 \uC804\uC6A9' : '\uC774 \uC138\uC158 \xB7 \uD3EC\uD2B8 ' + data.me.port) : '\uC774 \uC138\uC158 \xB7 \uBE0C\uB9BF\uC9C0 \uB2EB\uD798', who(data.me.about))
+      const relay = data.me.relay ? ' \xB7 \uC911\uACC4 \uC11C\uBC84 ' + ({ connected: '\uC5F0\uACB0\uB428', connecting: '\uC5F0\uACB0\uD558\uB294 \uC911', off: '\uAEBC\uC9D0' }[data.me.relay.status] ?? '\uB2FF\uC9C0 \uC54A\uC74C') : ''
+      fill(me, data.me.name, (data.me.open ? (data.me.outside_only ? '\uC774 \uC138\uC158 \xB7 \uC678\uBD80\uC6A9 \uC804\uC6A9' : '\uC774 \uC138\uC158 \xB7 \uD3EC\uD2B8 ' + data.me.port) : '\uC774 \uC138\uC158 \xB7 \uBE0C\uB9BF\uC9C0 \uB2EB\uD798') + relay, who(data.me.about))
       me.node.classList.toggle('closed', !data.me.open)
       for (const l of (data.links || []).slice(0, 16)) {
         const t = tile(l.key, 'peer'), down = l.state === 'reconnecting', off = l.state === 'ai_closed'
@@ -30157,6 +30254,7 @@ const net = (() => {
         // \u300C\uC5F0\uACB0\uB428\u300D\uC740 \uADF8\uCABD AI\uAC00 \uC9C0\uAE08 \uC77D\uACE0 \uB2F5\uD560 \uC218 \uC788\uC744 \uB54C\uB9CC \uC4F4\uB2E4(2026-12-01, \uC0AC\uB78C\uC774 \uC815\uD568: \u300CAI\uAC00 \uC5F0\uACB0\uC774 \uC548\uB418\uC5B4\uC787\uB294\uB370 \uBB50\uAC00 \uC5F0\uACB0 \uB418\uC5C8\uB2E4\uB294\uAC70\uC9C0?\u300D).
         const state = down ? '\uB2E4\uC2DC \uBD99\uB294 \uC911' : off ? AI_OFF + (l.away ? ' \xB7 ' + hm(l.away) + '\uBD80\uD130' : '') : l.via === 'relay' ? '\uC911\uACC4\uB85C \uC5F0\uACB0\uB428' : l.via === 'pickup' ? '\uC0C1\uB300\uAC00 \uAC00\uC838\uAC00\uB294 \uC911' : '\uC5F0\uACB0\uB428'
         fill(t, l.name, [l.outside ? '\uC678\uBD80 \uC138\uC158' : '', state, l.private && !l.outside ? '\uAC1C\uC778\uC6A9' : '', who(l.about)].filter(Boolean).join(' \xB7 '), '')
+        put(t.flag, down ? '\uB04A\uAE40' : off ? AI_OFF : '')
       }
       for (const c of (data.connecting || []).slice(0, 4)) {
         const key = ':in:' + c.name, t = tile(key, 'ghost')
@@ -30241,6 +30339,7 @@ const stats = (() => {
       let s = made[key]
       if (!s) {
         s = made[key] = { wrap: el('div', 'stat'), text: el('span'), num: el('b', 'num'), value: null }
+        s.wrap.dataset.key = key
         s.wrap.append(s.text, s.num)
         box.append(s.wrap)
       }
@@ -30435,6 +30534,17 @@ function makeCard(id) {
   head.append(cat, subject, status, pin)
   const sub = el('div', 'sub'), badge = el('span', 'badge'), meta = el('span', 'meta')
   sub.append(badge, meta)
+  sub.tabIndex = 0
+  sub.setAttribute('role', 'button')
+  sub.setAttribute('aria-expanded', 'false')
+  const unfold = () => sub.setAttribute('aria-expanded', String(sub.classList.toggle('full')))
+  sub.addEventListener('click', unfold)
+  sub.addEventListener('keydown', e => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault()
+      unfold()
+    }
+  })
   const people = el('div', 'people'), msgs = el('ol', 'msgs'), typing = el('div', 'typing'), dots = el('span', 'dots'), tlabel = el('span'), timer = el('span', 'timer')
   dots.append(el('i'), el('i'), el('i'))
   dots.setAttribute('aria-hidden', 'true')
@@ -30465,7 +30575,7 @@ function makeCard(id) {
   inew.append(el('span', 'plain', '\uC0C8 \uAE00'))
   imarks.append(ipin, inew)
   item.append(ititle, iago, istate, imarks)
-  const v = { id, wrap, card, decide, compose, badge, cat, subject, status, stext, tick: ck.firstChild, pin, ago: agoEl, meta, people, msgs, scroll, stuck: false, typing, tlabel, timer, item, icat, isub, iago, ilabel, iwho, unseen: false, seen: new Map(), st: undefined, label: '', peers: [], category: '', threads: [], pinned: false }
+  const v = { id, wrap, card, decide, compose, badge, sub, cat, subject, status, stext, tick: ck.firstChild, pin, ago: agoEl, meta, people, msgs, scroll, stuck: false, typing, tlabel, timer, item, icat, isub, iago, ilabel, iwho, unseen: false, seen: new Map(), st: undefined, label: '', peers: [], category: '', threads: [], pinned: false }
   pin.addEventListener('click', () => togglePin(v))
   item.addEventListener('click', () => activate(id, true))
   return v
@@ -30590,10 +30700,12 @@ function paint(v, room, live, index, news) {
   put(v.isub, c.subject)
   put(v.icat, v.category)
   put(v.iwho, names.join(', '))
-  const where = convs.map(one => nameOf(one) + (one.peerAddr ? ' (' + one.peerAddr + ')' : '')).join(', ')
+  const where = convs.map(one => one.peerName + (one.outside ? ' (\uC678\uBD80)' : '') + (one.peerAddr ? ' (' + one.peerAddr + ')' : '')).join(', ')
   const mode = c.ask ? ' (' + (ANSWERS[c.ask.answers] ?? c.ask.answers) + ')' : ''
   const others = c.ask ? (group ? ' \xB7' + mode : ' \xB7 \uD568\uAED8 \uBC1B\uC740 \uC0AC\uB78C: ' + c.ask.to.join(', ') + mode) : ''
   put(v.meta, (mine ? '\uBC1B\uB294 \uCABD: ' : '\uBCF4\uB0B8 \uCABD: ') + where + (first ? ' \xB7 \uC2DC\uC791 ' + time(first.at) : '') + others)
+  const subTitle = v.badge.textContent + ' ' + v.meta.textContent
+  if (v.sub.title !== subTitle) v.sub.title = subTitle
 
   const phases = convs.map(phase), ph = group ? roomPhase(phases) : phases[0]
   const answered = phases.filter(p => p === 'answered' || p === 'answered_by_me' || p === 'agreed').length
@@ -30780,11 +30892,48 @@ let catFilter = ''
 const filtered = v => (!!filter && !v.peers.includes(filter)) || (!!catFilter && (catFilter === ':none' ? v.category !== '' : v.category !== catFilter))
 function setFilter(key) {
   filter = filter === key ? '' : key
+  openPop('')
   applyFilter(true)
 }
 function setCat(key) {
   catFilter = catFilter === key ? '' : key
+  openPop('')
   applyFilter(true)
+}
+// \uC67C\uCABD \uC5F4\uC758 \u300C\uC138\uC158 \u25BE\u300D \u300C\uBD84\uB958 \u25BE\u300D. \uB204\uB974\uBA74 \uADF8 \uC790\uB9AC\uC5D0\uC11C \uBAA9\uB85D\uC774 \uD3BC\uCCD0\uC9C0\uACE0, \uACE0\uB974\uBA74 \uC811\uD78C\uB2E4.
+const fsess = byId('fsess'), fcat = byId('fcat'), fclear = byId('fclear')
+let pop = '', filterNames = new Map()
+function openPop(which) {
+  pop = which
+  for (const [button, box, key] of [[fsess, filters, 'sess'], [fcat, cats, 'cat']]) {
+    const on = pop === key && !button.hidden
+    if (box.hidden === on) {
+      box.hidden = !on
+      if (on) fx(box, [{ opacity: 0, translate: '0 -4px' }, { opacity: 1, translate: '0 0' }], { duration: 220, easing: EASE })
+    }
+    button.setAttribute('aria-expanded', String(on))
+  }
+}
+fsess.addEventListener('click', () => openPop(pop === 'sess' ? '' : 'sess'))
+fcat.addEventListener('click', () => openPop(pop === 'cat' ? '' : 'cat'))
+fclear.addEventListener('click', () => {
+  filter = ''
+  catFilter = ''
+  openPop('')
+  applyFilter(true)
+})
+for (const [box, button] of [[filters, fsess], [cats, fcat]])
+  box.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return
+    openPop('')
+    button.focus()
+  })
+function paintPicks() {
+  put(byId('fsessv'), filter ? filterNames.get(filter) || '\uACE0\uB978 \uC138\uC158' : '\uC804\uCCB4')
+  put(byId('fcatv'), catFilter ? (catFilter === ':none' ? '\uBD84\uB958 \uC5C6\uC74C' : catFilter) : '\uC804\uCCB4')
+  fsess.classList.toggle('picked', !!filter)
+  fcat.classList.toggle('picked', !!catFilter)
+  fclear.hidden = !filter && !catFilter
 }
 function applyFilter(byPerson) {
   const before = byPerson ? measure() : null
@@ -30802,7 +30951,7 @@ function applyFilter(byPerson) {
   rnone.hidden = count > 0
   put(rnone, filter ? '\uC774 \uC138\uC158\uACFC \uB098\uB208 \uB300\uD654\uAC00 \uC544\uC9C1 \uC5C6\uC2B5\uB2C8\uB2E4.' : catFilter ? '\uC774 \uBD84\uB958\uC758 \uB300\uD654\uAC00 \uC544\uC9C1 \uC5C6\uC2B5\uB2C8\uB2E4.' : '\uC544\uC9C1 \uB098\uB208 \uB300\uD654\uAC00 \uC5C6\uC2B5\uB2C8\uB2E4.')
   const chosen = filter ? links.find(l => l.key === filter) : null
-  put(newLabel, chosen ? '\uC0C8 \uB300\uD654 \xB7 ' + chosen.name : '\uC0C8 \uB300\uD654')
+  put(newLabel, chosen ? '\uC0C8 \uB300\uD654 \xB7 ' + shortName(chosen.name) : '\uC0C8 \uB300\uD654')
   // \uC5F4\uC5B4 \uB454 \uB300\uD654\uAC00 \uBAA9\uB85D\uC5D0\uC11C \uBE60\uC84C\uC73C\uBA74 \uBAA9\uB85D\uC758 \uCCAB \uB300\uD654\uB97C \uC5F0\uB2E4. \uCCAB \uB300\uD654\uB3C4 \uC5C6\uC73C\uBA74 \u300C\uC0C8 \uB300\uD654\u300D\uB97C \uC5F0\uB2E4.
   const open = cards.get(active)
   if (active === NEW) syncNew()
@@ -30825,11 +30974,12 @@ function applyFilter(byPerson) {
       b.classList.toggle('sel', on)
       b.setAttribute('aria-pressed', String(on))
     }
+  paintPicks()
   net.select(filter)
 }
 function syncFilters(groups, links) {
   const seen = new Map()
-  for (const l of links) seen.set(l.key, { name: l.name + (l.outside ? ' (\uC678\uBD80)' : ''), n: 0 })
+  for (const l of links) seen.set(l.key, { name: shortName(l.name) + (l.outside ? ' (\uC678\uBD80)' : ''), n: 0 })
   for (const room of groups)
     for (const c of room.convs) {
       const one = seen.get(c.peer) || { name: nameOf(c), n: 0 }
@@ -30837,7 +30987,10 @@ function syncFilters(groups, links) {
       seen.set(c.peer, one)
     }
   if (filter && !seen.has(filter)) filter = ''
-  filters.hidden = seen.size < 2
+  filterNames = new Map([...seen].map(([key, one]) => [key, one.name]))
+  fsess.hidden = seen.size < 2
+  if (fsess.hidden && pop === 'sess') openPop('')
+  paintPicks()
   const sig = JSON.stringify([...seen])
   if (filters.dataset.sig === sig) return
   filters.dataset.sig = sig
@@ -30862,7 +31015,9 @@ function syncCats(groups) {
   }
   if (catFilter && catFilter !== ':none' && !seen.has(catFilter)) catFilter = ''
   if (catFilter === ':none' && !none) catFilter = ''
-  cats.hidden = seen.size === 0
+  fcat.hidden = seen.size === 0
+  if (fcat.hidden && pop === 'cat') openPop('')
+  paintPicks()
   const sig = JSON.stringify([[...seen], none])
   if (cats.dataset.sig === sig) return
   cats.dataset.sig = sig
@@ -30962,6 +31117,33 @@ keycopy.addEventListener('click', async () => {
   put(keycopy, ok ? '\uBCF5\uC0AC\uD588\uC2B5\uB2C8\uB2E4' : '\uACE8\uB77C \uB450\uC5C8\uC2B5\uB2C8\uB2E4. \uBCF5\uC0AC \uD0A4\uB97C \uB204\uB974\uC138\uC694')
   setTimeout(() => put(keycopy, '\uBCF5\uC0AC'), 2000)
 })
+// \uC5F0\uACB0 \uB760\uB97C \uC811\uACE0 \uD3B4\uAE30. \uACE0\uB978 \uAC83\uC740 \uC774 \uBE0C\uB77C\uC6B0\uC800\uC5D0 \uB0A8\uB294\uB2E4.
+const panel = byId('panel'), pmore = byId('pmore')
+let slim = saved.get('coworker.panel') !== 'open'
+function setPanel(fold, animate) {
+  slim = fold
+  saved.set('coworker.panel', fold ? 'slim' : 'open')
+  panel.classList.toggle('slim', fold)
+  put(pmore, fold ? '\uC790\uC138\uD788 \u25BE' : '\uC811\uAE30 \u25B4')
+  pmore.setAttribute('aria-expanded', String(!fold))
+  if (animate) fx(panel, [{ opacity: .55 }, { opacity: 1 }], { duration: 280, easing: 'ease-out' })
+}
+pmore.addEventListener('click', () => setPanel(!slim, true))
+setPanel(slim, false)
+// \uC811\uD78C \uB760\uC5D0\uC11C\uB3C4 \uC0AC\uB78C\uC774 \uC190\uC4F8 \uC77C\uC740 \uBCF4\uC778\uB2E4: \uB04A\uAE34 \uC138\uC158(\uC811\uADFC\uD0A4 \uB2E4\uC2DC \uB9CC\uB4E4\uAE30), \uAC1C\uC778\uC6A9\uC73C\uB85C \uC774\uC5B4\uC9C4 \uC138\uC158(\uADF8\uB8F9\uC5D0 \uB123\uAE30). \uB204\uB974\uBA74 \uD3BC\uCCD0\uC9C4\uB2E4.
+function syncAlerts(links) {
+  const box = byId('pextra'), downs = links.filter(l => l.state !== 'connected' && l.state !== 'ai_closed').length, privs = links.filter(l => l.private && !l.outside).length
+  const sig = downs + ':' + privs
+  if (box.dataset.sig === sig) return
+  box.dataset.sig = sig
+  const pill = (cls, text) => {
+    const b = el('button', 'palert ' + cls, text)
+    b.type = 'button'
+    b.addEventListener('click', () => setPanel(false, true))
+    return b
+  }
+  box.replaceChildren(...[downs ? pill('warn', '\uB04A\uAE40 ' + downs + ' \xB7 \uB2E4\uC2DC \uC787\uAE30') : null, privs ? pill('', '\uAC1C\uC778\uC6A9 ' + privs + ' \xB7 \uADF8\uB8F9\uC5D0 \uB123\uAE30') : null].filter(Boolean))
+}
 // \uB2FF\uC9C0 \uC54A\uB294 \uC138\uC158\uB9C8\uB2E4 \uD55C \uC904. \uC2A4\uC2A4\uB85C \uB2E4\uC2DC \uBD99\uC9C0\uB9CC, \uC624\uB798 \uAC78\uB9AC\uBA74 \uC0AC\uB78C\uC774 \uC811\uADFC\uD0A4\uB97C \uB2E4\uC2DC \uB9CC\uB4E4\uC5B4 \uBCF4\uB0BC \uC218 \uC788\uB2E4.
 // AI \uAEBC\uC9D0\uC778 \uC138\uC158\uB3C4 \uD55C \uC904. PC\uB294 \uB2FF\uC544 \uAE00\uC774 \uC313\uC774\uC9C0\uB9CC \uADF8\uCABD AI\uAC00 \uCF1C\uC9C8 \uB54C\uAE4C\uC9C0 \uC544\uBB34\uB3C4 \uB2F5\uD558\uC9C0 \uC54A\uB294\uB2E4. \uAE09\uD558\uBA74 \uB2E4\uB978 \uAE38\uB85C \uC54C\uB9AC\uAC8C \uD55C\uB2E4.
 function syncDowns(links) {
@@ -31081,6 +31263,7 @@ function render(data) {
   put(byId('me'), me.name + (me.open ? ' \xB7 \uD3EC\uD2B8 ' + me.port + ' \uC5F4\uB9BC' : ' \xB7 \uBE0C\uB9BF\uC9C0 \uB2EB\uD798') + relay)
   const convs = [...data.conversations].sort((a, b) => (b.messages[0]?.at ?? '').localeCompare(a.messages[0]?.at ?? ''))
   const links = data.links || []
+  knownNames = links.map(l => l.name)
   const up = links.filter(l => l.state === 'connected').length
   askingMap = new Map((data.asking || []).map(q => [q.thread, q]))
   // \uC774\uCABD \uC0AC\uB78C\uC758 \uACB0\uC815\uC740 AI\uAC00 \uB118\uAE34 \uC9C8\uBB38 \uC218\uB85C \uC13C\uB2E4(\uD569\uC758\uBB38\uC744 \uC4F4 \uB4A4 \uB118\uAE34 \uACB0\uC815\uB3C4 \uC13C\uB2E4). \uC0C1\uB300 \uCABD \uC0AC\uB78C\uC758 \uACB0\uC815 \uB300\uAE30\uB3C4 \uB354\uD55C\uB2E4.
@@ -31110,6 +31293,7 @@ function render(data) {
   issueButton.disabled = !me.open
   syncDowns(links)
   syncPrivates(links, me.open)
+  syncAlerts(links)
 
   // \uBAA9\uB85D\uC758 \uCC28\uB840\uAC00 \uBC14\uB00C\uB294 \uAC83\uC744 \uBD80\uB4DC\uB7FD\uAC8C \uC787\uB294\uB2E4: \uBC14\uAFB8\uAE30 \uC804 \uC790\uB9AC\uB97C \uC7AC \uB450\uACE0, \uBC14\uAFBC \uB4A4 \uADF8 \uCC28\uC774\uB9CC\uD07C \uBBF8\uB044\uB7EC\uC838 \uC624\uAC8C \uD55C\uB2E4.
   const before = live ? measure() : new Map()
@@ -31229,9 +31413,12 @@ function makeCompose(fresh) {
   bar.append(fold, el('span', '', '\uB2F5\uC740 \uC704 \uACB0\uC815 \uC0C1\uC790\uC5D0\uC11C \uBCF4\uB0C5\uB2C8\uB2E4.'))
   const body = el('div', 'cbody'), top = el('div', 'ctop'), modes = el('div', 'ctop'), note = el('span', 'cnote'), newBtn = el('button', 'cnew'), to = el('div', 'cto')
   newBtn.type = 'button'
+  const toSum = el('button', 'ctosum')
+  toSum.type = 'button'
+  toSum.hidden = true
   modes.setAttribute('role', 'group')
   modes.setAttribute('aria-label', '\uBCF4\uB0B4\uB294 \uBC29\uC2DD')
-  top.append(modes, note, newBtn)
+  top.append(toSum, modes, note, newBtn)
   to.setAttribute('role', 'group')
   to.setAttribute('aria-label', '\uBC1B\uB294 \uCABD')
   const ans = el('div', 'ctop cans')
@@ -31276,7 +31463,7 @@ function makeCompose(fresh) {
   foot.append(info)
   body.append(top, to, ans, box, foot)
   root.append(bar, body)
-  const c = { root, bar, fold, body, top, modes, note, newBtn, to, ans, box, shelf, guests, seg, extra, text, tools, quiet, need, add, more, hint, send, sendLabel, ctx, cat, info, fresh, mode: fresh ? 'fresh' : '', options: fresh ? ['fresh'] : [], answers: 'all', unfolded: false, picked: new Set(), touched: false, again: null, onNew: null, target: null, fixedCat: '', lastFilter: '', noAnswer: false, needsHuman: false, inviting: false, guestKeys: new Set(), share: 'history', extraOpen: false }
+  const c = { root, bar, fold, body, top, modes, note, newBtn, to, toSum, toOpen: false, ans, box, shelf, guests, seg, extra, text, tools, quiet, need, add, more, hint, send, sendLabel, ctx, cat, info, fresh, mode: fresh ? 'fresh' : '', options: fresh ? ['fresh'] : [], answers: 'all', unfolded: false, picked: new Set(), touched: false, again: null, onNew: null, target: null, fixedCat: '', lastFilter: '', noAnswer: false, needsHuman: false, inviting: false, guestKeys: new Set(), share: 'history', extraOpen: false }
   const redraw = () => {
     if (c.again) c.again()
   }
@@ -31300,6 +31487,10 @@ function makeCompose(fresh) {
     })
     seg.append(b)
   }
+  toSum.addEventListener('click', () => {
+    c.toOpen = !c.toOpen
+    redraw()
+  })
   quiet.addEventListener('click', () => {
     c.noAnswer = !c.noAnswer
     if (c.noAnswer) c.needsHuman = false
@@ -31391,7 +31582,8 @@ function syncPick(holder, picked, choices, onChange) {
           } else picked.delete(x.key)
           onChange()
         })
-        label.append(input, el('span', '', x.name), el('span', 'tos', x.sub))
+        label.append(input, el('span', '', x.name), el('span', 'tos', x.sub === LINK_STATE.connected ? '' : x.sub))
+        label.title = x.full || x.name
         return label
       }),
     )
@@ -31458,7 +31650,7 @@ function drawCompose(c, o) {
   const n = o.note || { text: '', warn: false }
   put(c.note, locked ? locked : n.text)
   c.note.classList.toggle('warn', !!n.warn || !!locked)
-  c.top.hidden = c.modes.hidden && !c.note.textContent && c.newBtn.hidden
+  c.top.hidden = c.modes.hidden && !c.note.textContent && c.newBtn.hidden && c.toSum.hidden
   const who = o.who || '\uC0C1\uB300'
   const place = locked ? locked
     : c.mode === 'answer' ? who + '\uC5D0\uAC8C \uB2F5\uD558\uAE30 \xB7 \uC0C1\uB300\uC5D0\uAC8C \u300C\uC0AC\uB78C\uC774 \uC815\uD568\u300D\uC73C\uB85C \uAC11\uB2C8\uB2E4'
@@ -31494,11 +31686,22 @@ function syncRoomCompose(v, room, links, me) {
   if ((group || c.inviting) && live.length) {
     const choices = convs.map(one => {
       const l = linkOf(one.peer)
-      return { key: one.id, name: nameOf(one), sub: done(one) ? (one.status === 'agreed' ? '\uD569\uC758\uB428' : '\uB9C8\uAC10\uB428') : !l ? '\uC5F0\uACB0 \uB05D\uB0A8' : c.inviting ? '\uC774 \uB300\uD654 \uC0C1\uB300' : LINK_STATE[l.state] || l.state, disabled: done(one) || !l, outside: !!one.outside }
+      return { key: one.id, name: nameOf(one), full: one.peerName, sub: done(one) ? (one.status === 'agreed' ? '\uD569\uC758\uB428' : '\uB9C8\uAC10\uB428') : !l ? '\uC5F0\uACB0 \uB05D\uB0A8' : c.inviting ? '\uC774 \uB300\uD654 \uC0C1\uB300' : LINK_STATE[l.state] || l.state, disabled: done(one) || !l, outside: !!one.outside }
     })
     syncChoices(c, choices, choices.filter(x => !x.disabled).map(x => x.key))
-  } else syncChoices(c, [], [])
-  syncPick(c.guests, c.guestKeys, c.inviting ? candidates.map(l => ({ key: l.key, name: l.name, sub: LINK_STATE[l.state] || l.state, disabled: false })) : [], () => {
+    // \uC5EC\uB7FF\uC774 \uC788\uB294 \uBC29\uC740 \uBC1B\uB294 \uCABD\uC744 \uD55C \uB2E8\uCD94\uB85C \uC811\uC5B4 \uB454\uB2E4. \uC0AC\uB78C\uC744 \uB04C\uC5B4\uC624\uB294 \uB3D9\uC548\uC740 \uD3BC\uCE5C\uB2E4.
+    const open = choices.filter(x => !x.disabled).length
+    c.toSum.hidden = !group || c.inviting
+    if (!c.toSum.hidden) {
+      put(c.toSum, '\uBC1B\uB294 \uCABD \xB7 ' + (c.picked.size === open ? '\uBAA8\uB450 ' + open + '\uBA85' : c.picked.size + '/' + open + '\uBA85') + (c.toOpen ? ' \u25B4' : ' \u25BE'))
+      c.toSum.setAttribute('aria-expanded', String(!!c.toOpen))
+      c.to.hidden = !c.toOpen
+    }
+  } else {
+    syncChoices(c, [], [])
+    c.toSum.hidden = true
+  }
+  syncPick(c.guests, c.guestKeys, c.inviting ? candidates.map(l => ({ key: l.key, name: shortName(l.name), full: l.name, sub: LINK_STATE[l.state] || l.state, disabled: false })) : [], () => {
     if (c.again) c.again()
   })
   const picked = (group || c.inviting) && live.length ? [...c.picked] : live.map(one => one.id)
@@ -31557,7 +31760,7 @@ function syncNew() {
   const links = (lastData && lastData.links) || [], me = (lastData && lastData.me) || { open: false }
   const own = links.filter(l => !l.outside)
   const choices = [{ key: ':all', name: '\uBAA8\uB450', sub: own.length ? '\uB3D9\uB8CC ' + own.length + '\uBA85 \xB7 \uC678\uBD80 \uC138\uC158\uC740 \uBE60\uC9D0' : '\uB3D9\uB8CC \uC138\uC158 \uC5C6\uC74C', disabled: own.length < 2, all: true }].concat(
-    links.map(l => ({ key: l.key, name: l.name + (l.outside ? ' (\uC678\uBD80)' : ''), sub: (l.outside ? '\uC678\uBD80 \xB7 ' : '') + (LINK_STATE[l.state] || l.state), disabled: false, outside: !!l.outside })),
+    links.map(l => ({ key: l.key, name: shortName(l.name) + (l.outside ? ' (\uC678\uBD80)' : ''), full: l.name, sub: (l.outside ? '\uC678\uBD80 \xB7 ' : '') + (LINK_STATE[l.state] || l.state), disabled: false, outside: !!l.outside })),
   )
   // \uC138\uC158\uC744 \uACE8\uB77C \uBCF4\uB294 \uC911\uC774\uBA74 \uADF8 \uC138\uC158\uC744 \uBC1B\uB294 \uCABD\uC73C\uB85C \uBBF8\uB9AC \uACE0\uB978\uB2E4.
   if (filter !== c.lastFilter) {
@@ -31694,6 +31897,7 @@ let events
 let retry
 function status(text, offline) {
   put(refresh, text)
+  if (liveChip.title !== text) liveChip.title = text
   document.body.classList.toggle('offline', !!offline)
   liveChip.classList.toggle('off', !!offline)
   put(liveText, offline ? '\uB04A\uAE40' : '\uC2E4\uC2DC\uAC04')
