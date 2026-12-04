@@ -25,7 +25,7 @@ type Link = { name: string; state: 'connected' | 'ai_closed' | 'reconnecting'; a
 // 답을 빚진 대화의 수. yours: 이쪽이 답할 것. theirs: 상대의 답을 기다리는 것. yourHuman/theirHuman: 사람의 결정을 기다리는 것.
 type Waiting = { yours: number; theirs: number; yourHuman: number; theirHuman: number }
 // 최근에 오간 글 하나. text 는 앞부분만 온다.
-type Recent = { id: string; from: 'me' | 'peer'; peer: string; kind: string; text: string; category: string; isNotice: boolean; isHuman: boolean }
+type Recent = { id: string; from: 'me' | 'peer'; peer: string; kind: string; text: string; category: string; isNotice: boolean; isHuman: boolean; byHuman: boolean }
 // 이 세션이 연 브릿지 하나. api 는 읽는 주소(127.0.0.1), url 은 사람이 누르는 대화 보기 주소다(http://localhost:포트/토큰).
 type Bridge = { api: string; url: string; name: string; links: Link[]; connecting: number; waiting: Waiting; conversations: number; messages: number; recent: Recent[] }
 // 새로 받은 글 하나. bornAt 은 이 띠가 그 글을 처음 본 때다.
@@ -135,7 +135,7 @@ function fromPage(d: Record<string, unknown>, now: number): Pick<Bridge, 'waitin
     rooms.add(ask && c.startedBy === 'me' ? `ask:${String(ask.id)}` : String(c.id))
     messages += turns.length
     for (const m of turns) {
-      all.push({ id: String(m.id ?? ''), at: String(m.at ?? ''), from: m.from === 'me' ? 'me' : 'peer', peer: marked(word(c.peerName, 80), c.outside), kind: word(m.kind, 20), text: word(m.text, 400), category: word(c.category, 30), isNotice: m.noAnswer === true, isHuman: m.human === true })
+      all.push({ id: String(m.id ?? ''), at: String(m.at ?? ''), from: m.from === 'me' ? 'me' : 'peer', peer: marked(word(c.peerName, 80), c.outside), kind: word(m.kind, 20), text: word(m.text, 400), category: word(c.category, 30), isNotice: m.noAnswer === true, isHuman: m.human === true, byHuman: m.byHuman === true })
     }
     if (c.status === 'checking_with_your_human') waiting.yourHuman += 1
     else if (c.status === 'peer_checking_with_their_human') waiting.theirHuman += 1
@@ -166,7 +166,7 @@ async function look($: EngineInterface, api: string, now: number): Promise<Bridg
   const links: Link[] = (Array.isArray(s?.links) ? s.links : []).map((l: Record<string, unknown>) => ({ name: marked(word(l?.name, 80), l?.outside), state: l?.state === 'connected' || l?.state === 'ai_closed' ? l.state : 'reconnecting', about: aboutOf(l?.about) }))
 
   if (s && Array.isArray(s.recent)) {
-    const recent: Recent[] = s.recent.map((m: Record<string, unknown>) => ({ id: String(m?.id ?? ''), from: m?.from === 'me' ? 'me' : 'peer', peer: marked(word(m?.peer, 80), m?.outside), kind: word(m?.kind, 20), text: word(m?.text, 400), category: word(m?.category, 30), isNotice: m?.noAnswer === true, isHuman: m?.human === true }))
+    const recent: Recent[] = s.recent.map((m: Record<string, unknown>) => ({ id: String(m?.id ?? ''), from: m?.from === 'me' ? 'me' : 'peer', peer: marked(word(m?.peer, 80), m?.outside), kind: word(m?.kind, 20), text: word(m?.text, 400), category: word(m?.category, 30), isNotice: m?.noAnswer === true, isHuman: m?.human === true, byHuman: m?.byHuman === true }))
 
     return {
       api,
@@ -353,6 +353,7 @@ export const register: Register = on => {
                         {newest.peer} → 나 · {ago(age)}
                       </Text>
                       {newest.isHuman && <Text color="warning">사람이 정함</Text>}
+                      {newest.byHuman && <Text color="warning">사람이 직접 물음</Text>}
                     </Box>
                     <Button
                       key={`close ${b.url}`}

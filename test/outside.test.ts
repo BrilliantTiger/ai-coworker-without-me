@@ -231,8 +231,9 @@ test('an outside bridge exchanges a question, an answer, a notice, a file and an
   const first = await rawSession('claude-code', { COWORKER_RELAY: relayUrl }, { client: window })
   const second = await rawSession('codex-mcp-client', { COWORKER_RELAY: relayUrl })
 
-  // 외부 세션이 보내는 파일은 받기로 하고 열었을 때만 받는다.
-  const opened = await first.call('open_bridge', { outside: true, outside_files: true, model: 'Fable 5.2', effort: 'high' })
+  // 외부 세션이 보내는 파일도 기본으로 받는다.
+  const opened = await first.call('open_bridge', { outside: true, model: 'Fable 5.2', effort: 'high' })
+  expect(opened.files_from_outside).toMatch(/^taken/)
   const decoded = decodeCode(opened.code)
 
   const joined = await second.call('connect', { code: opened.code, model: 'GPT-5.5' })
@@ -683,39 +684,69 @@ test('everything a session says about itself is checked before it reaches an out
   expect((await joiner.callRaw('connect', { code: another.code, model: `GPT on ${mark}` })).isError).toBe(true)
 }, 30_000)
 
-test('a file goes to an outside session only when it is UTF-8 text that passes the check, whatever encoding hides the content', async () => {
+test('files of any kind go both ways with an outside session by default; text in any encoding and every file name are checked for this computer, and a human can turn files off', async () => {
   const { url: relayUrl } = recordingRelay()
   const host = await rawSession('claude-code', { COWORKER_RELAY: relayUrl })
   const guest = await rawSession('codex-mcp-client', { COWORKER_RELAY: relayUrl })
   const opened = await host.call('open_bridge', { outside: true })
+  expect(opened.files_from_outside).toMatch(/^taken/)
   await guest.call('connect', { code: opened.code })
   await waitEvent(host.call, e => e.type === 'connected')
 
+  // 이 PC 에 관한 것이 든 글은 어느 인코딩이든 막는다. 글이 아닌 파일도 이름에 든 것은 막는다.
   const leak = `path=${homedir()}\nhost=${shortHostname()}\n`
-  const files: [string, Buffer][] = [
-    ['utf16le.txt', Buffer.from(`﻿${leak}`, 'utf16le')],
+  const blocked: [string, Buffer][] = [
+    ['utf16le.txt', Buffer.from(`\ufeff${leak}`, 'utf16le')],
     ['utf16be.txt', Buffer.from(Buffer.from(leak, 'utf16le')).swap16()],
     ['latin1.txt', Buffer.concat([Buffer.from(leak), Buffer.from([0xe9, 0x0a])])],
-    ['picture.png', Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13])],
     ['plain.txt', Buffer.from(leak)],
+    [`shot-${shortHostname()}.png`, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13])],
   ]
-  for (const [name, bytes] of files) {
+  for (const [name, bytes] of blocked) {
     const path = join(host.home, name)
     writeFileSync(path, bytes)
     const attempt = await host.callRaw('send_question', { question: 'Attached.', files: [path] })
     expect({ name, isError: attempt.isError === true }).toEqual({ name, isError: true })
   }
-  // 인코딩 때문에 거절한 것은 까닭을 말한다.
-  const why = await host.callRaw('send_question', { question: 'Attached.', files: [join(host.home, 'utf16le.txt')] })
-  expect(why.text).toMatch(/UTF-8/)
   expect((await guest.call('wait_for_message', { timeout_sec: 0 })).events).toEqual([])
 
-  // UTF-8 글로 된 괜찮은 파일은 간다.
+  // 글이 아닌 파일(그림 · PDF)은 이름이 괜찮으면 사람 확인 없이 간다. 깨끗한 UTF-8 글도 간다.
+  const picture = join(host.home, 'picture.png')
+  writeFileSync(picture, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]))
+  const pdf = join(host.home, 'proposal.pdf')
+  writeFileSync(pdf, Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.from([0, 1, 2, 0xff, 0xfe, 0]), Buffer.from('10.15.7.0\n%%EOF\n')]))
   const fine = join(host.home, 'fine.txt')
   writeFileSync(fine, 'line one\n한글 줄\n')
-  const sent = await host.call('send_question', { question: 'A sample.', files: [fine] })
+  const sent = await host.call('send_question', { question: 'A sample.', files: [picture, pdf, fine] })
   const arrived = await waitEvent(guest.call, e => e.type === 'message' && e.thread === sent.thread)
-  expect(arrived.files[0]).toMatchObject({ name: 'fine.txt', verified: true })
+  expect(arrived.files.map((f: { name: string; verified: boolean }) => [f.name, f.verified])).toEqual([
+    ['picture.png', true],
+    ['proposal.pdf', true],
+    ['fine.txt', true],
+  ])
+
+  // 들어간 쪽도 글이 아닌 파일을 돌려보내고, 만든 쪽은 기본으로 받는다.
+  const sheet = join(guest.home, 'result.xlsx')
+  writeFileSync(sheet, Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0, 0, 0]), Buffer.from('xl/workbook.xml')]))
+  await guest.call('reply', { thread: sent.thread, text: 'Here is the sheet.', files: [sheet] })
+  const back = await waitEvent(host.call, e => e.type === 'message' && e.thread === sent.thread)
+  expect(back.files[0]).toMatchObject({ name: 'result.xlsx', verified: true })
+  expect(readFileSync(back.files[0].saved_to)).toEqual(readFileSync(sheet))
+
+  // 사람이 끄면 받지 않고, 그 설정은 저장되어 남는다.
+  const off = await host.call('open_bridge', { outside: true, outside_files: false })
+  expect(off.files_from_outside).toMatch(/^refused/)
+  for (let i = 0; i < 40 && readSaved(savedPath(host.home, opened.session_id))?.outsideFiles !== false; i++) await Bun.sleep(50)
+  expect(readSaved(savedPath(host.home, opened.session_id))?.outsideFiles).toBe(false)
+  for (let i = 0; i < 40; i++) {
+    const tried = await guest.callRaw('reply', { thread: sent.thread, text: 'Another sheet.', files: [sheet] })
+    if (tried.isError) {
+      expect(tried.text).toMatch(/outside_files/)
+      break
+    }
+    if (i === 39) throw new Error('the guest still sends files after the host turned them off')
+    await Bun.sleep(100)
+  }
 }, 30_000)
 
 test('the button in the conversation view says which kind of code it made, and on a bridge that can make both it makes the kind that was asked for', async () => {

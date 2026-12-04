@@ -177,6 +177,34 @@ export function utf8Text(bytes: Uint8Array): string | undefined {
   }
 }
 
+// 파일 내용을 글로 읽을 수 있으면 그 글을 돌려준다: UTF-8, 또는 BOM 이 있는 UTF-16(Windows 의 메모장 · 엑셀 · PowerShell 이 흔히 쓴다).
+// 글이 아니면 undefined.
+export function fileText(bytes: Uint8Array): string | undefined {
+  const le = bytes[0] === 0xff && bytes[1] === 0xfe, be = bytes[0] === 0xfe && bytes[1] === 0xff
+  if ((le || be) && bytes.length % 2 === 0)
+    try {
+      return new TextDecoder(le ? 'utf-16le' : 'utf-16be', { fatal: true }).decode(bytes)
+    } catch {
+      return undefined
+    }
+  return utf8Text(bytes)
+}
+
+// BOM 없이 UTF-16 으로 쓴 글을 알아본다. 영문자 · 숫자 · 경로 구분자마다 0 바이트가 한쪽(짝수 또는 홀수) 자리에만 낀다.
+// 앞 4 KiB 에서 한쪽 자리의 0 바이트가 40% 를 넘고 다른 쪽은 5% 아래이면 그 순서로 읽는다. 아니면 undefined.
+export function utf16Guess(bytes: Uint8Array): string | undefined {
+  const n = Math.min(bytes.length, 4096) & ~1
+  if (n < 8) return undefined
+  let even = 0, odd = 0
+  for (let i = 0; i < n; i += 2) {
+    if (bytes[i] === 0) even++
+    if (bytes[i + 1] === 0) odd++
+  }
+  const half = n / 2
+  const enc = odd > half * 0.4 && even < half * 0.05 ? 'utf-16le' : even > half * 0.4 && odd < half * 0.05 ? 'utf-16be' : undefined
+  return enc ? new TextDecoder(enc).decode(bytes.subarray(0, bytes.length & ~1)) : undefined
+}
+
 export function assertNoComputerInfo(fields: Record<string, string | undefined>, extraDirs: (string | undefined)[] = []) {
   const found = findComputerInfo(fields, extraDirs)
   if (!found.length) return
