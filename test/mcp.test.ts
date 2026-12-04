@@ -652,7 +652,8 @@ test('the human decides in the conversation view while the question window is op
   expect(got.filter(e => e.kind === 'answer')).toEqual([expect.objectContaining({ text: '사람이 정했습니다: 금요일', human: true })])
   expect((await claude('wait_for_message', { timeout_sec: 5 })).events).toEqual([expect.objectContaining({ type: 'decision', thread: asked.thread, via: 'web', choice: '금요일', delivery: 'delivered' })])
   expect((await claude('inbox')).waiting_for_your_human).toBeUndefined()
-  await expect(claude('reply', { thread: asked.thread, text: '금요일로 하겠습니다.', decided_by_human: true })).rejects.toThrow(/already decided this in the conversation view/)
+  // Windows 의 Bun 에서는 rejects.toThrow 가 이미 끝난 거절을 놓치고 시험 시간을 다 쓴다(위 합의문 시험과 같다). 거절 글을 받아서 본다.
+  expect(await claude('reply', { thread: asked.thread, text: '금요일로 하겠습니다.', decided_by_human: true }).catch(e => String(e))).toMatch(/already decided this in the conversation view/)
   expect(shown).toHaveLength(1)
 })
 
@@ -670,7 +671,7 @@ test('after the human writes in a conversation from the view, the AI may write t
   expect(res.status).toBe(200)
   expect((await codex('wait_for_message', { timeout_sec: 5 })).events).toEqual([expect.objectContaining({ kind: 'answer', text: '금요일에 하세요.', human: true })])
   expect((await claude('wait_for_message', { timeout_sec: 5 })).events).toEqual([expect.objectContaining({ type: 'human_wrote', kind: 'answer', text: '금요일에 하세요.' })])
-  await expect(claude('reply', { thread: asked.thread, text: '월요일이 좋겠습니다.' })).rejects.toThrow(/wrote in this conversation themselves/)
+  expect(await claude('reply', { thread: asked.thread, text: '월요일이 좋겠습니다.' }).catch(e => String(e))).toMatch(/wrote in this conversation themselves/)
   expect((await claude('read_conversation', { thread: asked.thread })).humanWrote).toMatchObject({ kind: 'answer', text: '금요일에 하세요.' })
   expect(await claude('reply', { thread: asked.thread, text: '배포 시각은 오후 2시입니다.' })).toMatchObject({ delivery: 'delivered' })
 })
@@ -694,7 +695,7 @@ test('closing the question window without answering tells the AI to ask in text'
 
 unsteady('an answer that only says the decision went to a human is not sent; the AI is told to use check_with_human', async () => {
   const { claude, codex, asked } = await questionFromCodex()
-  await expect(claude('reply', { thread: asked.thread, text: '담당자에게 올렸습니다. 정해지면 알려 드리겠습니다.' })).rejects.toThrow(/Call check_with_human/)
+  expect(await claude('reply', { thread: asked.thread, text: '담당자에게 올렸습니다. 정해지면 알려 드리겠습니다.' }).catch(e => String(e))).toMatch(/Call check_with_human/)
   expect((await codex('wait_for_message', { timeout_sec: 1 })).events).toEqual([])
   // 사람이 정한 답이면 보낸다.
   expect(await claude('reply', { thread: asked.thread, text: '사람이 정했습니다: 확인 후 알려 드리기로 했습니다.', decided_by_human: true })).toMatchObject({ delivery: 'delivered' })
