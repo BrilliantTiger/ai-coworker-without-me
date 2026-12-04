@@ -9,7 +9,7 @@ import { hostForUrl, localAddresses } from './net'
 import { boxOf } from './box'
 import { assertNoSecrets, findSecrets, type Found } from './secrets'
 import { LinkLog, MAX_LOG_LINES, type LogEntry } from './linklog'
-import { assertNoComputerInfo, findComputerInfo, outsideRelayError, relayPortOf, utf8Text } from './outside'
+import { assertNoComputerInfo, findComputerInfo, outsideRelayError, relayPortOf, fileText, utf16Guess } from './outside'
 
 // 사내 방화벽에 열어 달라고 요청하기 쉽게 정해 둔 범위.
 export const DEFAULT_PORTS: [number, number] = [7700, 7799]
@@ -199,7 +199,7 @@ export const FILE_PROBLEM: Record<FileProblem, string> = {
   sha256: 'the sha256 differs from what the sender said',
   limit: 'the files of this message are over the size limit',
   no_folder: 'this session has no folder to save files in',
-  refused: 'the receiving session does not take this file: it takes no files from an outside session, or the quota for them is used up',
+  refused: 'the receiving session does not take this file: its human turned off files from outside sessions (outside_files: false), or the quota for them is used up',
 }
 // 글에 붙은 파일의 기록. 누가 언제 보냈는지는 그 글(from, at)에 있다.
 export type FileNote = {
@@ -823,7 +823,7 @@ export class Bridge {
   outsideName?: string
   projectDir?: string
   private outsideOnly = false
-  private outsideFiles = false
+  private outsideFiles = true
   readonly limits: OutsideLimits
   // 외부 세션마다 지금까지 받아 둔 양. 저장한 대화에서 다시 센다.
   private kept = new Map<string, { conversations: number; messages: number; bytes: number }>()
@@ -918,7 +918,7 @@ export class Bridge {
     this.name = options.name
     this.outsideName = options.outsideName
     this.outsideOnly = !!options.outsideOnly
-    this.outsideFiles = !!options.outsideFiles
+    this.outsideFiles = options.outsideFiles ?? true
     this.limits = { ...OUTSIDE_LIMITS, ...options.outsideLimits }
     this.projectDir = options.projectDir
     this.opts = {
@@ -1066,7 +1066,7 @@ export class Bridge {
       name: this.name,
       outsideName: this.outsideName,
       outsideOnly: this.outsideOnly || undefined,
-      outsideFiles: this.outsideFiles || undefined,
+      outsideFiles: this.outsideFiles,
       publicKey: toB64(this.keys.publicKey),
       secretKey: toB64(this.keys.secretKey),
       port: this.port,
@@ -1156,10 +1156,12 @@ export class Bridge {
     return this.outsideOnly || [...this.peers.values()].some(p => p.outside) || [...this.tokens.values()].some(t => t.outside && t.expires > Date.now())
   }
 
-  // 외부용 코드로 들어온 세션의 파일도 받는다. 브릿지를 열 때 사람이 그렇게 하자고 했을 때만 켠다.
-  allowOutsideFiles() {
-    if (this.outsideFiles) return
-    this.outsideFiles = true
+  // 외부용 코드로 들어온 세션의 파일을 받을지(2026-12-04, 사람이 정함: 「외부 접속은 파일 송수신 막은거 같은데 그거 되게 해놔」).
+  // 기본으로 받는다(외부 세션마다 한도까지). 사람이 open_bridge 에 outside_files: false 를 주면 받지 않는다.
+  // 바뀌면 이미 이어진 외부 세션에게 「할 수 있는 것」을 다시 알린다.
+  setOutsideFiles(allow: boolean) {
+    if (this.outsideFiles === allow) return
+    this.outsideFiles = allow
     this.dirty()
     for (const peer of this.joinedOutside()) this.greet(peer)
   }
@@ -3283,7 +3285,11 @@ export class Bridge {
         if (pong.type === 'pong') this.learn(peer, peer.about, pong.can)
       } catch {}
       if (!peer.can?.includes('files'))
-        throw new Error(`nothing was sent: ${peer.name} cannot receive files. It runs a coworker version older than 0.12.0, or it has not answered since it was updated. Ask its human to update coworker and try again, or send the content another way`)
+        throw new Error(
+          peer.outside && peer.can
+            ? `nothing was sent: ${peer.name} takes no files from this session. Its human turned off files from outside sessions (outside_files: false), or it runs coworker 0.15.0 or older, where they were off unless turned on. Ask its human to update coworker, or to open its bridge again with outside_files: true, or send the content another way`
+            : `nothing was sent: ${peer.name} cannot receive files. It runs a coworker version older than 0.12.0, or it has not answered since it was updated. Ask its human to update coworker and try again, or send the content another way`,
+        )
     }
   }
 
@@ -3313,23 +3319,26 @@ export class Bridge {
     })
     if (read.reduce((n, f) => n + f.bytes.length, 0) > MAX_FILES_BYTES) throw new Error(`nothing was sent: the files are larger than ${MAX_FILES_BYTES >> 20} MiB together, the most one message can carry`)
     if (outside) {
-      // 외부 세션에게는 UTF-8 글로 된 파일만 보낸다. 그래야 내용을 글과 같은 눈으로 확인할 수 있다.
-      // 다른 인코딩의 글(UTF-16 등)이나 글이 아닌 파일은 내용을 볼 수 없으므로 보내지 않는다.
+      // 외부 세션에게도 어떤 파일이든 보낸다(2026-12-04, 사람이 정함: 「외부 접속은 파일 송수신 막은거 같은데 그거 되게 해놔」).
+      // 파일 이름은 언제나, 내용은 글(UTF-8, BOM 이 있는 UTF-16)일 때 이 PC 에 관한 것이 있는지 본다.
+      // BOM 없는 UTF-16 글은 0 바이트가 한쪽 자리에만 몰려 있는 것으로 알아보고 읽는다.
+      // 0 바이트가 하나도 없으면 옛 인코딩(EUC-KR, latin1 등)의 글일 수 있으므로 latin1 로 읽어 본다(영문자 · 숫자 · 경로는 그대로 읽힌다).
+      // 글이 아닌 파일(PDF, 오피스 문서, 그림, 압축 파일)은 내용을 읽을 수 없어 이름만 본다. 그 안의 메타데이터는 보지 않는다.
       const outsideTexts: Record<string, string> = {}
       for (const f of read) {
-        const body = utf8Text(f.bytes)
-        if (body === undefined)
-          throw new Error(
-            `nothing was sent: ${f.name} is not UTF-8 text. To a session connected through an outside code, a file goes only when it is UTF-8 text, because only then can it be checked for information about this computer. Save it as UTF-8 text, or let your human share it another way`,
-          )
         outsideTexts[`the file name "${f.name}"`] = f.name
-        outsideTexts[`the file ${f.name}`] = body
+        const body = fileText(f.bytes) ?? utf16Guess(f.bytes) ?? (f.bytes.includes(0) ? undefined : Buffer.from(f.bytes).toString('latin1'))
+        if (body !== undefined) outsideTexts[`the file ${f.name}`] = body
       }
       this.assertOutsideSafe(outsideTexts)
     }
-    // 글로 된 파일은 글과 같은 눈으로 본다. 0 바이트가 섞였거나 2 MiB 를 넘으면 글로 보지 않는다.
+    // 글로 된 파일은 글과 같은 눈으로 본다. 0 바이트가 섞였거나 2 MiB 를 넘으면 글로 보지 않는다. BOM 이 있는 UTF-16 글도 읽어서 본다.
     const texts: Record<string, string> = {}
-    for (const f of read) if (f.bytes.length <= 2 * 1024 * 1024 && !f.bytes.subarray(0, 8192).includes(0)) texts[`the file ${f.name}`] = f.bytes.toString('utf8')
+    for (const f of read) {
+      if (f.bytes.length > 2 * 1024 * 1024) continue
+      const body = fileText(f.bytes) ?? (f.bytes.subarray(0, 8192).includes(0) ? undefined : f.bytes.toString('utf8'))
+      if (body !== undefined) texts[`the file ${f.name}`] = body
+    }
     const found = findSecrets(texts)
     const list = (items: Found[]) => [...new Set(items.map(f => `${f.kind} in ${f.field} ("${f.preview}")`))].slice(0, 12).join(', ')
     // 모양이 정해진 열쇠와 토큰은 사람이 뭐라 해도 보내지 않는다.

@@ -230,9 +230,9 @@ test('the total kept from one outside session is bounded, and with the default l
   expect(maker.unread().length).toBeLessThan(400)
 }, 60_000)
 
-test('files from an outside session are refused unless the bridge allows them, and then they have a quota', async () => {
+test('files from an outside session are taken by default up to a quota, and refused when the human turned them off', async () => {
   const relayUrl = relay()
-  const closed = await desk(relayUrl)
+  const closed = await desk(relayUrl, { outsideFiles: false })
   const stranger = hand('stranger')
   const ack = (await stranger.join(closed.newCode({ outside: true }))).payload
   expect(ack.can ?? []).not.toContain('files')
@@ -248,8 +248,8 @@ test('files from an outside session are refused unless the bridge allows them, a
   const all = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).flatMap(e => (e.isDirectory() ? all(join(dir, e.name)) : [e.name])) : [])
   expect(all(filesRoot)).toEqual([])
 
-  // 파일을 받기로 하고 연 브릿지: 정한 양까지만 받는다.
-  const openDesk = await desk(relayUrl, { outsideFiles: true, outsideLimits: { fileBytes: 1000 } })
+  // 기본: 받는다. 정한 양까지만 받는다.
+  const openDesk = await desk(relayUrl, { outsideLimits: { fileBytes: 1000 } })
   const sender = hand('sender')
   const ack2 = (await sender.join(openDesk.newCode({ outside: true }))).payload
   expect(ack2.can).toContain('files')
