@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from 'bun:test'
+import { afterEach, expect, test } from 'bun:test'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
@@ -188,8 +188,10 @@ async function pairUp(tag: string, extra: Record<string, string> = {}, cwd?: str
   return { home, env, id, path, a, b, opened, saved, log, row, heard, hears, notifyLog }
 }
 
-afterAll(async () => {
-  for (const c of clients) await c.close().catch(() => {})
+// 세션과 지킴이는 시험마다 정리한다. 파일 끝까지 두면 뒤의 시험일수록 살아 있는 프로세스가 쌓여서,
+// GitHub 의 Windows 러너(코어 둘)에서 제 시간을 넘긴다(test/mcp.test.ts 와 같은 까닭, 2026-12-07).
+afterEach(async () => {
+  for (const c of clients.splice(0)) await c.close().catch(() => {})
   // 시험이 중간에 실패해도 지킴이 프로세스를 남기지 않는다. 시험이 읽기 전에 멈춘 줄에 적힌 지킴이도 연결 기록에서 찾는다.
   await Bun.sleep(600)
   for (const home of homes) {
@@ -209,6 +211,8 @@ afterAll(async () => {
       process.kill(pid, 'SIGKILL')
     } catch {}
   }
+  keepers.clear()
+  homes.splice(0)
 })
 
 test('keepers are on for the installed plugin, off for a server run from the repository, and a human can turn them off', () => {
