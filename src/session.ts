@@ -2,8 +2,9 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { version } from '../package.json'
-import { Bridge, defersToHuman, KOREAN, MAX_CATEGORY, MAX_FILE_BYTES, MAX_FILES, MAX_FILES_BYTES, parsePorts, saysNoAnswer, type BridgeEvent, type HumanQuestion, type SavedBridge } from './bridge'
+import { Bridge, defersToHuman, KOREAN, MAX_CATEGORY, MAX_FILE_BYTES, MAX_FILES, MAX_FILES_BYTES, parsePorts, peerId, saysNoAnswer, type BridgeEvent, type HumanQuestion, type SavedBridge } from './bridge'
 import { decodeCode } from './code'
+import { dropKey, savedKeys } from './fixed'
 import { firstTimeHint } from './hint'
 import { listenLimit, listenTimeout, waitSeconds } from './limits'
 import { shortHostname } from './net'
@@ -138,6 +139,8 @@ export function createSession(opts: SessionOptions) {
 
   Groups and codes
   - A connection code from open_bridge is a group code by default: whoever joins with it is also connected, automatically, with every session already in this session's group. You get a "connected" event for each, with "via" naming who introduced them. A private code (open_bridge with private: true) links only the two sessions. There is one kind of code for everyone: a peer that cannot reach this computer directly connects through the relay, and it is treated like any other session. open_bridge with outside: true (from older habits) makes the same code. A code from an older version that is an outside code (외부용 코드) still connects, through its relay mailbox.
+  - A fixed access key (고정 접근키) lets one person back into this group from new sessions without a new code. Make one with open_bridge fixed_for (the person's name), or give one to a connected session with fixed_key allow (「고정 허용」); take one back with fixed_key revoke. It has no time limit and works only from the computer that used it first. Only when your human asks.
+  - This computer may keep fixed access keys that other bridges gave it (list_connections shows them under saved_fixed_keys). Never connect with one by yourself: other work in this session must not end up in that group. When a result tells you about one, ask your human once; if they say so, call connect with saved. A fixed_key event means a connected session gave this computer such a key: tell your human in one line.
   - A connection made with a private code can join the group later, without a new code: add_to_group. Then that session and the rest of the group are connected with each other. Conversations so far stay as they are. A "grouped" event says a session joined the group (by: you) or that another session put this one in its group (by: them); tell your human in one line.
   - send_question can go to one session, to several (a list of names), or to "everyone". With several, set answers: "all" (default) to get everyone's answer, or "one" when the first answer is enough; the others are then told the question is closed.
   - Each recipient answers in its own conversation; recipients do not see each other's answers. Events for a question to several sessions carry "ask" with who was asked and who has answered.
@@ -289,6 +292,33 @@ export function createSession(opts: SessionOptions) {
   function getBridge() {
     if (!bridge) adopt(new Bridge({ name: normalDefaultName(), ...bridgeOptions() }))
     return bridge!
+  }
+
+  // 이 PC가 받아 둔 고정 접근키 가운데 지금 이 세션이 이어져 있지 않은 것.
+  // 저절로 들어가지 않는다(상관없는 일의 세션까지 그 그룹에 섞이지 않게). 세션마다 한 번만 AI에게 알리고, 사람에게 묻게 한다.
+  function unjoinedKeys() {
+    const joined = bridge ? new Set(bridge.peers.keys()) : new Set<string>()
+    return savedKeys(home).filter(k => !joined.has(k.key))
+  }
+  function savedNote() {
+    const list = unjoinedKeys().map(k => ({ name: k.name, id: peerId(k.key), kept_since: k.at }))
+    return list.length ? { saved_fixed_keys: list } : {}
+  }
+  let savedTold = false
+  function savedHint() {
+    const list = unjoinedKeys()
+    if (savedTold || !list.length) return ''
+    savedTold = true
+    return ` This computer keeps a fixed access key for ${list.map(k => k.name).join(', ')}. Do not connect by yourself: ask your human once, in one line, whether this session should join; if they say so, call connect with saved and that name.`
+  }
+  function pickSaved(name: string) {
+    const list = savedKeys(home)
+    const want = name.trim().replace(/^\[|\]$/g, '')
+    const hit = list.filter(k => peerId(k.key) === want || k.name === want)
+    const found = hit.length ? hit : list.filter(k => k.name.toLowerCase().includes(want.toLowerCase()))
+    if (found.length === 1) return found[0]!
+    if (!found.length) throw new Error(list.length ? `this computer keeps no fixed access key for "${name}"; it keeps: ${list.map(k => `${k.name} [${peerId(k.key)}]`).join(', ')}` : 'this computer keeps no fixed access key')
+    throw new Error(`"${name}" fits more than one kept fixed access key: ${found.map(k => `${k.name} [${peerId(k.key)}]`).join(', ')}. Say the [id]`)
   }
 
   // 이 세션이 쓸 브릿지를 정한다. 앱에서 다른 MCP 세션이 넘겨받아 가면 이 세션은 그 브릿지를 놓는다.
@@ -452,6 +482,7 @@ export function createSession(opts: SessionOptions) {
       case 'connected':
         return { type: event.type, peer: event.peer, ...(event.their_ai_session ? { their_ai_session: event.their_ai_session } : {}) }
       case 'peer_closed':
+      case 'fixed_key':
         return { type: event.type, peer: event.peer }
       case 'peer_session_closed':
       case 'clock':
@@ -675,6 +706,14 @@ export function createSession(opts: SessionOptions) {
           .describe(`Port to listen on. Leave empty to use a free port in ${portRange()} (set COWORKER_PORTS to change this range).`),
         name: z.string().min(1).max(80).optional().describe('Name the other side will see for this session. Defaults to "<folder> · <tool> @ <computer>".'),
         private: z.boolean().optional().describe('true: the code links only this session and the one who joins; they are not connected with the rest of the group.'),
+        fixed_for: z
+          .string()
+          .min(1)
+          .max(80)
+          .optional()
+          .describe(
+            'Make a fixed access key (고정 접근키) for this person instead of a one-time code: it has no time limit and works again and again, but only from the computer that uses it first. Whoever joins with it is in the group, and when that person opens a new session later, it gets back in without a new code. Only when your human asks for a fixed key; give the person\'s name.',
+          ),
         outside: z.boolean().optional().describe('No longer used: there is one kind of code. Kept so that older callers still work; it makes the same code as without it.'),
         outside_files: z.boolean().optional().describe('No longer used: files are taken from every connected session alike.'),
         model: z.string().min(1).max(60).optional().describe('The model you are running as, as you know it (for example Fable 5.2 or GPT-5.5). The other side sees it. Leave it out if you do not know; do not guess.'),
@@ -701,6 +740,7 @@ export function createSession(opts: SessionOptions) {
         port,
         name,
         private: only,
+        fixed_for: fixedFor,
         expires_minutes: minutes = DEFAULT_CODE_MINUTES,
         resume,
         model,
@@ -709,6 +749,7 @@ export function createSession(opts: SessionOptions) {
         port?: number
         name?: string
         private?: boolean
+        fixed_for?: string
         outside?: boolean
         outside_files?: boolean
         expires_minutes?: number
@@ -744,6 +785,22 @@ export function createSession(opts: SessionOptions) {
         introduce(b, model, effort)
         b.open(port)
         const { relay: relayInfo, warn = '' } = await relayStatus(b)
+        if (fixedFor) {
+          const fixed = b.makeFixedKey(fixedFor)
+          return {
+            code: fixed.code,
+            session_id: identity,
+            fixed_key: fixed.id,
+            kind: `fixed: for ${fixedFor}, no time limit, works again and again from the first computer that uses it, and joins the group`,
+            name: b.name,
+            port: b.port,
+            addresses: b.addrs(),
+            relay: relayInfo,
+            viewer: await viewerUrl(),
+            listen_command: listenCommand(),
+            next: `Show the fixed access key to your human so they can send it to ${fixedFor}. It has no time limit and can be used again, but only from the computer that uses it first; from any other computer it is refused. When ${fixedFor} opens a new session later, their coworker keeps the key and gets back in without a new code. It stays valid until your human takes it back (fixed_key with revoke) or this bridge closes.${warn} ${viewerNote(viewerOf().start())}${channelHint()}${tellFirst()} ${listen()}`,
+          }
+        }
         const made = b.makeCode({ private: only, ttlMs: minutes === 0 ? null : minutes * 60_000 })
         const expires = Number.isFinite(made.expires) ? new Date(made.expires).toISOString() : undefined
         return {
@@ -758,7 +815,8 @@ export function createSession(opts: SessionOptions) {
           group: [...b.peers.values()].filter(p => !p.private).map(p => p.name),
           viewer: await viewerUrl(),
           listen_command: listenCommand(),
-          next: `Show the code to your human so they can send it to the coworker. The code works once, ${expires ? `until ${expires}` : 'with no time limit until this bridge closes'}: after one session joins with it, it is used up, so make a new code for each further session. A session that already joined never needs a new code; if the connection drops, both sides reconnect by themselves until a human closes it. To wait a long time, keep this computer awake (on a Mac, run caffeinate -i in a terminal), or nothing gets through while it sleeps.${warn} ${viewerNote(viewerOf().start())}${channelHint()}${tellFirst()} ${listen()}`,
+          ...savedNote(),
+          next: `Show the code to your human so they can send it to the coworker. The code works once, ${expires ? `until ${expires}` : 'with no time limit until this bridge closes'}: after one session joins with it, it is used up, so make a new code for each further session. A session that already joined never needs a new code; if the connection drops, both sides reconnect by themselves until a human closes it. To wait a long time, keep this computer awake (on a Mac, run caffeinate -i in a terminal), or nothing gets through while it sleeps.${warn}${savedHint()} ${viewerNote(viewerOf().start())}${channelHint()}${tellFirst()} ${listen()}`,
         }
       },
     ),
@@ -771,15 +829,24 @@ export function createSession(opts: SessionOptions) {
       annotations: { readOnlyHint: false, openWorldHint: true },
       description: 'Connect this session to a coworker\'s session using the connection code their AI produced with open_bridge. Opens this session\'s bridge too, so answers can come back.',
       inputSchema: {
-        code: z.string().min(10).describe('The whole connection code, starting with "cw1."'),
+        code: z.string().min(10).optional().describe('The whole connection code, starting with "cw1."'),
+        saved: z
+          .string()
+          .min(1)
+          .max(200)
+          .optional()
+          .describe('Instead of code: a fixed access key this computer keeps (list_connections shows them under saved_fixed_keys), by the name of that bridge (or part of it) or its [id]. Only when your human says to connect to it.'),
         name: z.string().min(1).max(80).optional().describe('Name the other side will see for this session. Defaults to "<folder> · <tool> @ <computer>".'),
         model: z.string().min(1).max(60).optional().describe('The model you are running as, as you know it (for example Fable 5.2 or GPT-5.5). The other side sees it. Leave it out if you do not know; do not guess.'),
         effort: z.string().min(1).max(60).optional().describe('Your reasoning effort setting, if you know it (for example low, medium, high, max). Leave it out if you do not know; do not guess.'),
       },
     },
-    tool(async ({ code, name, model, effort }: { code: string; name?: string; model?: string; effort?: string }) => {
+    tool(async ({ code: given, saved, name, model, effort }: { code?: string; saved?: string; name?: string; model?: string; effort?: string }) => {
       await resolveFolder()
       freshIfMoved()
+      const kept = saved ? pickSaved(saved) : undefined
+      const code = kept?.code ?? given
+      if (!code) throw new Error('give the connection code, or saved with the name of a fixed access key this computer keeps')
       // 0.17 이하가 만든 외부용 코드도 받는다. 그 코드의 우편함으로 오갈 뿐, 이쪽이 숨기는 것은 없다.
       decodeCode(code)
       const b = getBridge()
@@ -788,7 +855,17 @@ export function createSession(opts: SessionOptions) {
       if (!b.isOpen) b.open()
       const { relay: relayInfo, warn = '' } = await relayStatus(b)
       const before = new Set(b.peers.keys())
-      const peer = await b.connect(code)
+      let peer
+      try {
+        peer = await b.connect(code)
+      } catch (e) {
+        // 받아 둔 고정 키를 그쪽이 거뒀거나, 그 브릿지가 닫혔다. 다시 쓰지 않게 지운다.
+        if (kept && e instanceof Error && /refused this code/.test(e.message)) {
+          dropKey(home, kept.key)
+          throw new Error(`${kept.name} did not take the fixed access key this computer kept: its human took it back, or that bridge was closed. The key was removed from this computer. Ask for a new code`)
+        }
+        throw e
+      }
       const again = before.has(peer.key)
       const joining = b.connecting().map(c => c.name)
       return {
@@ -801,7 +878,7 @@ export function createSession(opts: SessionOptions) {
         relay: relayInfo,
         viewer: await viewerUrl(),
         listen_command: listenCommand(),
-        next: `${again ? `Tell your human this session was already connected to ${peer.name}; it keeps reconnecting by itself until a human closes it, so no new code is needed, and list_connections shows whether it can be reached now.` : `Tell your human you are connected to ${peer.name}${joining.length ? ` and are being connected with the rest of its group (${joining.join(', ')})` : ''}.`}${warn} ${viewerNote(viewerOf().start())}${channelHint()}${tellFirst()} ${listen()}`,
+        next: `${again ? `Tell your human this session was already connected to ${peer.name}; it keeps reconnecting by itself until a human closes it, so no new code is needed, and list_connections shows whether it can be reached now.` : `Tell your human you are connected to ${peer.name}${joining.length ? ` and are being connected with the rest of its group (${joining.join(', ')})` : ''}.`}${decodeCode(code).fixed ? ` It was a fixed access key: this computer keeps it, so a new session here can get back in later without a new code (connect with saved).` : ''}${warn}${savedHint()} ${viewerNote(viewerOf().start())}${channelHint()}${tellFirst()} ${listen()}`,
       }
     }),
   )
@@ -826,6 +903,8 @@ export function createSession(opts: SessionOptions) {
         ...(viewer?.moved() ? { viewer_moved: viewer.moved() } : {}),
         listen_command: getBridge().isOpen ? listenCommand() : undefined,
         earlier_bridges: earlier.length ? earlier : undefined,
+        fixed_keys: getBridge().fixedKeys().length ? getBridge().fixedKeys() : undefined,
+        ...savedNote(),
       }
     }),
   )
@@ -1162,6 +1241,38 @@ export function createSession(opts: SessionOptions) {
   )
 
   server.registerTool(
+    'fixed_key',
+    {
+      title: 'Fixed access key',
+      annotations: { readOnlyHint: false, openWorldHint: true },
+      description:
+        'Give a connected session a fixed access key (고정 접근키, 「고정 허용」), or take one back. With allow, the session\'s computer gets a key with no time limit, bound to that computer: when that person opens a new session later, it gets back into this group without a new code. A session on 0.18.0 or later receives the key by itself; an older one cannot be bound to its computer. With revoke, the key stops working and the sessions connected with it are ended. list_connections shows the fixed keys under fixed_keys. Only when your human says so.',
+      inputSchema: {
+        allow: z.string().min(1).max(300).optional().describe('The connected session to give a fixed key: its name (or part of it) or its [id].'),
+        revoke: z.string().min(1).max(100).optional().describe('The fixed key to take back: its id from fixed_keys in list_connections, or the name it was made for.'),
+      },
+    },
+    tool(async ({ allow, revoke }: { allow?: string; revoke?: string }) => {
+      if (!!allow === !!revoke) throw new Error('give either allow or revoke')
+      const b = getBridge()
+      if (revoke) {
+        const done = await b.revokeFixed(revoke)
+        return { revoked: done.name, ended: done.ended, next: `Tell your human in one line that the fixed key for ${done.name} no longer works${done.ended.length ? ` and the connection with ${done.ended.join(', ')} is ended` : ''}.` }
+      }
+      const done = await b.allowFixed(allow!)
+      return {
+        fixed_key: done.id,
+        peer: done.peer,
+        sent: done.sent,
+        code: done.sent ? undefined : done.code,
+        next: done.sent
+          ? `Tell your human in one line that ${done.peer} got a fixed key: its computer keeps it, and a new session there gets back in without a new code.`
+          : `Show this fixed key to your human so they can send it to ${done.peer}; that session could not take it by itself right now. It works only from that computer.`,
+      }
+    }),
+  )
+
+  server.registerTool(
     'close_bridge',
     {
       title: 'Close bridge',
@@ -1178,8 +1289,9 @@ export function createSession(opts: SessionOptions) {
         return { ended: `${ended.name} [${ended.id}]`, bridge: 'still open', next: 'Tell your human in one line that this connection is ended and the others go on. That session needs a new code to connect again.' }
       }
       closeWindows(true)
+      const fixedKeys = getBridge().fixedKeys().length
       await getBridge().close()
-      return { closed: true }
+      return { closed: true, ...(fixedKeys ? { fixed_keys_ended: fixedKeys, next: `Tell your human in one line that the bridge is closed and its ${fixedKeys} fixed access key(s) no longer work.` } : {}) }
     }),
   )
 

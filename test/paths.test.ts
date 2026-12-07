@@ -158,7 +158,8 @@ describe('paths built from peer data', () => {
     const agreementsDir = join(home, 'agreements')
     const allowedBefore = [join(home, 'bridges'), join(home, 'logs'), senderHome]
     const strayBefore = walkFiles(sandbox).filter(
-      f => f !== resolve(outsideFile) && f !== resolve(siblingFile) && !allowedBefore.some(dir => isUnder(dir, f)),
+      // identity.json: 이 PC의 신원 키(0.18.0부터). 인사에 서명할 때 home 바로 아래에 만든다.
+      f => f !== resolve(outsideFile) && f !== resolve(siblingFile) && f !== resolve(join(home, 'identity.json')) && !allowedBefore.some(dir => isUnder(dir, f)),
     )
     expect(strayBefore).toEqual([])
     expect(walkFiles(agreementsDir)).toEqual([])
@@ -304,7 +305,8 @@ describe('paths built from peer data', () => {
     // home 안팎의 모든 파일이 정해진 폴더 안에만 있는지 확인한다.
     const allowedRoots = ['agreements', 'bridges', 'files', 'logs', 'sessions'].map(d => join(home, d))
     const writtenInHome = walkFiles(home)
-    for (const f of writtenInHome) {
+    // home 바로 아래에는 이 PC의 신원 키(identity.json)만 둔다.
+    for (const f of writtenInHome.filter(f => f !== resolve(join(home, 'identity.json')))) {
       expect(allowedRoots.some(r => isUnder(r, f))).toBe(true)
     }
     const outsideHome = walkFiles(sandbox).filter(f => f !== resolve(keepJson) && !isUnder(home, f) && !isUnder(senderHome, f))

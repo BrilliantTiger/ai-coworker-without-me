@@ -24,12 +24,13 @@ function tempDir(label: string) {
   return dir
 }
 
-afterEach(() => {
+// 세션은 시험마다 닫는다. 쌓아 두면 Windows 러너에서 뒤의 시험이 느려진다(test/mcp.test.ts 참고).
+afterEach(async () => {
+  for (const c of clients.splice(0)) await c.close().catch(() => {})
   for (const s of servers.splice(0)) s.stop(true)
 })
 
-afterAll(async () => {
-  for (const c of clients.splice(0)) await c.close().catch(() => {})
+afterAll(() => {
   for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true })
 })
 
