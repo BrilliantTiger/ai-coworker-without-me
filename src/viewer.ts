@@ -180,7 +180,7 @@ export class Viewer {
   // unread: 이쪽 AI가 아직 읽어 가지 않은 글이 있는 대화. 화면이 「아직 읽지 않은 질문」을 계속 눈에 띄게 둔다.
   // asking: AI가 이쪽 사람에게 넘긴 결정. 화면이 그 대화에 결정 상자를 보인다.
   data() {
-    return { me: this.bridge.describe(), links: this.bridge.links(), connecting: this.bridge.connecting(), unread: this.bridge.unreadThreads(), asking: this.bridge.humanQuestions(), conversations: [...this.bridge.threads.values()] }
+    return { me: this.bridge.describe(), links: this.bridge.links(), fixed: this.bridge.fixedKeys(), kept: this.bridge.keptKeys(), connecting: this.bridge.connecting(), unread: this.bridge.unreadThreads(), asking: this.bridge.humanQuestions(), conversations: [...this.bridge.threads.values()] }
   }
 
   // Claude Code 의 채팅창 위 띠(plugin/claude/band.tsx)가 몇 초마다 읽는 짧은 요약. 대화 전체는 넣지 않고, 수와 최근 글 몇 개의 앞부분만 넣는다.
@@ -309,6 +309,46 @@ export class Viewer {
     if (typeof body?.peer !== 'string' || !body.peer || body.peer.length > 300) return Response.json({ error: 'expected { peer: string }' }, { status: 400, headers })
     try {
       return Response.json(await this.bridge.addToGroup(body.peer), { headers })
+    } catch (e) {
+      return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 400, headers })
+    }
+  }
+
+  // 사람이 화면에서 고정 접근키를 다룬다(2026-12-07, 사람이 정함: 「특정 그룹에 들어오는 특정 사람이 세션이 바뀌어도 바로 접근 가능하게」).
+  // make: 받을 사람의 이름으로 새 고정 키. allow: 이어진 세션에 「고정 허용」. revoke: 거두기(그 키로 이어진 연결도 끝난다).
+  // join: 이 PC가 받아 둔 고정 키로 그 브릿지에 들어간다. 사람이 누를 때만 들어간다.
+  private async fixed(req: Request, headers: Record<string, string>): Promise<Response> {
+    const refused = this.refuse(req, headers)
+    if (refused) return refused
+    const body = (await req.json().catch(() => null)) as { action?: unknown; name?: unknown; peer?: unknown; id?: unknown } | null
+    const text = (v: unknown, max: number) => (typeof v === 'string' && v.trim() && v.length <= max ? v.trim() : undefined)
+    try {
+      if (body?.action === 'join') {
+        const id = text(body.id, 40)
+        if (!id) return Response.json({ error: 'expected { action: join, id }' }, { status: 400, headers })
+        const peer = await this.bridge.joinKept(id)
+        return Response.json({ joined: peer.name }, { headers })
+      }
+      if (!this.bridge.isOpen) return Response.json({ error: 'the bridge is closed' }, { status: 409, headers })
+      if (body?.action === 'make') {
+        const name = text(body.name, 80)
+        if (!name) return Response.json({ error: 'expected { action: make, name }' }, { status: 400, headers })
+        const now = Date.now()
+        if (now - this.issuedAt < ISSUE_GAP_MS) return Response.json({ error: 'too many requests' }, { status: 429, headers })
+        this.issuedAt = now
+        return Response.json(this.bridge.makeFixedKey(name), { headers })
+      }
+      if (body?.action === 'allow') {
+        const peer = text(body.peer, 300)
+        if (!peer) return Response.json({ error: 'expected { action: allow, peer }' }, { status: 400, headers })
+        return Response.json(await this.bridge.allowFixed(peer), { headers })
+      }
+      if (body?.action === 'revoke') {
+        const id = text(body.id, 100)
+        if (!id) return Response.json({ error: 'expected { action: revoke, id }' }, { status: 400, headers })
+        return Response.json(await this.bridge.revokeFixed(id), { headers })
+      }
+      return Response.json({ error: 'action must be make, allow, revoke or join' }, { status: 400, headers })
     } catch (e) {
       return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 400, headers })
     }
@@ -469,6 +509,7 @@ export class Viewer {
     if (what === 'POST code') return this.issue(req, headers)
     if (what === 'POST pin') return this.pin(req, headers)
     if (what === 'POST group') return this.group(req, headers)
+    if (what === 'POST fixed') return this.fixed(req, headers)
     if (what === 'POST decide') return this.decide(req, headers)
     if (what === 'POST ask') return this.ask(req, headers)
     if (what === 'POST say') return this.say(req, headers)
@@ -648,6 +689,7 @@ const WHAT: Record<Exclude<BridgeEvent['type'], 'message'>, string> = {
   moved: 'moved to another session',
   clock: 'clocks differ',
   peer_human_slow: 'their human is slow to decide',
+  fixed_key: 'fixed access key received',
 }
 
 // 두 글이 같은지, 걸린 시간으로 어디까지 맞았는지 드러나지 않게 견준다.

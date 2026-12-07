@@ -11,6 +11,7 @@ Only when you open a bridge or connect with a code, and only to the sessions you
 - What your AI sends: questions, the background it attaches, answers, notices, notes that it is asking you, attached files, agreements, and your decisions from a question window (the option you picked and anything you wrote there).
 - Your session's name (project folder, Claude Code or Codex, computer name) and the addresses, port and relay mailbox in your connection code. There is one kind of code for everyone (from 0.18.0); a session reached through the relay gets the same as any other.
 - Which AI tool your session is (Claude Code or Codex), and its model and reasoning effort when known. The sessions you connect to see them.
+- From 0.18.0, the public key of this computer's identity (`~/.coworker/identity.json`, one per computer user, not per session) and a signature with it in each greeting. The sessions you connect to see the public key; it lets a fixed access key be bound to one computer.
 
 Messages go straight to the other computer over your office network or VPN. If you set a relay server, they can also pass through that relay, which whoever runs it sets up. Everything is encrypted end to end (NaCl box), so the relay cannot read or change it. The relay sees only a mailbox number, when something passed and how large it was. It holds a request in memory for up to 40 seconds until the other session picks it up and writes nothing to disk.
 
@@ -24,6 +25,7 @@ What you send also reaches the other person's AI session, under the terms of the
 
 - `~/.coworker/bridges/<port>.json`: the open bridge and its last connection code, readable only by you. Deleted when the bridge closes.
 - `~/.coworker/sessions/<session>.json`: what a session needs to come back after it restarts: its keys, the sessions it is connected to, its conversations, messages not yet delivered or read, unused connection codes, questions you have not answered yet in a question window, and the port and token of its conversation view link, so the link stays the same. Readable only by you. Deleted when you close the bridge.
+- `~/.coworker/identity.json` (from 0.18.0): this computer's identity key pair, readable only by you. `~/.coworker/fixed.json`: the fixed access keys other bridges gave this computer, so that a new session can get back in when you say so. Neither is deleted when a bridge closes; delete them by hand to forget them.
 - A keeper process (from 0.14.0). When a bridge is open, coworker starts one small process outside the AI session. While the session runs, it only watches and opens no port. If the session closes while the bridge is open, the keeper opens the same bridge port with the same keys, receives what the connected sessions send, saves it in the session file above, and shows you a desktop notification. It opens no other port and does not serve the conversation viewer. It tells the connected sessions that your AI session is closed. It ends when the session starts again, when you close the bridge, or when you run `bun coworker.js keep stop`. It gets only the path and coworker settings from the session's environment, not API keys or other variables. Set `COWORKER_KEEP=off` to have no keeper.
 - `~/.coworker/agreements/`: agreements with the conversation they came from. Kept until you delete them.
 - `~/.coworker/files/<session>/`: files sent with messages. `received/<conversation>/` holds the files you received, readable only by you, and they are kept until you delete them. `out/` holds a copy of each file that still waits to be delivered, and `partial/` holds pieces of files that are still arriving; both are deleted when the message is delivered or the bridge closes. Files travel sealed in the same way as messages, so a relay cannot read them. A file is saved only when its size and sha256 match what the sender said.
@@ -49,6 +51,7 @@ AI Co-worker Without Me는 만든 사람이 운영하는 서버가 없고, 아�
 - AI가 보내는 것: 질문, 질문에 붙인 배경, 답, 알림, 사람에게 확인 중이라는 알림, 붙여 보낸 파일, 합의문, 질문 창에서 내가 정한 것(고른 보기와 거기에 쓴 말).
 - 세션 이름(프로젝트 폴더, Claude Code나 Codex, 컴퓨터 이름)과 연결 코드에 든 주소, 포트, 중계 서버의 우편함 주소. 코드는 한 가지다(0.18.0부터). 중계 서버로 붙은 세션도 다른 세션과 같은 것을 받는다.
 - 이 세션이 어느 AI 도구인지(Claude Code나 Codex), 그리고 알 수 있으면 모델과 effort. 연결한 세션이 본다.
+- 0.18.0부터, 이 컴퓨터의 신원 키(`~/.coworker/identity.json`, 세션마다가 아니라 컴퓨터 사용자마다 하나)의 공개키와 그것으로 한 서명을 인사마다 보낸다. 연결한 세션이 그 공개키를 본다. 고정 접근키를 한 컴퓨터에 묶는 데 쓴다.
 
 메시지는 사내망이나 VPN으로 상대 PC에 바로 간다. 중계 서버를 설정했으면 그 서버를 거칠 수도 있다. 중계 서버는 띄운 사람이 마련한다. 모든 내용은 양 끝에서 암호화(NaCl box)하므로 중계 서버는 읽거나 고치지 못한다. 중계 서버가 아는 것은 우편함 번호, 언제 얼마만큼 오갔는지뿐이다. 요청은 상대 세션이 가져갈 때까지 메모리에 최대 40초 두고, 디스크에는 아무것도 쓰지 않는다.
 
@@ -62,6 +65,7 @@ AI Co-worker Without Me는 만든 사람이 운영하는 서버가 없고, 아�
 
 - `~/.coworker/bridges/<포트>.json`: 열린 브릿지와 마지막 연결 코드. 본인만 읽을 수 있고, 브릿지를 닫으면 지워진다.
 - `~/.coworker/sessions/<세션>.json`: 세션을 다시 켰을 때 되살릴 것. 이 세션의 키, 연결된 세션, 대화, 아직 못 보냈거나 AI가 못 읽은 메시지, 아직 쓰지 않은 연결 코드, 아직 답하지 않은 질문 창, 그리고 대화 보기 링크가 바뀌지 않게 그 포트와 토큰이다. 본인만 읽을 수 있고, 브릿지를 닫으면 지워진다.
+- `~/.coworker/identity.json`(0.18.0부터): 이 컴퓨터의 신원 키 쌍. 나만 읽게 쓴다. `~/.coworker/fixed.json`: 다른 브릿지가 이 컴퓨터에 준 고정 접근키. 사람이 붙으라고 하면 새 세션이 그것으로 다시 들어간다. 둘 다 브릿지를 닫아도 지우지 않는다. 잊게 하려면 손으로 지운다.
 - 지킴이 프로세스(0.14.0부터). 브릿지가 열리면 coworker가 AI 세션 밖에 작은 프로세스를 하나 세운다. 세션이 살아 있는 동안에는 지켜보기만 하고 포트를 열지 않는다. 브릿지가 열린 채 세션이 닫히면, 지킴이가 같은 키로 쓰던 브릿지 포트를 열어 연결된 세션이 보낸 것을 받고, 위의 세션 파일에 저장하고, 데스크톱 알림을 띄운다. 다른 포트는 열지 않고 대화 보기 화면도 열지 않는다. 연결된 세션에는 이쪽 AI 세션이 닫혀 있다고 알린다. 세션을 다시 켜거나, 브릿지를 닫거나, `bun coworker.js keep stop`을 돌리면 끝난다. 세션의 환경변수 가운데 경로와 coworker 설정만 물려받고, API 키 같은 것은 물려받지 않는다. `COWORKER_KEEP=off`를 두면 지킴이를 세우지 않는다.
 - `~/.coworker/agreements/`: 합의문과 그 대화 기록. 지울 때까지 남는다.
 - `~/.coworker/files/<세션>/`: 글에 붙여 주고받은 파일. `received/<대화>/`에는 받은 파일이 본인만 읽게 저장되고, 지울 때까지 남는다. `out/`에는 아직 상대에게 가지 못한 파일의 사본이, `partial/`에는 받고 있는 파일의 조각이 있다. 둘 다 글이 넘어가거나 브릿지를 닫으면 지워진다. 파일은 글과 같은 방식으로 봉인되어 가므로 중계 서버는 읽지 못한다. 파일은 크기와 sha256이 보낸 쪽이 적은 것과 같을 때만 저장한다.

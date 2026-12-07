@@ -10,6 +10,8 @@ import { boxOf } from './box'
 import { assertNoSecrets, findSecrets, type Found } from './secrets'
 import { LinkLog, MAX_LOG_LINES, type LogEntry } from './linklog'
 import { fileText } from './text'
+import { checkPc, pcClaim, pcIdentity } from './identity'
+import { dropKey, keepKey, savedKeys } from './fixed'
 
 // 사내 방화벽에 열어 달라고 요청하기 쉽게 정해 둔 범위.
 export const DEFAULT_PORTS: [number, number] = [7700, 7799]
@@ -101,6 +103,10 @@ export type Peer = {
   given?: string
   // 그 세션의 AI가 닫혀 있고, 그 PC의 지킴이가 글을 받아 두고 있다. 닫힌 때다. 상대가 답에 실어 알려 준다(0.14 이상 판).
   away?: string
+  // 그 세션이 도는 PC의 신원 키(0.18.0 이상 판이 인사에 서명해 보낸다). 고정 접근키를 그 PC에 묶을 때 쓴다.
+  pc?: string
+  // 고정 접근키로 들어온 세션이면 그 키의 ID.
+  grant?: string
   // 이쪽 사람이 이 개인용 상대를 그룹에 넣으라고 했고, 상대가 아직 받아들이지 않았다.
   // 상대가 닿지 않거나 옛 판이면 기다린다. 상대가 받아들이면 개인용 표시를 풀고 그룹의 다른 세션과 서로 소개한다.
   joining?: boolean
@@ -153,7 +159,18 @@ const BATCH_BYTES = 600 * 1024
 // 이 판이 할 수 있는 것. 인사에 적어 보낸다. 상대가 파일을 받을 줄 아는지 이것으로 안다.
 // refusals: 보낸 것을 상대가 받지 않으면 그 까닭(refused)을 알아듣는다.
 // group: 이미 이어진 상대가 「그룹에 넣었다」고 알리면 받아들인다(0.15 이상 판).
-const CAN = ['files', 'refusals', 'group', 'needs_human']
+const CAN = ['files', 'refusals', 'group', 'needs_human', 'fixed']
+
+// 고정 접근키(2026-12-07, 사람이 정함: 「특정 그룹에 들어오는 특정 사람이 세션이 바뀌어도 바로 접근 가능하게 고정 키」).
+// 시간 제한 없이 여러 번 쓴다. 처음 쓴 PC의 신원 키(pc)에 묶여서, 그 뒤로는 그 PC의 세션만 들어온다.
+// name: 받을 사람(사람이 적은 이름표, 또는 고정 허용한 세션의 이름).
+export type Grant = { id: string; name: string; token: string; pc?: string; made: string }
+// 고정 접근키 하나로 한꺼번에 이어 둘 수 있는 세션의 수(한 PC에서 Claude Code 와 Codex 를 함께 켜는 것처럼).
+const MAX_FIXED_SESSIONS = 5
+const isGrant = (g: unknown): g is Grant => {
+  const v = g as Grant
+  return !!v && typeof v.id === 'string' && typeof v.name === 'string' && typeof v.token === 'string' && typeof v.made === 'string' && (v.pc === undefined || typeof v.pc === 'string')
+}
 
 const MAX_ID = 100
 const cleanCan = (value: unknown) => (Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string' && v.length <= 20).slice(0, 20) : undefined)
@@ -338,6 +355,8 @@ export type BridgeEvent =
   // 개인용으로 이어져 있던 상대가 그룹에 들어왔다. by you: 이쪽이 넣었다. by them: 상대가 이쪽을 자기 그룹에 넣었다.
   // with: 그래서 새로 이어질 세션들. 이어지면 그 세션마다 connected 가 따로 온다.
   | { type: 'grouped'; peer: string; by: 'you' | 'them'; with: string[]; at: string }
+  // 이어진 세션이 이 PC에 고정 접근키를 주었다. 새 세션에서도 코드 없이 그 브릿지에 들어갈 수 있다(connect 의 saved).
+  | { type: 'fixed_key'; peer: string; at: string }
   // 상대의 AI 세션이 닫혀 있다(연결은 그대로다). 그 PC의 지킴이가 글을 받아 두고, 세션이 다시 열리면 그쪽 AI가 읽는다.
   | { type: 'peer_session_closed'; peer: string; since: string; at: string }
   | { type: 'undelivered'; to: string; thread?: string; reason: string; at: string }
@@ -490,11 +509,15 @@ export type AgreementInput = {
 
 // hello 는 연결 코드의 토큰을 들고 오거나, 그룹 안의 누군가가 이쪽에 소개해 둔 세션이 토큰 없이 온다.
 // 이미 이어진 상대도 주소나 포트가 바뀌면 hello 로 알린다. back 은 그 상대가 다시 켜져 돌아왔다는 뜻이다.
+type PcProof = { key: string; sig: string }
 type Payload =
   // rejoin: 받는 쪽이 보내는 쪽을 잊었다가 다시 붙을 때 들고 올 토큰. 보내는 쪽이 받는 쪽 키에만 쓰이게 만들어 건넨다.
   // away: 보내는 쪽의 AI 세션이 닫혀 있고 지킴이가 다리를 지키고 있다. 닫힌 때다. 답(hello_ack, ok, pong)에도 같은 뜻으로 싣는다.
-  | { type: 'hello'; token?: string; name: string; addrs: string[]; port: number; back?: boolean; rejoin?: string; about?: About; can?: string[]; away?: string }
-  | { type: 'hello_ack'; name: string; members?: Member[]; private?: boolean; rejoin?: string; about?: About; can?: string[]; away?: string }
+  // pc: 보내는 쪽 PC의 신원 키와 서명(0.18.0 이상). 받는 쪽 키와 보내는 쪽 브릿지 키를 함께 서명한다.
+  | { type: 'hello'; token?: string; name: string; addrs: string[]; port: number; back?: boolean; rejoin?: string; about?: About; can?: string[]; away?: string; pc?: PcProof }
+  | { type: 'hello_ack'; name: string; members?: Member[]; private?: boolean; rejoin?: string; about?: About; can?: string[]; away?: string; pc?: PcProof; addrs?: string[]; port?: number }
+  // 이쪽 사람이 상대에게 「고정 허용」을 했다. 상대 PC가 이 고정 접근키를 받아 둔다.
+  | { type: 'fixed_grant'; code: string }
   | { type: 'introduce'; member: Member }
   // 보내는 쪽이 받는 쪽을 자기 그룹에 넣었다. 받는 쪽은 보내는 쪽의 개인용 표시를 풀고, members 와 서로 잇는다.
   // can 에 group 이 있는 상대에게만 보낸다. 옛 판은 이것을 모르기 때문이다.
@@ -614,6 +637,8 @@ export type SavedBridge = {
   // 지금 지킴이 프로세스가 쥐고 있다. 그 pid 와 쥔 때. 세션이 다시 열리면 이것을 보고 지킴이에게서 넘겨받는다.
   keptBy?: number
   keptSince?: string
+  // 이 브릿지가 준 고정 접근키(0.18.0부터).
+  grants?: Grant[]
   pid: number
   savedAt: string
 }
@@ -743,6 +768,8 @@ const savedPeer = (p: Peer) => ({
   outside: p.outside || undefined,
   host: p.host || undefined,
   joining: p.joining || undefined,
+  pc: p.pc,
+  grant: p.grant,
   lastSeen: p.lastSeen,
   token: p.token,
   given: p.given,
@@ -767,6 +794,7 @@ export class Bridge {
   private server?: Server<undefined>
   private timer?: ReturnType<typeof setInterval>
   private tokens = new Map<string, { expires: number; private: boolean; outside?: boolean }>()
+  private grants = new Map<string, Grant>()
   private used = new Map<string, { key: string; private: boolean; outside?: boolean }>()
   private ended: Ended[] = []
   // 상대마다 다시 붙기를 기다리는 중이면, 그 기다림을 바로 끝내는 함수.
@@ -888,6 +916,8 @@ export class Bridge {
         lastSeen: typeof p.lastSeen === 'number' ? p.lastSeen : undefined,
         token: isToken(p.token) ? p.token : undefined,
         given: isToken(p.given) ? p.given : undefined,
+        pc: typeof p.pc === 'string' ? p.pc : undefined,
+        grant: typeof p.grant === 'string' ? p.grant : undefined,
       })
     for (const t of saved.threads) if (t && isThreadId(t.id)) b.threads.set(t.id, t)
     // 글로만 답이 필요 없다고 적은 알림을 알아보기 전(0.10 이하)에 저장한 대화도 알림으로 표시한다.
@@ -896,6 +926,7 @@ export class Bridge {
     for (const t of saved.tokens) b.tokens.set(t.token, { expires: t.expires ?? Infinity, private: !!t.private || !!t.outside, outside: t.outside || undefined })
     for (const u of saved.used ?? [])
       if (typeof u?.token === 'string' && typeof u.key === 'string') b.used.set(u.token, { key: u.key, private: !!u.private || !!u.outside, outside: u.outside || undefined })
+    for (const g of saved.grants ?? []) if (isGrant(g)) b.grants.set(g.id, g)
     b.ended = (saved.ended ?? []).filter(e => typeof e?.name === 'string' && typeof e.id === 'string')
     b.seen = new Set(saved.seen)
     b.closedAsks = new Map(saved.closedAsks)
@@ -997,6 +1028,7 @@ export class Bridge {
         .filter(([, t]) => t.expires > Date.now())
         .map(([token, t]) => ({ token, expires: Number.isFinite(t.expires) ? t.expires : null, private: t.private, outside: t.outside || undefined })),
       used: [...this.used].map(([token, u]) => ({ token, key: u.key, private: u.private, outside: u.outside || undefined })),
+      grants: this.grants.size ? [...this.grants.values()] : undefined,
       ended: this.ended,
       relaySecret: this.keptRelaySecret,
       seen: [...this.seen].slice(-2000),
@@ -1103,6 +1135,169 @@ export class Bridge {
     return { code: this.lastCode, token, expires }
   }
 
+  // 고정 접근키를 만든다. name: 받을 사람. 처음 쓴 PC에 묶인다.
+  makeFixedKey(name: string): { id: string; code: string } {
+    this.open()
+    const label = name.replace(/\s+/g, ' ').trim().slice(0, 80)
+    if (!label) throw new Error('say who the fixed key is for')
+    const grant: Grant = { id: randomUUID().slice(0, 8), name: label, token: randomToken(), made: now() }
+    this.grants.set(grant.id, grant)
+    this.log.write('fixed_key_made', { fixed: grant.id, for: grant.name })
+    this.dirty()
+    this.changed()
+    return { id: grant.id, code: this.fixedCodeOf(grant) }
+  }
+
+  private fixedCodeOf(grant: Grant) {
+    return encodeCode({ v: 1, name: this.name, addrs: this.addrs(), port: this.port, key: this.key, token: grant.token, fixed: true })
+  }
+
+  // 이미 이어진 세션에 「고정 허용」을 한다. 그 세션의 PC에 묶인 고정 접근키를 만들고, 그 세션이 0.18.0 이상이면 바로 보내서 그 PC가 받아 둔다.
+  // 옛 판이면 보내지 못한다: 사람이 코드를 복사해 보낸다. 신원 서명을 보내지 않은 세션(옛 판)에는 묶을 PC가 없어서 하지 않는다.
+  async allowFixed(to: string): Promise<{ id: string; code: string; sent: boolean; peer: string }> {
+    const peer = await this.resolvePeer(to)
+    if (!peer.pc) throw new Error(`${labelOf(peer)} runs a version older than 0.18.0, so its computer cannot be told apart; make a fixed key for that person instead (open_bridge with fixed_for), and they connect with it once after updating`)
+    let grant = [...this.grants.values()].find(g => g.pc === peer.pc)
+    if (!grant) {
+      grant = { id: randomUUID().slice(0, 8), name: peer.name.slice(0, 80), token: randomToken(), pc: peer.pc, made: now() }
+      this.grants.set(grant.id, grant)
+      this.log.write('fixed_key_made', { fixed: grant.id, for: grant.name, id: peerId(peer.key) })
+    }
+    peer.grant ??= grant.id
+    this.dirty()
+    this.changed()
+    const code = this.fixedCodeOf(grant)
+    let sent = false
+    if (peer.can?.includes('fixed')) {
+      try {
+        const reply = await this.deliver(peer, { type: 'fixed_grant', code })
+        sent = reply.type === 'ok'
+      } catch {
+        sent = (await this.sendOrQueue(peer, { type: 'fixed_grant', code }).catch(() => 'failed')) !== 'failed'
+      }
+    }
+    return { id: grant.id, code, sent, peer: labelOf(peer) }
+  }
+
+  // 고정 접근키를 거둔다. 그 키로 들어와 있는 세션과의 연결도 끝낸다(2026-12-07, Gemini 와 논의해 정함: 권한을 거뒀는데 연결이 남으면 안 된다).
+  async revokeFixed(id: string): Promise<{ name: string; ended: string[] }> {
+    const grant = this.grants.get(id) ?? [...this.grants.values()].find(g => g.name === id)
+    if (!grant) throw new Error(`no fixed key ${id} on this bridge`)
+    this.grants.delete(grant.id)
+    this.log.write('fixed_key_revoked', { fixed: grant.id, for: grant.name })
+    const ended: string[] = []
+    for (const peer of [...this.peers.values()].filter(p => p.grant === grant.id)) {
+      await this.endPeer(peerId(peer.key)).catch(() => {})
+      ended.push(peer.name)
+    }
+    this.dirty()
+    this.changed()
+    return { name: grant.name, ended }
+  }
+
+  // 이 브릿지가 준 고정 접근키와, 그 키로 지금 들어와 있는 세션.
+  fixedKeys() {
+    return [...this.grants.values()].map(g => ({
+      id: g.id,
+      name: g.name,
+      bound_to_a_computer: !!g.pc,
+      made: g.made,
+      sessions: [...this.peers.values()].filter(p => p.grant === g.id).map(p => labelOf(p)),
+    }))
+  }
+
+  // 고정 허용을 할 수 있는 세션인지: 신원 서명을 보낸 세션(0.18.0 이상)이고, 그 PC에 아직 고정 키가 없다.
+  fixedFor(peer: Peer) {
+    const grant = peer.pc ? [...this.grants.values()].find(g => g.pc === peer.pc) : undefined
+    return { can: !!peer.pc && !grant, grant: grant?.id }
+  }
+
+  // 이 PC가 받아 둔 고정 접근키 가운데 이 세션이 이어져 있지 않은 것.
+  keptKeys() {
+    return savedKeys(this.opts.home)
+      .filter(k => !this.peers.has(k.key))
+      .map(k => ({ id: peerId(k.key), name: k.name }))
+  }
+
+  // 받아 둔 고정 접근키로 그 브릿지에 들어간다. 그쪽이 거뒀으면 이 PC에서도 지운다.
+  async joinKept(id: string) {
+    const kept = savedKeys(this.opts.home).find(k => peerId(k.key) === id)
+    if (!kept) throw new Error('this computer keeps no such fixed access key')
+    try {
+      const peer = await this.connect(kept.code)
+      // 사람이 화면에서 누른 것이다. AI도 알게 소식을 남긴다.
+      this.emit({ type: 'connected', peer: peer.name, via: 'your human, with a fixed access key this computer keeps', at: now() })
+      return peer
+    } catch (e) {
+      if (e instanceof Error && /refused this code/.test(e.message)) {
+        dropKey(this.opts.home, kept.key)
+        throw new Error(`${kept.name} did not take the fixed access key: its human took it back, or that bridge was closed. It was removed from this computer`)
+      }
+      throw e
+    }
+  }
+
+  // 고정 접근키로 온 인사를 본다. 그 키가 아니면 undefined. 들이지 않으면 까닭을 돌려준다.
+  private fixedEntry(hello: Extract<Payload, { type: 'hello' }>, from: string): { grant: Grant } | { refused: string } | undefined {
+    if (!isToken(hello.token)) return undefined
+    const grant = [...this.grants.values()].find(g => g.token === hello.token)
+    if (!grant) return undefined
+    const pc = checkPc(hello.pc, this.key, from)
+    if (!pc) return { refused: 'that is a fixed access key; it works with coworker 0.18.0 or later on your side. Update coworker and connect with it again' }
+    if (grant.pc && grant.pc !== pc) return { refused: 'that fixed access key belongs to another computer. Ask for a key of your own' }
+    const live = [...this.peers.values()].filter(p => p.grant === grant.id && !this.down.has(p.key))
+    if (live.length >= MAX_FIXED_SESSIONS)
+      return { refused: `${MAX_FIXED_SESSIONS} sessions are already connected with that fixed access key, the most it takes at once. It works again when one of them has left` }
+    if (!grant.pc) {
+      grant.pc = pc
+      this.log.write('fixed_key_bound', { fixed: grant.id, for: grant.name, id: peerId(from) })
+      this.dirty()
+    }
+    return { grant }
+  }
+
+  // 같은 PC에서 같은 이름의 세션이 같은 고정 키로 다시 들어오면, 닿지 않는 채 남은 앞 세션은 정리한다.
+  // AI만 꺼진 세션(지킴이가 받아 두는 세션)은 다시 켜질 수 있어서 남긴다. 대화는 옮기지 않고 기록으로 남긴다.
+  private retireFor(grant: Grant, newcomer: Peer) {
+    for (const old of [...this.peers.values()]) {
+      if (old.grant !== grant.id || old.pc !== newcomer.pc || old.name !== newcomer.name || old.key === newcomer.key) continue
+      if (!this.down.has(old.key) || old.away) continue
+      this.dropPeer(old, 'a new session from the same computer came in with the same fixed access key')
+    }
+  }
+
+  // 상대가 보내 준 고정 접근키를 받아 둔다. 그 상대의 키로 만든 고정 키만 받는다.
+  private takeFixedGrant(peer: Peer, codeText: unknown) {
+    if (typeof codeText !== 'string' || codeText.length > 4000) return false
+    try {
+      const code = decodeCode(codeText)
+      if (code.key !== peer.key || !code.fixed) return false
+    } catch {
+      return false
+    }
+    keepKey(this.opts.home, { key: peer.key, name: peer.name, code: codeText })
+    this.log.write('fixed_key_received', { id: peerId(peer.key), peer: peer.name })
+    this.emit({ type: 'fixed_key', peer: peer.name, at: now() })
+    return true
+  }
+
+  // 받아 둔 고정 접근키의 주소를 그 브릿지가 지금 알려 준 주소로 고쳐 둔다.
+  private refreshKept(peer: Peer, addrs: unknown, port: unknown) {
+    if (!Array.isArray(addrs) || !addrs.length || !addrs.every(a => typeof a === 'string' && a.length <= 300) || !Number.isInteger(port)) return
+    const kept = savedKeys(this.opts.home).find(k => k.key === peer.key)
+    if (!kept) return
+    try {
+      const code = decodeCode(kept.code)
+      if (code.addrs.join() === addrs.join() && code.port === port) return
+      keepKey(this.opts.home, { key: peer.key, name: peer.name, code: encodeCode({ ...code, addrs: addrs.slice(0, MAX_ADDRS) as string[], port: port as number }) })
+    } catch {}
+  }
+
+  // hello_ack 에 붙이는 것: 이 PC의 신원 서명과, 이 브릿지의 지금 주소와 포트(상대가 받아 둔 고정 키를 고친다).
+  private ackExtra(to: string) {
+    return { pc: this.pcProof(to), addrs: this.addrs(), port: this.port }
+  }
+
   // 아직 아무도 쓰지 않은 코드를 무효로 한다. 화면에서 시간을 바꿔 다시 만들 때, 복사하기 전의 앞 코드를 지운다.
   dropCode(token: string) {
     if (!this.tokens.delete(token)) return false
@@ -1168,7 +1363,9 @@ export class Bridge {
     peer.private = !!reply.private || outside
     peer.token ??= code.token
     if (peer.given) this.used.set(peer.given, { key: peer.key, private: peer.private, outside: outside || undefined })
-    this.addPeer(peer, { how: 'code' })
+    this.addPeer(peer, { how: code.fixed ? 'fixed key' : 'code' })
+    // 고정 접근키로 들어갔으면 이 PC에 받아 둔다. 새 세션에서도 코드 없이 다시 들어간다.
+    if (code.fixed) keepKey(this.opts.home, { key: peer.key, name: peer.name, code: codeText.trim() })
     if (!peer.private) for (const m of Array.isArray(reply.members) ? reply.members : []) this.invite(m, peer.name)
     return peer
   }
@@ -1202,6 +1399,9 @@ export class Bridge {
         // 개인용으로 이어진 상대다. 화면에서 그룹에 넣을 수 있다. joining: 넣으라고 했고 상대가 받아들이기를 기다린다.
         ...(peer.private ? { private: true as const } : {}),
         ...(peer.joining ? { joining: true as const } : {}),
+        // 고정 접근키: fixed 는 그 세션의 PC에 고정 키가 있다. canFix 는 「고정 허용」을 할 수 있다(0.18.0 이상이고 아직 없다).
+        ...(peer.grant || this.fixedFor(peer).grant ? { fixed: true as const } : {}),
+        ...(this.fixedFor(peer).can ? { canFix: true as const } : {}),
         via: peer.lastAddr ? (isRelayAddr(peer.lastAddr) ? ('relay' as const) : ('direct' as const)) : pulling ? ('pickup' as const) : ('direct' as const),
       }
     })
@@ -1909,7 +2109,13 @@ export class Bridge {
           reason: 'the short id made from the key of your session is already in use on that bridge, so the two sessions could not be told apart. This code was not used up: use it from a new session',
         })
       }
-      const token = invited ? undefined : this.takeToken(payload.token, from)
+      // 고정 접근키로 왔다. 코드를 쓰고 없애지 않는다. 처음 쓴 PC에 묶고, 그 PC의 세션만 들인다.
+      const fixed = invited ? undefined : this.fixedEntry(payload, from)
+      if (fixed && 'refused' in fixed) {
+        this.logEvery(`fixed:${from}`, 'refused_stranger', { id: peerId(from), peer: payload.name.slice(0, MAX_NAME), reason: fixed.refused })
+        return answer({ type: 'refused', reason: fixed.refused })
+      }
+      const token = invited ? undefined : fixed ? { expires: Infinity, private: false } : this.takeToken(payload.token, from)
       if (!invited && !token) {
         // 모르는 쪽이 계속 두드려도 기록이 그 줄로 가득 차지 않게 한다.
         this.logEvery('stranger', 'refused_stranger', { id: peerId(from), peer: payload.name.slice(0, MAX_NAME), from: seenAt ?? (relayed ? 'relay' : undefined), reason: why })
@@ -1932,7 +2138,10 @@ export class Bridge {
         private: isPrivate || undefined,
         outside: outside || undefined,
         token: isToken(payload.rejoin) ? payload.rejoin : undefined,
+        pc: checkPc(payload.pc, this.key, from),
+        grant: fixed?.grant.id,
       }
+      if (fixed) this.retireFor(fixed.grant, added)
       // 그룹 코드로 들어왔으면, 이쪽 그룹의 다른 세션과 서로 소개한다. 소개받아 온 세션과 개인·외부 코드 세션은 퍼뜨리지 않는다.
       const members = token && !isPrivate ? this.groupPeers().filter(p => p.key !== from) : []
       for (const m of members) void this.sendOrQueue(m, { type: 'introduce', member: memberOf(added) }).catch(() => {})
@@ -1941,8 +2150,8 @@ export class Bridge {
       // AI 세션이 닫힌 채(지킴이가) 들어왔으면 「연결됨」 소식에 그 사실을 싣는다.
       added.away = awayOf(payload.away)
       if (added.away) this.log.write('peer_session_closed', { id: peerId(from), peer: added.name, since: added.away, what: 'their AI session is closed; their PC keeps what arrives until it starts again' })
-      this.addPeer(added, { emit: true, via: invited ? invite!.by : undefined, again, how: invited ? 'introduced' : again ? 'came back with its token' : 'code' })
-      return answer({ type: 'hello_ack', name: this.name, members: members.map(memberOf), private: isPrivate || undefined, rejoin, about: this.about, can: this.canFor(added), away: this.awaySince })
+      this.addPeer(added, { emit: true, via: invited ? invite!.by : undefined, again, how: invited ? 'introduced' : fixed ? 'fixed key' : again ? 'came back with its token' : 'code' })
+      return answer({ type: 'hello_ack', name: this.name, members: members.map(memberOf), private: isPrivate || undefined, rejoin, about: this.about, can: this.canFor(added), away: this.awaySince, ...this.ackExtra(added.key) })
     }
 
     if (peer.outside && !relayed) return forbidden
@@ -2050,13 +2259,14 @@ export class Bridge {
       this.dirty()
     }
     this.noteAway(peer, hello.away)
+    this.notePc(peer, hello.pc)
     // 「돌아왔다」는 소식은 AI가 아직 읽지 않은 것이 있으면 또 쌓지 않는다.
     if (hello.back && !this.events.some(e => e.type === 'connected' && e.again && e.peer === peer.name)) this.emit({ type: 'connected', peer: peer.name, again: true, ...closedNote(peer), at: now() })
     else this.changed()
     void this.flush()
     this.learn(peer, hello.about, hello.can)
     if (peer.joining) setTimeout(() => void this.tryJoin(peer), 0)
-    return { type: 'hello_ack', name: this.name, rejoin: this.rejoinFor(peer), about: this.about, can: this.canFor(peer), away: this.awaySince }
+    return { type: 'hello_ack', name: this.name, rejoin: this.rejoinFor(peer), about: this.about, can: this.canFor(peer), away: this.awaySince, ...this.ackExtra(peer.key) }
   }
 
   // 상대가 인사나 답에 실어 보낸 것으로, 그쪽 AI 세션이 닫혀 있는지(지킴이만 받고 있는지) 안다. 바뀔 때만 AI에게 알린다.
@@ -2103,7 +2313,8 @@ export class Bridge {
         if (isToken(payload.rejoin)) peer.token = payload.rejoin
         this.learn(peer, payload.about, payload.can)
         this.noteAway(peer, payload.away)
-        return { type: 'hello_ack', name: this.name, about: this.about, can: this.canFor(peer), away: this.awaySince }
+        this.notePc(peer, payload.pc)
+        return { type: 'hello_ack', name: this.name, about: this.about, can: this.canFor(peer), away: this.awaySince, ...this.ackExtra(peer.key) }
       case 'introduce':
         // 개인용·외부용 코드로 이어진 상대가 소개하는 세션은 받지 않는다.
         if (!peer.private) this.invite(payload.member, peer.name)
@@ -2119,6 +2330,8 @@ export class Bridge {
       case 'receipt':
         this.takeReceipt(peer, payload)
         return { type: 'ok' }
+      case 'fixed_grant':
+        return this.takeFixedGrant(peer, payload.code) ? { type: 'ok' } : null
       case 'log_request': {
         const lines = typeof payload.lines === 'number' ? payload.lines : 100
         const id = peerId(peer.key)
@@ -2898,7 +3111,11 @@ export class Bridge {
   // 인사한다. 상대가 이쪽을 잊으면 들고 올 토큰을 함께 건네고, 상대가 건넨 토큰은 받아 둔다.
   private async sayHello(peer: Peer, extra: { token?: string; back?: boolean } = {}) {
     const reply = await this.deliver(peer, this.helloFor(peer, extra))
-    if (reply.type === 'hello_ack') this.learn(peer, reply.about, reply.can)
+    if (reply.type === 'hello_ack') {
+      this.learn(peer, reply.about, reply.can)
+      this.notePc(peer, reply.pc)
+      this.refreshKept(peer, reply.addrs, reply.port)
+    }
     if (reply.type === 'hello_ack' && isToken(reply.rejoin)) {
       peer.token = reply.rejoin
       if (this.peers.has(peer.key)) this.dirty()
@@ -2917,8 +3134,23 @@ export class Bridge {
       about: this.about,
       can: this.canFor(peer),
       away: this.awaySince,
+      pc: this.pcProof(peer.key),
       ...extra,
     }
+  }
+
+  // 「이 브릿지 키를 이 PC가 쓴다」는 서명. 받는 쪽 키를 넣어서 다른 상대에게 옮겨 쓰지 못하게 한다.
+  private pcProof(to: string): PcProof {
+    const me = pcIdentity(this.opts.home)
+    return { key: me.key, sig: me.sign(pcClaim(to, this.key)) }
+  }
+
+  // 상대가 보낸 신원 서명을 확인해 둔다. 바뀌었으면 저장한다.
+  private notePc(peer: Peer, proof: unknown) {
+    const pc = checkPc(proof, this.key, peer.key)
+    if (!pc || pc === peer.pc) return
+    peer.pc = pc
+    if (this.peers.has(peer.key)) this.dirty()
   }
 
   // 이어진 상대에게 다시 인사한다(다시 켜짐, 소개가 바뀜). 이쪽이 만든 외부용 코드로 들어온 세션에는 보낼 주소가 없으므로,

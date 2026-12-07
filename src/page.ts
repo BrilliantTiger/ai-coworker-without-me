@@ -412,6 +412,17 @@ dialog h2 { margin: 0 0 6px; font-size: 16px; }
 dialog p { margin: 0 0 10px; font-size: 13.5px; color: var(--muted); }
 .code { font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; min-height: 3em; max-height: 180px; overflow: auto; padding: 10px 12px; margin-bottom: 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--soft); overflow-wrap: anywhere; -webkit-user-select: all; user-select: all; }
 .row { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+/* 접근키 창의 두 갈래: 한 번 쓰는 키와 고정 키(2026-12-07) */
+.ktabs { display: inline-flex; gap: 2px; padding: 3px; margin: 0 0 12px; border-radius: 999px; background: var(--soft); }
+.ktabs button { font: inherit; font-size: 12.5px; font-weight: 600; padding: 6px 12px; border: 0; border-radius: 999px; background: none; color: var(--muted); cursor: pointer; }
+.ktabs button[aria-selected=true] { background: var(--card); color: var(--text); box-shadow: 0 1px 2px rgba(16, 20, 40, .12); }
+.kfixed { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 0 0 12px; }
+.kfixed[hidden], .ktime[hidden] { display: none; }
+.kfixed input { flex: 1 1 200px; min-width: 0; font: inherit; font-size: 13.5px; padding: 8px 11px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--text); }
+.kfixed input:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 1px; }
+.fixrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); padding: 7px 10px; border-radius: 10px; background: var(--soft); }
+.fixrow > span { flex: 1 1 220px; }
+.fixrow b { color: var(--text); font-weight: 600; }
 /* 접근키를 쓸 수 있는 시간(2026-12-07): 자주 쓰는 길이는 칩으로, 그 사이는 30분씩 올리고 내린다 */
 .ktime { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 0 0 12px; }
 .klabel { font-size: 12.5px; font-weight: 600; color: var(--muted); }
@@ -625,6 +636,7 @@ body.offline .csend { opacity: .5; pointer-events: none; }
     </div>
     <div class="downs" id="downs"></div>
     <div class="downs" id="privs"></div>
+    <div class="downs" id="fixes"></div>
     <div class="pextra" id="pextra"></div>
     <div class="stats" id="stats"></div>
     <button class="pmore" id="pmore" type="button" aria-expanded="false">자세히 ▾</button>
@@ -667,8 +679,16 @@ body.offline .csend { opacity: .5; pointer-events: none; }
 </main>
 <dialog id="keybox" aria-labelledby="keytitle">
   <h2 id="keytitle">접근키 (연결 코드)</h2>
+  <div class="ktabs" role="tablist" aria-label="접근키 종류">
+    <button type="button" role="tab" id="ktabonce" aria-selected="true">한 번 쓰는 접근키</button>
+    <button type="button" role="tab" id="ktabfixed" aria-selected="false">고정 접근키</button>
+  </div>
   <p id="keyhelp"></p>
-  <div class="ktime" role="group" aria-labelledby="klabel">
+  <div class="kfixed" id="kfixed" hidden>
+    <input id="kname" type="text" maxlength="80" placeholder="받을 사람 이름 (예: 손채연)" aria-label="받을 사람 이름">
+    <button class="chip main" id="kmake" type="button">고정 접근키 만들기</button>
+  </div>
+  <div class="ktime" id="ktime" role="group" aria-labelledby="klabel">
     <span class="klabel" id="klabel">쓸 수 있는 시간</span>
     <div class="kchips" id="kchips"></div>
     <div class="kstep"><button type="button" id="kminus" aria-label="30분 줄이기">−</button><output id="kval" aria-live="polite"></output><button type="button" id="kplus" aria-label="30분 늘리기">+</button></div>
@@ -943,7 +963,7 @@ const net = (() => {
         t.wire.classList.toggle('off', off)
         // 「연결됨」은 그쪽 AI가 지금 읽고 답할 수 있을 때만 쓴다(2026-12-01, 사람이 정함: 「AI가 연결이 안되어잇는데 뭐가 연결 되었다는거지?」).
         const state = down ? '다시 붙는 중' : off ? AI_OFF + (l.away ? ' · ' + hm(l.away) + '부터' : '') : l.via === 'relay' ? '중계로 연결됨' : l.via === 'pickup' ? '상대가 가져가는 중' : '연결됨'
-        fill(t, l.name, [state, l.private ? '개인용' : '', who(l.about)].filter(Boolean).join(' · '), '')
+        fill(t, l.name, [state, l.private ? '개인용' : '', l.fixed ? '고정' : '', who(l.about)].filter(Boolean).join(' · '), '')
         put(t.flag, down ? '끊김' : off ? AI_OFF : '')
       }
       for (const c of (data.connecting || []).slice(0, 4)) {
@@ -1759,6 +1779,7 @@ function paintKeyTime() {
   put(kval, minutesText(keyMinutes))
   kminus.disabled = keyMinutes === 30
   kplus.disabled = keyMinutes === KEY_MAX || keyMinutes === 0
+  if (keyMode !== 'once') return
   const stale = !!shownKey && shownKey.minutes !== keyMinutes
   keycode.classList.toggle('stale', stale)
   keyremake.hidden = !stale
@@ -1778,7 +1799,65 @@ function untilText(made) {
   return '한 사람만, 한 번만 쓸 수 있습니다. ' + shortTime(made.expires) + '까지(' + minutesText(made.minutes) + ') 쓸 수 있습니다.'
 }
 // drop: 앞 코드를 무효로 할지. 시간을 바꿔 다시 만들 때, 그 코드를 아직 복사하지 않았으면 무효로 한다.
+// 접근키 창의 두 갈래. 고정 접근키는 시간이 없고, 받을 사람 이름을 적어 만든다.
+const FIXED_HELP = '고정 접근키는 시간 제한 없이 여러 번 쓰지만, 처음 쓴 컴퓨터에서만 다시 들어옵니다. 그 사람이 나중에 새 세션을 열어도 그 컴퓨터가 키를 갖고 있어서 새 코드 없이 이 그룹에 들어옵니다. 해제하기 전까지, 또는 이 브릿지를 닫기 전까지 씁니다.'
+let keyMode = 'once'
+function setKeyMode(mode) {
+  keyMode = mode
+  byId('ktabonce').setAttribute('aria-selected', String(mode === 'once'))
+  byId('ktabfixed').setAttribute('aria-selected', String(mode === 'fixed'))
+  byId('ktime').hidden = mode !== 'once'
+  byId('kfixed').hidden = mode !== 'fixed'
+  byId('keyagain').hidden = mode !== 'once'
+  if (mode === 'fixed') {
+    shownKey = null
+    keycode.classList.remove('stale')
+    keycopy.disabled = false
+    put(byId('keytitle'), '고정 접근키')
+    put(byId('keyhelp'), FIXED_HELP)
+    put(keycode, '')
+    keycode.hidden = true
+    put(byId('keyinfo'), '')
+    keyremake.hidden = true
+    keycopy.hidden = true
+    byId('kname').focus()
+  }
+}
+byId('ktabonce').addEventListener('click', () => {
+  setKeyMode('once')
+  issueKey(keyFor)
+})
+byId('ktabfixed').addEventListener('click', () => setKeyMode('fixed'))
+async function makeFixed() {
+  const name = byId('kname').value.trim()
+  if (!name) return byId('kname').focus()
+  const button = byId('kmake')
+  button.disabled = true
+  keycode.hidden = false
+  put(keycode, '만드는 중…')
+  try {
+    const res = await fetch(location.pathname + '/fixed', { method: 'POST', headers: { 'x-coworker-viewer': '1', 'content-type': 'application/json' }, body: JSON.stringify({ action: 'make', name }) })
+    if (res.status === 400) throw new Error((await res.json().catch(() => ({}))).error || '만들지 못했습니다.')
+    if (!res.ok) throw new Error(await whyNot(res, '고정 접근키를 만들 수 없습니다'))
+    const made = await res.json()
+    shownKey = { token: '', minutes: keyMinutes, copied: false, fixed: true }
+    put(keycode, made.code)
+    put(byId('keyinfo'), name + '에게 보내세요. 시간 제한이 없고, 처음 쓴 컴퓨터에서만 다시 들어옵니다.')
+    keycopy.hidden = false
+    keycopy.disabled = false
+    fx(keycode, [{ opacity: .2 }, { opacity: 1 }], { duration: 300, easing: 'ease-out' })
+  } catch (e) {
+    put(keycode, '')
+    put(byId('keyinfo'), e instanceof TypeError ? UNREACHED : e.message)
+  }
+  button.disabled = false
+}
+byId('kmake').addEventListener('click', makeFixed)
+byId('kname').addEventListener('keydown', e => {
+  if (e.key === 'Enter') makeFixed()
+})
 async function issueKey(name, drop) {
+  if (keyMode !== 'once') setKeyMode('once')
   keyFor = name
   const before = shownKey
   shownKey = null
@@ -1845,9 +1924,9 @@ function setPanel(fold, animate) {
 pmore.addEventListener('click', () => setPanel(!slim, true))
 setPanel(slim, false)
 // 접힌 띠에서도 사람이 손쓸 일은 보인다: 끊긴 세션(접근키 다시 만들기), 개인용으로 이어진 세션(그룹에 넣기). 누르면 펼쳐진다.
-function syncAlerts(links) {
+function syncAlerts(links, kept) {
   const box = byId('pextra'), downs = links.filter(l => l.state !== 'connected' && l.state !== 'ai_closed').length, privs = links.filter(l => l.private).length
-  const sig = downs + ':' + privs
+  const sig = downs + ':' + privs + ':' + kept.length
   if (box.dataset.sig === sig) return
   box.dataset.sig = sig
   const pill = (cls, text) => {
@@ -1856,7 +1935,7 @@ function syncAlerts(links) {
     b.addEventListener('click', () => setPanel(false, true))
     return b
   }
-  box.replaceChildren(...[downs ? pill('warn', '끊김 ' + downs + ' · 다시 잇기') : null, privs ? pill('', '개인용 ' + privs + ' · 그룹에 넣기') : null].filter(Boolean))
+  box.replaceChildren(...[downs ? pill('warn', '끊김 ' + downs + ' · 다시 잇기') : null, privs ? pill('', '개인용 ' + privs + ' · 그룹에 넣기') : null, kept.length ? pill('', '저장된 고정 연결 ' + kept.length + ' · 붙기') : null].filter(Boolean))
 }
 // 닿지 않는 세션마다 한 줄. 스스로 다시 붙지만, 오래 걸리면 사람이 접근키를 다시 만들어 보낼 수 있다.
 // AI 꺼짐인 세션도 한 줄. PC는 닿아 글이 쌓이지만 그쪽 AI가 켜질 때까지 아무도 답하지 않는다. 급하면 다른 길로 알리게 한다.
@@ -1924,6 +2003,60 @@ async function joinGroup(l, button) {
     button.disabled = false
   }
   put(said, joinSaid.get(l.key))
+  if (lastData) render(lastData)
+}
+
+// 고정 접근키(2026-12-07, 사람이 정함: 「특정 그룹에 들어오는 특정 사람이 세션이 바뀌어도 바로 접근 가능하게 고정 키」).
+// 이 브릿지가 준 고정 키마다 한 줄(「해제」는 두 번 눌러야 한다: 그 키로 이어진 연결도 끝나기 때문이다),
+// 「고정 허용」을 할 수 있는 세션마다 한 줄, 이 PC가 받아 둔 다른 브릿지의 고정 키마다 한 줄(「붙기」는 사람이 누를 때만 들어간다).
+const fixSaid = new Map()
+function syncFixed(data, open) {
+  const box = byId('fixes'), grants = data.fixed || [], kept = data.kept || [], links = (data.links || []).filter(l => l.canFix)
+  const sig = JSON.stringify([grants, kept, links.map(l => l.key), [...fixSaid], open])
+  if (box.dataset.sig === sig) return
+  box.dataset.sig = sig
+  const row = (text, label, act, key) => {
+    const r = el('div', 'fixrow'), t = el('span'), b = el('button', 'chip', label)
+    t.append(...text)
+    b.type = 'button'
+    b.addEventListener('click', () => act(b))
+    r.append(t, b)
+    if (key && fixSaid.has(key)) r.append(el('span', '', fixSaid.get(key)))
+    return r
+  }
+  box.replaceChildren(
+    ...grants.map(g =>
+      row([el('b', '', '고정 접근키 · ' + shortName(g.name)), ' · ' + (g.bound_to_a_computer ? '컴퓨터에 묶임' : '아직 아무도 쓰지 않음') + (g.sessions.length ? ' · 이어진 세션 ' + g.sessions.length : '')], '해제', b => {
+        if (b.dataset.sure !== '1') {
+          b.dataset.sure = '1'
+          put(b, '해제하면 이어진 연결도 끝납니다 · 해제')
+          setTimeout(() => { b.dataset.sure = ''; put(b, '해제') }, 5000)
+          return
+        }
+        fixedCall({ action: 'revoke', id: g.id }, b, 'g' + g.id, done => shortName(g.name) + '의 고정 접근키를 거뒀습니다.' + (done.ended && done.ended.length ? ' 끝난 연결: ' + done.ended.join(', ') : ''))
+      }, 'g' + g.id),
+    ),
+    ...(open ? links : []).map(l =>
+      row([el('b', '', shortName(l.name)), '에게 고정 허용을 하면, 그 컴퓨터의 새 세션도 코드 없이 이 그룹에 들어옵니다.'], '고정 허용', b =>
+        fixedCall({ action: 'allow', peer: '[' + l.id + ']' }, b, 'l' + l.key, done => done.sent ? shortName(l.name) + '의 컴퓨터가 고정 접근키를 받아 두었습니다.' : '그 세션이 지금 받지 못했습니다. 접근키 창에서 이 키를 보내세요: ' + done.code), 'l' + l.key),
+    ),
+    ...kept.map(k =>
+      row([el('b', '', shortName(k.name)), '의 고정 접근키를 이 컴퓨터가 갖고 있습니다. 이 세션을 그 그룹에 넣으려면 누르세요.'], '붙기', b =>
+        fixedCall({ action: 'join', id: k.id }, b, 'k' + k.id, done => done.joined + '에 붙었습니다.'), 'k' + k.id),
+    ),
+  )
+}
+async function fixedCall(body, button, key, said) {
+  button.disabled = true
+  try {
+    const res = await fetch(location.pathname + '/fixed', { method: 'POST', headers: { 'x-coworker-viewer': '1', 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    if (res.status === 400) throw new Error((await res.json().catch(() => ({}))).error || '하지 못했습니다.')
+    if (!res.ok) throw new Error(await whyNot(res, '고정 접근키를 다룰 수 없습니다'))
+    fixSaid.set(key, said(await res.json()))
+  } catch (e) {
+    fixSaid.set(key, e instanceof TypeError ? UNREACHED : e.message)
+    button.disabled = false
+  }
   if (lastData) render(lastData)
 }
 
@@ -2007,7 +2140,8 @@ function render(data) {
   issueButton.disabled = !me.open
   syncDowns(links)
   syncPrivates(links, me.open)
-  syncAlerts(links)
+  syncFixed(data, me.open)
+  syncAlerts(links, data.kept || [])
 
   // 목록의 차례가 바뀌는 것을 부드럽게 잇는다: 바꾸기 전 자리를 재 두고, 바꾼 뒤 그 차이만큼 미끄러져 오게 한다.
   const before = live ? measure() : new Map()

@@ -739,7 +739,7 @@ describe('viewer', () => {
         expect.objectContaining({ id: sent.thread, startedBy: 'me', peerName: 'B · Codex', messages: [expect.objectContaining({ from: 'me', kind: 'question' })] }),
       ])
       // 연결 그림이 그리는 것: 연결된 세션마다 지금 닿는지. 대화의 peer 와 같은 key 로 이어 붙인다.
-      expect(data.links).toEqual([{ key: b.key, id: expect.any(String), name: 'B · Codex', about: undefined, state: 'connected', since: undefined, via: 'direct' }])
+      expect(data.links).toEqual([{ key: b.key, id: expect.any(String), name: 'B · Codex', about: undefined, state: 'connected', since: undefined, via: 'direct', canFix: true }])
       expect(data.connecting).toEqual([])
       expect(data.conversations[0]!.peer).toBe(b.key)
       // Claude Code 의 채팅창 위 띠가 읽는 짧은 요약. 누가 닿는지, 답을 기다리는 대화가 몇 개인지, 대화와 글의 수, 최근 글 몇 개의 앞부분이 있다.
