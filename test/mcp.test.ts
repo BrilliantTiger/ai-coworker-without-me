@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from 'bun:test'
+import { afterEach, expect, test } from 'bun:test'
 import { failsOnWindows, skippedOnWindows, unsteady } from './known'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
@@ -35,8 +35,11 @@ async function session(clientName: string, env: Record<string, string> = {}, cli
   }
 }
 
-afterAll(async () => {
-  for (const c of clients) await c.close()
+// 시험마다 띄운 세션은 그 시험이 끝나면 닫는다. 파일 끝까지 두면 뒤의 시험일수록 살아 있는 세션 프로세스가 수십 개 쌓여서,
+// GitHub 의 Windows 러너(코어 둘)에서 뒤쪽 시험(다시 켜기 훅 시험들)이 열 배 넘게 느려지고 제 시간을 넘겼다(2026-12-07:
+// 그 시험이 시간을 넘길 때 러너가 남은 프로세스 48개를 정리했고, 바로 앞 시험들도 평소 1~2초가 20~27초 걸렸다).
+afterEach(async () => {
+  for (const c of clients.splice(0)) await c.close().catch(() => {})
 })
 
 // Windows: 파일을 상대 경로로 붙인 질문에 「전체 경로로 주라」는 거절이 오지 않고 답이 없어서, 시험이 시간 초과로 끝난다.
