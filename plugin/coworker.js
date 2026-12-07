@@ -33650,35 +33650,6 @@ function restartApp(script) {
 var COMING_MS = 120000;
 var GONE_MS = 5000;
 var ASK_MS = 1000;
-async function readHookInput(stream, waitMs = 5000) {
-  const reader = stream.getReader();
-  const decoder = new TextDecoder;
-  let text = "";
-  const deadline = Date.now() + waitMs;
-  try {
-    for (;; ) {
-      const left = deadline - Date.now();
-      if (left <= 0)
-        break;
-      let timer;
-      const late = new Promise((resolve) => timer = setTimeout(() => resolve("late"), left));
-      const got = await Promise.race([reader.read(), late]);
-      clearTimeout(timer);
-      if (got === "late" || got.done)
-        break;
-      text += decoder.decode(got.value, { stream: true });
-      try {
-        JSON.parse(text);
-        break;
-      } catch {}
-    }
-  } finally {
-    try {
-      reader.releaseLock();
-    } catch {}
-  }
-  return text;
-}
 async function wake(home, input) {
   let sessionId;
   try {
@@ -33727,7 +33698,7 @@ if (command2 === "serve")
 else if (command2 === "autostart")
   process.exit(await autostart(process.argv[3], home));
 else if (command2 === "wake")
-  process.exit(await wake(home, await readHookInput(Bun.stdin.stream())));
+  process.exit(await wake(home, await Bun.stdin.text()));
 else if (command2 === "keep")
   process.exit(await keep(home, process.argv.slice(3)));
 else if (command2 === "version")

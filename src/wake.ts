@@ -13,38 +13,6 @@ const GONE_MS = 5000
 // 떠 있는지 묻는 요청은 1초만 기다린다. 같은 까닭이다.
 const ASK_MS = 1000
 
-// 훅 입력(JSON 한 덩이)을 읽는다. 끝(EOF)까지 기다리지 않는다: JSON 이 다 오면 바로 쓴다.
-// GitHub 의 Windows 러너에서 입력의 끝이 오지 않아 훅이 30초 넘게 아무것도 하지 못한 적이 있다(2026-12-07, 추적 기록으로 확인:
-// 같은 시험의 다른 훅은 모두 시작 줄을 남겼는데 그 훅만 남기지 않았다). 끝도 JSON 도 오지 않으면 waitMs 뒤에 읽은 만큼으로 끝낸다.
-export async function readHookInput(stream: ReadableStream<Uint8Array>, waitMs = 5000): Promise<string> {
-  const reader = stream.getReader()
-  const decoder = new TextDecoder()
-  let text = ''
-  const deadline = Date.now() + waitMs
-  try {
-    for (;;) {
-      const left = deadline - Date.now()
-      if (left <= 0) break
-      let timer: ReturnType<typeof setTimeout> | undefined
-      const late = new Promise<'late'>(resolve => (timer = setTimeout(() => resolve('late'), left)))
-      const got = await Promise.race([reader.read(), late])
-      clearTimeout(timer)
-      if (got === 'late' || got.done) break
-      text += decoder.decode(got.value, { stream: true })
-      try {
-        JSON.parse(text)
-        break
-      } catch {}
-    }
-  } finally {
-    // 아직 오지 않은 읽기가 걸려 있으면 놓지 못한다고 하는 판이 있다. 곧 끝나는 프로세스라 그대로 둔다.
-    try {
-      reader.releaseLock()
-    } catch {}
-  }
-  return text
-}
-
 export async function wake(home: string, input: string): Promise<number> {
   let sessionId: unknown
   try {
