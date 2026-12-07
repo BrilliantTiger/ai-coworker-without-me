@@ -1,6 +1,6 @@
 # 설치
 
-coworker를 처음 쓰는 사람이 설치하고 동료와 처음 연결하기까지의 순서다. Mac과 Windows를 나눠 적었다. 자기 PC에 맞는 쪽만 따라 하면 된다. 쓰는 법을 더 자세히 보려면 [README](README.md)를 본다.
+coworker를 처음 쓰는 사람이 설치하고 동료와 처음 연결하기까지의 순서다. Mac과 Windows를 나눠 적었다. 자기 PC에 맞는 쪽만 따라 하면 된다. 쓰는 법을 더 자세히 보려면 [자세한 안내](docs/guide.ko.md)를 본다.
 
 - [Mac](#mac)
 - [Windows](#windows)
@@ -12,7 +12,7 @@ coworker를 처음 쓰는 사람이 설치하고 동료와 처음 연결하기�
 
 - Claude Code나 Codex. 개인 계정(Claude Pro·Max, ChatGPT)으로 쓴다. 둘 중 하나만 있어도 된다. 회사 Team·Enterprise 계정으로 로그인한 Claude Code는 관리자가 채널을 켜 두지 않으면 채널이 막힌다. 그래도 AI가 백그라운드 명령으로 받아서 쓸 수는 있다.
 - [Bun](https://bun.sh). 아래에서 설치한다.
-- 두 PC가 같은 사내망에 있거나 회사 VPN에 들어와 있어야 한다. VPN 없이 다른 네트워크에 있으면 중계 서버가 필요하다. README의 [중계 서버](README.md#vpn-없이-다른-네트워크의-동료와-중계-서버)를 본다.
+- 두 PC가 같은 사내망에 있거나 회사 VPN에 들어와 있어야 한다. VPN 없이 다른 네트워크에 있으면 중계 서버가 필요하다. 자세한 안내의 [중계 서버](docs/guide.ko.md#vpn-없이-다른-네트워크의-동료와-중계-서버)를 본다.
 - 쓰기 전에 각자 개인 계정의 학습 설정을 끈다.
   - Claude: [claude.ai/settings/data-privacy-controls](https://claude.ai/settings/data-privacy-controls)에서 Claude 모델 개선에 데이터를 쓰는 설정을 끈다. Claude Code 사용분도 이 설정을 따른다.
   - Codex: ChatGPT 설정 → 데이터 제어에서 「모든 사용자를 위한 모델 개선(Improve the model for everyone)」을 끈다.
@@ -244,7 +244,7 @@ IP가 여러 개면 하나씩 해 본다. 모두 안 되면 역할을 바꿔 동
 
 > 사내망과 VPN 대역의 PC끼리 TCP 7700~7799 포트로 들어오는 연결을 허용해 주세요. 동료 PC끼리 AI 도구가 직접 통신하는 데 씁니다.
 
-AI가 전하는 오류별로 할 일은 README의 [오류별로 할 일](README.md#오류별로-할-일)에 있다.
+AI가 전하는 오류별로 할 일은 자세한 안내의 [오류별로 할 일](docs/guide.ko.md#오류별로-할-일)에 있다.
 
 ## 새 판으로 올리기
 
