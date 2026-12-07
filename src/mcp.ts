@@ -10,7 +10,7 @@ import { findSession, pruneSaved } from './resume'
 import { serve } from './serve'
 import { createSession } from './session'
 import { version } from '../package.json'
-import { wake } from './wake'
+import { readHookInput, wake } from './wake'
 
 // 실행 방법은 여섯이다.
 //   bun coworker.js                    Claude Code·Codex 가 플러그인으로 띄우는 stdio MCP 서버. 세션 하나를 맡는다.
@@ -24,7 +24,7 @@ const command = process.argv[2]
 
 if (command === 'serve') await serve({ home })
 else if (command === 'autostart') process.exit(await autostart(process.argv[3], home))
-else if (command === 'wake') process.exit(await wake(home, await Bun.stdin.text()))
+else if (command === 'wake') process.exit(await wake(home, await readHookInput(Bun.stdin.stream())))
 else if (command === 'keep') process.exit(await keep(home, process.argv.slice(3)))
 else if (command === 'version') console.log(version)
 else await stdio()
