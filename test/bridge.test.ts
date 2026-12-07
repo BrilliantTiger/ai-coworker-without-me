@@ -550,9 +550,9 @@ async function connectedTo(b: Bridge, names: string[]) {
   throw new Error(`${b.name} is connected to ${[...b.peers.values()].map(p => p.name).join(', ')}, not ${names.join(', ')}`)
 }
 
-async function messages(b: Bridge, count: number) {
+async function messages(b: Bridge, count: number, tries = 40) {
   const got: Extract<BridgeEvent, { type: 'message' }>[] = []
-  for (let i = 0; i < 40 && got.length < count; i++) for (const e of await b.wait(100)) if (e.type === 'message') got.push(e)
+  for (let i = 0; i < tries && got.length < count; i++) for (const e of await b.wait(100)) if (e.type === 'message') got.push(e)
   return got
 }
 
@@ -1337,9 +1337,49 @@ describe('either side gets back in', () => {
     c.peers.delete(b.key)
     await b.ask('C · Claude Code', 'from b')
     expect((await messages(c, 1))[0]).toMatchObject({ from: 'B · Codex', text: 'from b' })
+    expect(c.peers.has(b.key)).toBe(true)
     b.peers.delete(c.key)
     await c.ask('B · Codex', 'from c')
     expect((await messages(b, 1))[0]).toMatchObject({ from: 'C · Claude Code', text: 'from c' })
+  }, 20_000)
+
+  // 이쪽이 상대를 잊기 전에 걸어 둔 가져오기가 아직 기다리고 있었다. 그것으로 상대의 글을 받아 버리면, 상대는 다시 들어올 까닭이 없어 이쪽 목록에 돌아오지 않는다.
+  test('a session that forgot the other side takes nothing through a poll it started before, and the other side gets back in', async () => {
+    const { b, c } = await team()
+    await Bun.sleep(300)
+    c.peers.delete(b.key)
+    // B가 다시 들어가는 것을 잠시 막는다. 그동안 C의 가져오기가 B의 글을 받지 않는지 본다.
+    const tried = (b as unknown as { rejoinTried: Map<string, number> }).rejoinTried
+    tried.set(c.key, Date.now() + 1e9)
+    await b.ask('C · Claude Code', 'from b')
+    expect(await messages(c, 1, 10)).toEqual([])
+    tried.delete(c.key)
+    expect((await messages(c, 1))[0]).toMatchObject({ from: 'B · Codex', text: 'from b' })
+    expect(c.peers.has(b.key)).toBe(true)
+  }, 20_000)
+
+  // 소개받은 두 세션이 서로 먼저 인사했다. C의 인사가 닿기 전에 B의 인사로 이미 이어졌다. B는 C의 인사에 실린 토큰을 받아 두었으니, C가 그 토큰을 지우면 안 된다.
+  test('a token handed in a hello the other side took stays good when the introduction was settled the other way meanwhile', async () => {
+    const { b, c } = await team()
+    await Bun.sleep(300)
+    const inner = c as unknown as {
+      sayHello: (peer: unknown, extra?: unknown) => Promise<unknown>
+      invites: Map<string, unknown>
+      invite: (member: unknown, by: string) => void
+    }
+    c.peers.delete(b.key)
+    const real = inner.sayHello.bind(c)
+    inner.sayHello = async (peer, extra) => {
+      const reply = await real(peer, extra)
+      inner.invites.delete(b.key)
+      return reply
+    }
+    inner.invite({ key: b.key, name: b.name, addrs: ['127.0.0.1'], port: b.port }, 'A · Claude Code')
+    await Bun.sleep(300)
+    inner.sayHello = real
+    await b.ask('C · Claude Code', 'from b')
+    expect((await messages(c, 1))[0]).toMatchObject({ from: 'B · Codex', text: 'from b' })
+    expect(c.peers.has(b.key)).toBe(true)
   }, 20_000)
 
   test('a session the other side\'s human closed cannot get back in with its old token', async () => {

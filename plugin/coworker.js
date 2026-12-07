@@ -18776,7 +18776,7 @@ ${f.evidence}`).join(`
         if (reply.type === "hello_ack" && this.invites.has(invite.key)) {
           peer.name = reply.name;
           this.addPeer(peer, { emit: true, via: invite.by, how: "introduced" });
-        } else
+        } else if (reply.type !== "hello_ack")
           this.forgetGiven(peer);
       } catch {
         this.forgetGiven(peer);
@@ -18938,9 +18938,12 @@ ${f.evidence}`).join(`
             this.flush();
             this.changed();
           }
+          const current = this.peers.get(key);
+          if (!current)
+            break;
           if (reply.type === "batch")
             for (const item of reply.items) {
-              this.process(peer, item.payload);
+              this.process(current, item.payload);
               ack.push(item.id);
             }
         } catch (e) {
