@@ -2476,7 +2476,9 @@ export class Bridge {
           if (reply.type === 'hello_ack' && this.invites.has(invite.key)) {
             peer.name = reply.name
             this.addPeer(peer, { emit: true, via: invite.by, how: 'introduced' })
-          } else this.forgetGiven(peer)
+          } else if (reply.type !== 'hello_ack') this.forgetGiven(peer)
+          // 상대가 인사를 받았는데 그사이 소개가 다른 길(상대가 먼저 인사)로 끝났으면, 건넨 토큰은 그대로 둔다.
+          // 상대는 그 토큰을 받아 두었다. 지우면 이쪽이 상대를 잊었을 때 상대가 다시 들어오지 못한다.
         } catch {
           this.forgetGiven(peer)
           invite.nextTry = Date.now() + invite.backoff
@@ -2649,9 +2651,14 @@ export class Bridge {
             void this.flush()
             this.changed()
           }
+          // 기다리는 사이에 이쪽이 상대를 잊었으면 가져온 것을 받지 않는다. 받았다고 알리지도 않아서 상대가 들고 있다가,
+          // 다시 들어와 보낸다. 받아 버리면 상대는 다시 들어올 까닭이 없어, 이쪽 목록에 영영 돌아오지 않는다.
+          // 그사이 상대가 다시 들어왔으면 새로 등록된 쪽으로 받는다.
+          const current = this.peers.get(key)
+          if (!current) break
           if (reply.type === 'batch')
             for (const item of reply.items) {
-              this.process(peer, item.payload)
+              this.process(current, item.payload)
               ack.push(item.id)
             }
         } catch (e) {
