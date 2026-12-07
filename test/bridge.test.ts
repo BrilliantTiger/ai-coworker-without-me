@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { unsteady } from './known'
 import { existsSync, mkdtempSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -1332,7 +1331,7 @@ describe('either side gets back in', () => {
     expect(a.peers.has(b.key)).toBe(true)
   }, 15_000)
 
-  unsteady('two sessions the group introduced each get back in when the other forgot', async () => {
+  test('two sessions the group introduced each get back in when the other forgot', async () => {
     const { b, c } = await team()
     c.peers.delete(b.key)
     await b.ask('C · Claude Code', 'from b')
