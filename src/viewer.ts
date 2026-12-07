@@ -1,7 +1,7 @@
 import type { Server } from 'bun'
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { connect } from 'node:net'
-import { MAX_CATEGORY, MAX_HUMAN_TEXT, openQuestion, OUTSIDE_ONLY } from './bridge'
+import { MAX_CATEGORY, MAX_HUMAN_TEXT, openQuestion } from './bridge'
 import type { Bridge, BridgeEvent, ViewerAddress } from './bridge'
 import { randomToken } from './crypto'
 import { hostForUrl } from './net'
@@ -27,6 +27,8 @@ export class Viewer {
   private wakers = new Set<(text: string) => void>()
   // 화면에서 접근키를 마지막으로 만든 때. 너무 잦은 요청을 막는다.
   private issuedAt = 0
+  // 이 화면에서 만든 접근키의 토큰. 시간을 바꿔 다시 만들 때 이 가운데 것만 무효로 한다.
+  private issuedHere = new Set<string>()
   // 화면에서 마지막으로 질문을 보낸 때. 잘못 눌러 여러 번 가지 않게 한다.
   private askedAt = 0
   // 주인이 정한 대화 보기 주소와, 그 주소에서 연 서버. 정하지 않았으면 없다.
@@ -212,12 +214,12 @@ export class Viewer {
     const counts = { conversations: new Set(threads.map(t => (t.ask && t.startedBy === 'me' ? `ask:${t.ask.id}` : t.id))).size, messages: threads.reduce((n, t) => n + t.messages.length, 0) }
     // 가장 최근에 오간 글 몇 개. 띠가 새로 받은 질문과 답을 펼쳐 보인다(2026-11-17). 글은 앞부분만 준다.
     const recent = threads
-      .flatMap(t => t.messages.map(m => ({ id: m.id, thread: t.id, at: m.at, from: m.from, peer: t.peerName, kind: m.kind, text: m.text.slice(0, RECENT_TEXT), category: t.category, noAnswer: m.noAnswer || undefined, human: m.human || undefined, byHuman: m.byHuman || undefined, outside: t.outside || undefined })))
+      .flatMap(t => t.messages.map(m => ({ id: m.id, thread: t.id, at: m.at, from: m.from, peer: t.peerName, kind: m.kind, text: m.text.slice(0, RECENT_TEXT), category: t.category, noAnswer: m.noAnswer || undefined, human: m.human || undefined, byHuman: m.byHuman || undefined })))
       .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
       .slice(-RECENT)
     // 정한 주소에서 열려 있으면 띠가 사람에게 보일 링크도 함께 준다.
     const link = this.outsideHost() ? { link: this.url } : {}
-    return { name: me.name, about: me.about, open: me.open, ...link, links: this.bridge.links().map(l => ({ name: l.name, state: l.state, about: l.about, outside: l.outside, ...(l.away ? { away: l.away } : {}) })), connecting: this.bridge.connecting().length, waiting, counts, recent }
+    return { name: me.name, about: me.about, open: me.open, ...link, links: this.bridge.links().map(l => ({ name: l.name, state: l.state, about: l.about, ...(l.away ? { away: l.away } : {}) })), connecting: this.bridge.connecting().length, waiting, counts, recent }
   }
 
   // 이 화면(또는 이 PC의 채팅창 위 띠)에서 온 요청인지. 표시 헤더가 있어야 하고, 브라우저가 알려 주는 출처가 이 화면이어야 한다.
@@ -256,33 +258,32 @@ export class Viewer {
 
   // 사람이 화면에서 접근키(연결 코드)를 새로 만든다. 사람을 더할 때, 그리고 끊긴 상대가 다시 들어오게 할 때 쓴다
   // (2026-11-16, 사람이 정함: 「끊겼을경우 웹에서 접근키를 재생성」, 「유저 추가가 필요할때 접근키 발급」).
-  // AI가 open_bridge 로 만드는 코드와 같다: 한 번만 쓸 수 있고, 60분 동안 쓸 수 있다.
-  // 어떤 코드를 만들지는 화면이 kind 로 말한다(group: 동료용 그룹 코드, outside: 외부용 코드). 답에도 만든 코드의 종류를 적는다.
-  // 말하지 않으면 브릿지가 만들 수 있는 것을 만든다: 외부용으로만 연 브릿지는 외부용 코드, 그 밖에는 그룹 코드.
-  // 외부용으로만 연 브릿지는 동료용 코드를 만들지 않는다. 외부용 코드를 만들지 못하면(중계 서버가 없거나 닿지 않음) 까닭을 알리고, 다른 코드로 바꾸지 않는다.
+  // AI가 open_bridge 로 만드는 코드와 같다: 한 번만 쓸 수 있다. 접근키는 한 가지다(2026-12-07, 사람이 정함: 「외부용과 내부용 따로 없어!」).
+  // 쓸 수 있는 시간은 화면이 minutes 로 정한다: 30분 단위로 30분~24시간, 0이면 브릿지를 닫을 때까지(2026-12-07, 사람이 정함: 「30분이나 1시간 단위로 설정할 수 있게」).
+  // drop: 사람이 시간을 바꿔 다시 만들 때, 아직 복사하지 않은 앞 코드. 이 화면이 만든 코드일 때만 무효로 한다.
   // 화면 주소의 토큰을 아는 이 PC의 사람만 부를 수 있다. 다른 웹페이지가 부르지 못하게 이 화면에서 온 요청인지도 본다:
   // 화면이 붙이는 표시 헤더가 있어야 하고(다른 사이트가 붙이면 브라우저가 먼저 허락을 묻는데, 이 서버는 허락하지 않는다),
   // 브라우저가 알려 주는 출처가 이 화면이어야 한다.
   private async issue(req: Request, headers: Record<string, string>): Promise<Response> {
     const refused = this.refuse(req, headers)
     if (refused) return refused
-    const asked = ((await req.json().catch(() => null)) as { kind?: unknown } | null)?.kind
-    const only = this.bridge.isOutsideOnly
-    const kind: 'group' | 'outside' = asked === 'outside' || asked === 'group' ? asked : only ? 'outside' : 'group'
+    const body = (await req.json().catch(() => null)) as { minutes?: unknown; drop?: unknown } | null
+    const minutes = body?.minutes === undefined ? ISSUE_MINUTES : body.minutes
+    if (typeof minutes !== 'number' || !Number.isInteger(minutes) || !(minutes === 0 || (minutes >= 30 && minutes <= MAX_ISSUE_MINUTES && minutes % 30 === 0)))
+      return Response.json({ error: 'minutes must be 0 or a multiple of 30 from 30 to 1440' }, { status: 400, headers })
     // 브릿지가 닫혀 있으면 만들지 않는다. 화면에서 누른 것으로 닫힌 브릿지를 다시 열지 않는다.
     if (!this.bridge.isOpen) return Response.json({ error: 'the bridge is closed' }, { status: 409, headers })
     const now = Date.now()
     if (now - this.issuedAt < ISSUE_GAP_MS) return Response.json({ error: 'too many requests' }, { status: 429, headers })
-    if (kind === 'group' && only) return Response.json({ error: 'outside_only', kind, message: OUTSIDE_ONLY }, { status: 400, headers })
     this.issuedAt = now
+    if (typeof body?.drop === 'string' && this.issuedHere.delete(body.drop)) this.bridge.dropCode(body.drop)
     try {
-      const code = this.bridge.newCode({ outside: kind === 'outside' || undefined, ttlMs: ISSUE_TTL_MS })
-      return Response.json({ code, kind, expires: new Date(now + ISSUE_TTL_MS).toISOString() }, { headers })
+      const made = this.bridge.makeCode({ ttlMs: minutes === 0 ? null : minutes * 60_000 })
+      this.issuedHere.add(made.token)
+      if (this.issuedHere.size > 50) this.issuedHere.delete(this.issuedHere.values().next().value!)
+      return Response.json({ code: made.code, token: made.token, minutes, expires: Number.isFinite(made.expires) ? new Date(made.expires).toISOString() : null }, { headers })
     } catch (e) {
-      const message = e instanceof Error ? e.message : String(e)
-      // relay: 중계 서버가 없거나 닿지 않는다. unsafe: 이 세션의 이름이나 소개에 이 컴퓨터에 관한 것이 들어 있다.
-      const error = /^cannot open a bridge for outsiders/.test(message) ? 'relay' : /^nothing was sent/.test(message) ? 'unsafe' : 'failed'
-      return Response.json({ error, kind, message }, { status: 503, headers })
+      return Response.json({ error: 'failed', message: e instanceof Error ? e.message : String(e) }, { status: 503, headers })
     }
   }
 
@@ -598,7 +599,9 @@ const RECENT = 8
 const RECENT_TEXT = 400
 
 // 화면에서 만든 접근키를 쓸 수 있는 시간과, 다시 만들 수 있는 간격.
-const ISSUE_TTL_MS = 60 * 60_000
+// 화면에서 만드는 접근키의 기본 시간과 가장 긴 시간(분).
+const ISSUE_MINUTES = 60
+const MAX_ISSUE_MINUTES = 24 * 60
 const ISSUE_GAP_MS = 1000
 // 화면에서 질문을 다시 보낼 수 있는 간격.
 const ASK_GAP_MS = 1000

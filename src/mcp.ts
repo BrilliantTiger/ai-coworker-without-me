@@ -1,5 +1,4 @@
 #!/usr/bin/env bun
-import { outsideLimitsFrom } from './bridge'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { homedir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
@@ -46,7 +45,6 @@ async function stdio() {
     portsText: process.env.COWORKER_PORTS,
     relay: process.env.COWORKER_RELAY || undefined,
     relayKey: process.env.COWORKER_RELAY_KEY || undefined,
-    outsideLimits: outsideLimitsFrom(process.env),
     viewerAddress: process.env.COWORKER_VIEWER_ADDRESS || undefined,
     folder: projectFolder,
     folderPath: projectFolderPath,
