@@ -14,6 +14,11 @@ import { readSaved, savedPath, stillRunning } from '../src/resume'
 const home = mkdtempSync(join(tmpdir(), 'coworker-mcp-'))
 const clients: Client[] = []
 
+// Windows 의 Bun 에서는 MCP 호출을 expect(…).rejects 로 기다리면 이미 온 거절을 놓치고, 요청 시간(60초)이 다할 때까지 서 있는다.
+// 그래서 MCP 호출의 거절은 이것으로 글을 받아서 본다. 거절되지 않으면 '(no error)' 다.
+// (2026-12-07: GitHub Windows 러너에서 이 꼴의 시험이 매번 첫 시도에 20초를 넘겼고, 집 Windows PC에서도 같았다. 거절을 받아서 보게 고치자 0.2초에 끝났다.)
+const refusal = (call: Promise<unknown>) => call.then(() => '(no error)', (e: unknown) => String(e))
+
 async function session(clientName: string, env: Record<string, string> = {}, client = new Client({ name: clientName, version: '1.0.0' })) {
   await client.connect(
     new StdioClientTransport({
@@ -109,7 +114,7 @@ skippedOnWindows('a Claude Code session and a Codex session talk through the too
   for (let i = 0; i < 40 && (await codex('read_conversation', { thread: withFile.thread })).messages[0].files[0].ok !== true; i++) await Bun.sleep(50)
   expect((await codex('read_conversation', { thread: withFile.thread })).messages[0]).toMatchObject({ from: 'me', files: [{ name: 'bundle-note.md', sha256, ok: true }] })
   // 전체 경로가 아니면 보내지 않는다.
-  await expect(codex('send_question', { question: 'With a relative path.', files: ['bundle-note.md'] })).rejects.toThrow('full path')
+  expect(await refusal(codex('send_question', { question: 'With a relative path.', files: ['bundle-note.md'] }))).toMatch('full path')
 
   expect((await codex('inbox')).conversations[0]).toMatchObject({ id: asked.thread, status: 'your_turn', messages: 2 })
 
@@ -203,9 +208,7 @@ test('the asking side writes the agreement, and secrets never leave', async () =
   await claude('wait_for_message', { timeout_sec: 5 })
 
   const token = ['gh', 'p_', 'Q7w'.repeat(12)].join('')
-  await expect(codex('send_question', { question: 'Why does the clone fail?', context: `git clone https://x:${token}@github.com/a/b` })).rejects.toThrow(
-    /nothing was sent/,
-  )
+  expect(await refusal(codex('send_question', { question: 'Why does the clone fail?', context: `git clone https://x:${token}@github.com/a/b` }))).toMatch(/nothing was sent/)
   const asked = await codex('send_question', { question: 'Which branch do we release from?' })
   const q = (await claude('wait_for_message', { timeout_sec: 5 })).events[0]
   await claude('reply', { thread: q.thread, text: 'main, per docs/release.md' })
@@ -339,10 +342,10 @@ test('three sessions join one group and one question goes to everyone', async ()
   await first('reply', { thread: q.thread, text: 'Yes.' })
   expect(await take(lead, 'answer')).toMatchObject({ text: 'Yes.', ask: { closedBy: one.myName } })
   expect(await take(second, 'closed')).toMatchObject({ status: 'closed' })
-  await expect(lead('open_bridge', { port: 80 })).rejects.toThrow()
+  expect(await refusal(lead('open_bridge', { port: 80 }))).toMatch(/Error/)
 }, 20_000)
 
-unsteady('open_bridge makes codes that last 60 minutes by default, a chosen time, or with no time limit', async () => {
+test('open_bridge makes codes that last 60 minutes by default, a chosen time, or with no time limit', async () => {
   const s = await session('claude-code')
   const minutesLeft = (expires: string) => Math.round((Date.parse(expires) - Date.now()) / 60_000)
   expect(minutesLeft((await s('open_bridge', {})).expires)).toBe(60)
@@ -350,7 +353,7 @@ unsteady('open_bridge makes codes that last 60 minutes by default, a chosen time
   const unlimited = await s('open_bridge', { expires_minutes: 0 })
   expect(unlimited.expires).toStartWith('never')
   expect(unlimited.next).toContain('no time limit')
-  await expect(s('open_bridge', { expires_minutes: -1 })).rejects.toThrow()
+  expect(await refusal(s('open_bridge', { expires_minutes: -1 }))).toMatch(/Error/)
 })
 
 test('ending the session closes its bridge and removes its state file', async () => {
@@ -542,8 +545,8 @@ test('a session without a session id, like Codex, brings its bridge back with re
 
   // Codex 를 다시 켜면 새 서버는 이 세션을 모른다. AI는 앞의 결과에 있던 session_id 로 되살린다.
   const again = await session('codex-mcp-client', { COWORKER_HOME: own })
-  await expect(again('wait_for_message', { timeout_sec: 1 })).rejects.toThrow(/open_bridge with resume set to the session_id/)
-  await expect(again('open_bridge', { resume: 'nothing-saved' })).rejects.toThrow(/no saved bridge for session_id nothing-saved/)
+  expect(await refusal(again('wait_for_message', { timeout_sec: 1 }))).toMatch(/open_bridge with resume set to the session_id/)
+  expect(await refusal(again('open_bridge', { resume: 'nothing-saved' }))).toMatch(/no saved bridge for session_id nothing-saved/)
   const back = await again('open_bridge', { resume: opened.session_id })
   expect(back).toMatchObject({ resumed: true, session_id: opened.session_id, connected: [joined.myName] })
   expect(back.code).toBeUndefined()
