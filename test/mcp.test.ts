@@ -400,7 +400,8 @@ test('where Claude Code stops background commands at a time limit, the listen co
   expect(waited.events).toEqual([])
   expect(Date.now() - waitStarted).toBeGreaterThanOrEqual(1400)
   expect(waited.next).toContain('Nothing new. Do not tell your human anything about this.')
-})
+  // 1.5초씩 세 번 기다린다. 내 PC의 기본 시간(5초)에 걸리지 않게 시간을 정해 둔다.
+}, 15_000)
 
 // 스스로 끝나는 시간이 Claude Code 의 상한보다 길었던 경우(예: AI가 timeout 을 주지 않아 30분에 끊김, 또는 끝을 두지 않는 세션으로 잘못 봄).
 // 끊긴 뒤에도 듣기가 이어져야 한다: 서버가 끊긴 시간을 보고 기다림을 줄이고, inbox 가 AI에게 고장이 아니니 다시 걸라고 알린다.
