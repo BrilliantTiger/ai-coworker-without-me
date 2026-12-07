@@ -181,7 +181,7 @@ describe('the human brings another session into a conversation, and asks for a h
     expect(await eventOf(a, 'message', e => e.thread === toC && e.kind === 'answer')).toMatchObject({ answers_your_human: true })
   })
 
-  test('from now on: nothing earlier goes; a finished conversation can still bring someone in; outside sessions are kept apart', async () => {
+  test('from now on: nothing earlier goes; a finished conversation can still bring someone in', async () => {
     const { a, b, thread, url, cKey } = await threeOf()
     await b.agree(thread, { conclusion: '금요일에 배포한다.' })
     await until('agreed', () => a.threads.get(thread)!.status === 'agreed')
@@ -190,13 +190,6 @@ describe('the human brings another session into a conversation, and asks for a h
     const done = (await res.json()) as { to: unknown[]; invited: { thread: string }[] }
     expect(done.to).toEqual([])
     expect(a.threads.get(done.invited[0]!.thread)!.messages[0]!.context).toBeUndefined()
-    // 외부 세션은 끌어오지 않고, 외부 세션과의 대화에도 끌어오지 않는다.
-    await Bun.sleep(1100)
-    const c = a.peers.get(cKey)!
-    ;(c as { outside?: boolean }).outside = true
-    const refused = await say(url, { threads: [], kind: 'question', text: '하나 더요.', invite: { room: thread, peers: [cKey], share: 'history' } })
-    expect(refused.status).toBe(400)
-    expect(await refused.json()).toMatchObject({ error: 'not_sent' })
   })
 
   test('a question asking for a human decision is marked for a new peer, and carries a note in its text for an old one', async () => {

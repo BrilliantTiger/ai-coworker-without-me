@@ -117,7 +117,7 @@ main { max-width: 1680px; margin: 0 auto; padding: 18px 16px 90px; transition: o
 .peers:empty { display: none; }
 .nopeer { grid-column: 2 / 4; margin: 0; padding-left: 24px; font-size: 13px; color: var(--muted); text-wrap: pretty; }
 .nopeer[hidden] { display: none; }
-#keykinds[hidden], #keycode[hidden], #keycopy[hidden], #keyagain[hidden] { display: none; }
+#keycode[hidden], #keycopy[hidden], #keyagain[hidden], #keyremake[hidden] { display: none; }
 .sess { position: relative; display: flex; align-items: center; gap: 11px; min-width: 0; padding: 7px 10px; border-radius: 12px; border: 1px solid transparent; background: none; text-align: left; }
 .sess.me { grid-column: 1; padding: 0; gap: 13px; max-width: 280px; }
 button.sess { width: 100%; cursor: pointer; }
@@ -412,6 +412,19 @@ dialog h2 { margin: 0 0 6px; font-size: 16px; }
 dialog p { margin: 0 0 10px; font-size: 13.5px; color: var(--muted); }
 .code { font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; min-height: 3em; max-height: 180px; overflow: auto; padding: 10px 12px; margin-bottom: 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--soft); overflow-wrap: anywhere; -webkit-user-select: all; user-select: all; }
 .row { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+/* 접근키를 쓸 수 있는 시간(2026-12-07): 자주 쓰는 길이는 칩으로, 그 사이는 30분씩 올리고 내린다 */
+.ktime { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 0 0 12px; }
+.klabel { font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.kchips { display: flex; flex-wrap: wrap; gap: 6px; }
+.kchips .chip { padding: 5px 10px; font-size: 12.5px; }
+.kchips .chip[aria-pressed=true] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--card)); color: var(--text); }
+.kstep { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 999px; border: 1px solid var(--line); }
+.kstep button { width: 28px; height: 28px; border-radius: 999px; border: 0; background: none; color: var(--text); font-size: 15px; cursor: pointer; }
+.kstep button:hover:not(:disabled) { background: var(--soft); }
+.kstep button:disabled { opacity: .35; cursor: default; }
+.kstep output { min-width: 84px; text-align: center; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.code { transition: opacity .2s ease-out, filter .2s ease-out; }
+.code.stale { opacity: .4; filter: blur(.6px); -webkit-user-select: none; user-select: none; }
 
 /* 사람이 정할 것: AI가 넘긴 결정을 대화 카드 안에서 바로 정한다(2026-12-03) */
 .decide { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
@@ -655,13 +668,15 @@ body.offline .csend { opacity: .5; pointer-events: none; }
 <dialog id="keybox" aria-labelledby="keytitle">
   <h2 id="keytitle">접근키 (연결 코드)</h2>
   <p id="keyhelp"></p>
-  <div class="row" id="keykinds" hidden>
-    <button class="chip main" id="keygroup" type="button">동료용 접근키 만들기</button>
-    <button class="chip main" id="keyoutside" type="button">외부용 접근키 만들기</button>
+  <div class="ktime" role="group" aria-labelledby="klabel">
+    <span class="klabel" id="klabel">쓸 수 있는 시간</span>
+    <div class="kchips" id="kchips"></div>
+    <div class="kstep"><button type="button" id="kminus" aria-label="30분 줄이기">−</button><output id="kval" aria-live="polite"></output><button type="button" id="kplus" aria-label="30분 늘리기">+</button></div>
   </div>
   <div class="code" id="keycode" tabindex="0"></div>
   <p id="keyinfo" role="status"></p>
   <div class="row">
+    <button class="chip main" id="keyremake" type="button" hidden>이 시간으로 다시 만들기</button>
     <button class="chip main" id="keycopy" type="button">복사</button>
     <button class="chip" id="keyagain" type="button">새로 만들기</button>
     <button class="chip" id="keyclose" type="button">닫기</button>
@@ -737,7 +752,6 @@ function el(tag, cls, text) {
   if (text !== undefined) e.textContent = text
   return e
 }
-// 외부용 코드로 이어진 세션은 이름 뒤에 표시를 붙여 보인다. 그 이름은 그쪽이 정한 글이라 동료의 이름과 같을 수도 있다.
 // 화면에 쓰는 세션 이름은 뒤의 「@ 컴퓨터 이름」을 뗀다. 떼면 다른 세션과 이름이 같아질 때만 그대로 둔다. 전체 이름은 풀이(title)와 대화 정보에 있다.
 let knownNames = []
 function shortName(name, all) {
@@ -749,7 +763,7 @@ function shortName(name, all) {
   return short
 }
 function nameOf(c) {
-  return shortName(c.peerName) + (c.outside ? ' (외부)' : '')
+  return shortName(c.peerName)
 }
 function put(node, text) {
   if (node.textContent !== text) node.textContent = text
@@ -917,7 +931,7 @@ const net = (() => {
       }
       const who = about => (about ? [about.app, about.model, about.effort].filter(Boolean).join(' · ') : '')
       const relay = data.me.relay ? ' · 중계 서버 ' + ({ connected: '연결됨', connecting: '연결하는 중', off: '꺼짐' }[data.me.relay.status] ?? '닿지 않음') : ''
-      fill(me, data.me.name, (data.me.open ? (data.me.outside_only ? '이 세션 · 외부용 전용' : '이 세션 · 포트 ' + data.me.port) : '이 세션 · 브릿지 닫힘') + relay, who(data.me.about))
+      fill(me, data.me.name, (data.me.open ? '이 세션 · 포트 ' + data.me.port : '이 세션 · 브릿지 닫힘') + relay, who(data.me.about))
       me.node.classList.toggle('closed', !data.me.open)
       for (const l of (data.links || []).slice(0, 16)) {
         const t = tile(l.key, 'peer'), down = l.state === 'reconnecting', off = l.state === 'ai_closed'
@@ -929,7 +943,7 @@ const net = (() => {
         t.wire.classList.toggle('off', off)
         // 「연결됨」은 그쪽 AI가 지금 읽고 답할 수 있을 때만 쓴다(2026-12-01, 사람이 정함: 「AI가 연결이 안되어잇는데 뭐가 연결 되었다는거지?」).
         const state = down ? '다시 붙는 중' : off ? AI_OFF + (l.away ? ' · ' + hm(l.away) + '부터' : '') : l.via === 'relay' ? '중계로 연결됨' : l.via === 'pickup' ? '상대가 가져가는 중' : '연결됨'
-        fill(t, l.name, [l.outside ? '외부 세션' : '', state, l.private && !l.outside ? '개인용' : '', who(l.about)].filter(Boolean).join(' · '), '')
+        fill(t, l.name, [state, l.private ? '개인용' : '', who(l.about)].filter(Boolean).join(' · '), '')
         put(t.flag, down ? '끊김' : off ? AI_OFF : '')
       }
       for (const c of (data.connecting || []).slice(0, 4)) {
@@ -1376,7 +1390,7 @@ function paint(v, room, live, index, news) {
   put(v.isub, c.subject)
   put(v.icat, v.category)
   put(v.iwho, names.join(', '))
-  const where = convs.map(one => one.peerName + (one.outside ? ' (외부)' : '') + (one.peerAddr ? ' (' + one.peerAddr + ')' : '')).join(', ')
+  const where = convs.map(one => one.peerName + (one.peerAddr ? ' (' + one.peerAddr + ')' : '')).join(', ')
   const mode = c.ask ? ' (' + (ANSWERS[c.ask.answers] ?? c.ask.answers) + ')' : ''
   const others = c.ask ? (group ? ' ·' + mode : ' · 함께 받은 사람: ' + c.ask.to.join(', ') + mode) : ''
   put(v.meta, (mine ? '받는 쪽: ' : '보낸 쪽: ') + where + (first ? ' · 시작 ' + time(first.at) : '') + others)
@@ -1655,7 +1669,7 @@ function applyFilter(byPerson) {
 }
 function syncFilters(groups, links) {
   const seen = new Map()
-  for (const l of links) seen.set(l.key, { name: shortName(l.name) + (l.outside ? ' (외부)' : ''), n: 0 })
+  for (const l of links) seen.set(l.key, { name: shortName(l.name), n: 0 })
   for (const room of groups)
     for (const c of room.convs) {
       const one = seen.get(c.peer) || { name: nameOf(c), n: 0 }
@@ -1711,77 +1725,95 @@ function syncCats(groups) {
 }
 
 // 접근키(연결 코드)를 화면에서 만든다. 사람을 더할 때, 그리고 끊긴 상대가 다시 들어오게 할 때 쓴다.
+// 접근키는 한 가지다(2026-12-07, 사람이 정함: 「외부용과 내부용 따로 없어!」). 바로 닿지 않으면 중계 서버로 이어진다.
+// 쓸 수 있는 시간을 고른다(2026-12-07, 사람이 정함: 「30분이나 1시간 단위로 설정할 수 있게」).
+// 자주 쓰는 길이는 칩으로, 그 사이는 [−][+]로 30분씩. 고른 시간은 이 브라우저에 남고, 창을 열면 그 시간으로 바로 만든다.
+// 만든 뒤 시간을 바꾸면 코드를 흐리게 하고 복사를 막는다: 화면에 적힌 시간과 복사하는 코드의 시간이 늘 같게.
+// 「이 시간으로 다시 만들기」는 앞 코드를 아직 복사하지 않았을 때만 그 코드를 무효로 한다. 복사해 보낸 코드는 제 시간까지 산다.
 const keybox = byId('keybox'), keycode = byId('keycode'), keycopy = byId('keycopy'), issueButton = byId('issue')
+const keyremake = byId('keyremake'), kchips = byId('kchips'), kval = byId('kval'), kminus = byId('kminus'), kplus = byId('kplus')
+const KEY_PRESETS = [30, 60, 180, 480, 1440, 0]
+const KEY_MAX = 1440
+const KEY_HELP = '함께 일할 사람에게 보내세요. 이 코드에는 이 컴퓨터의 사내·VPN 주소와 이름, 중계 서버의 우편함이 들어 있어서, 바로 닿지 않으면 중계 서버로 이어집니다. 받은 사람이 자기 AI에게 「이 코드로 연결해줘」라고 하면 이어지고, 이 그룹의 다른 세션과도 이어집니다.'
 let keyFor = ''
-let keyKind = ''
-let hasKey = false
-// 접근키는 두 가지다. 어느 것을 만들었는지 사람이 알 수 있게 제목과 설명에 적는다.
-// 동료용(그룹 코드)에는 이 컴퓨터의 주소와 이름이 들어 있다. 외부용 코드는 중계 서버로만 이어지고 이 컴퓨터에 관한 것을 담지 않는다.
-const KEY_KIND = {
-  group: {
-    title: '동료용 접근키 (그룹 코드)',
-    help: '함께 일하는 동료에게만 보내세요. 이 코드에는 이 컴퓨터의 사내·VPN 주소와 컴퓨터 이름이 들어 있고, 이 코드로 들어온 세션은 이 그룹의 다른 세션과도 이어집니다. 동료가 자기 AI에게 「이 코드로 연결해줘」라고 하면 이어집니다.',
-  },
-  outside: {
-    title: '외부용 접근키 (외부용 코드)',
-    help: '팀 밖의 사람에게 보내는 코드입니다. 중계 서버로만 이어지고, 이 컴퓨터의 주소·포트·이름은 들어 있지 않습니다. 이 코드로 들어온 세션은 이 세션하고만 이어집니다. 받은 사람이 자기 AI에게 「이 코드로 연결해줘」라고 하면 이어집니다.',
-  },
+// 지금 보이는 코드: 토큰, 만든 시간(분), 복사했는지.
+let shownKey = null
+let keyMinutes = (() => {
+  const n = Number(saved.get('coworker.keyminutes'))
+  return Number.isInteger(n) && (n === 0 || (n >= 30 && n <= KEY_MAX && n % 30 === 0)) && saved.get('coworker.keyminutes') !== null ? n : 60
+})()
+function minutesText(m) {
+  if (m === 0) return '제한 없음'
+  if (m < 60) return m + '분'
+  return Math.floor(m / 60) + '시간' + (m % 60 ? ' ' + (m % 60) + '분' : '')
 }
-const KEY_ERROR = {
-  relay: '중계 서버에 닿지 않아 외부용 접근키를 만들지 못했습니다. 중계 서버가 켜져 있는지, 설정한 주소와 키가 맞는지 확인한 뒤 다시 눌러 주세요. 이 컴퓨터의 주소가 든 다른 코드로 바꾸어 만들지 않았습니다.',
-  outside_only: '이 브릿지는 외부용으로만 열려 있어서 동료용 접근키를 만들지 않습니다. 동료용 접근키는 다른 세션에서 만드세요.',
-  unsafe: '이 세션의 이름이나 모델 소개에 이 컴퓨터에 관한 정보가 들어 있어서 외부용 접근키를 만들지 않았습니다. AI에게 이름을 바꿔 달라고 하세요.',
-  failed: '접근키를 만들지 못했습니다. 다시 눌러 주세요.',
+kchips.replaceChildren(...KEY_PRESETS.map(m => {
+  const b = el('button', 'chip', minutesText(m))
+  b.type = 'button'
+  b.dataset.m = String(m)
+  b.addEventListener('click', () => setKeyMinutes(m))
+  return b
+}))
+function paintKeyTime() {
+  for (const b of kchips.children) b.setAttribute('aria-pressed', String(Number(b.dataset.m) === keyMinutes))
+  put(kval, minutesText(keyMinutes))
+  kminus.disabled = keyMinutes === 30
+  kplus.disabled = keyMinutes === KEY_MAX || keyMinutes === 0
+  const stale = !!shownKey && shownKey.minutes !== keyMinutes
+  keycode.classList.toggle('stale', stale)
+  keyremake.hidden = !stale
+  keycopy.disabled = !shownKey || stale
+  keycopy.hidden = stale
 }
-// kind 를 주지 않으면: 이 브릿지가 한 가지만 만들 수 있으면 그것을 만들고, 둘 다 만들 수 있으면 사람이 고를 때까지 아무것도 만들지 않는다.
-async function issueKey(name, kind) {
+function setKeyMinutes(m) {
+  keyMinutes = m
+  saved.set('coworker.keyminutes', String(m))
+  paintKeyTime()
+}
+// 제한 없음에서 [−]를 누르면 가장 긴 24시간, [+]는 막아 둔다.
+kminus.addEventListener('click', () => setKeyMinutes(keyMinutes === 0 ? KEY_MAX : Math.max(30, keyMinutes - 30)))
+kplus.addEventListener('click', () => setKeyMinutes(Math.min(KEY_MAX, keyMinutes + 30)))
+function untilText(made) {
+  if (!made.expires) return '한 사람만, 한 번만 쓸 수 있습니다. 시간 제한 없이 이 브릿지를 닫을 때까지 쓸 수 있습니다.'
+  return '한 사람만, 한 번만 쓸 수 있습니다. ' + shortTime(made.expires) + '까지(' + minutesText(made.minutes) + ') 쓸 수 있습니다.'
+}
+// drop: 앞 코드를 무효로 할지. 시간을 바꿔 다시 만들 때, 그 코드를 아직 복사하지 않았으면 무효로 한다.
+async function issueKey(name, drop) {
   keyFor = name
-  hasKey = false
-  const kinds = (lastData && lastData.me && lastData.me.codes) || ['group']
-  if (!kind && kinds.length === 1) kind = kinds[0]
-  keyKind = kind || ''
-  byId('keykinds').hidden = !!kind
-  byId('keycopy').hidden = byId('keyagain').hidden = keycode.hidden = !kind
+  const before = shownKey
+  shownKey = null
+  put(byId('keytitle'), '접근키 (연결 코드)')
+  put(byId('keyhelp'), (name ? name + ' 쪽에 이 접근키를 다시 보내세요. ' : '') + KEY_HELP)
   put(byId('keyinfo'), '')
-  if (!kind) {
-    put(byId('keytitle'), '접근키 (연결 코드)')
-    put(byId('keyhelp'), '어떤 접근키를 만들지 고르세요. 동료용에는 이 컴퓨터의 사내·VPN 주소와 이름이 들어가고, 외부용은 중계 서버로만 이어지며 이 컴퓨터에 관한 것을 담지 않습니다. 고르기 전에는 아무 코드도 만들지 않습니다.')
-    if (!keybox.open) keybox.showModal()
-    return
-  }
-  put(byId('keytitle'), KEY_KIND[kind].title)
-  put(byId('keyhelp'), (name ? name + ' 쪽에 이 접근키를 다시 보내세요. ' : '') + KEY_KIND[kind].help)
   put(keycode, '만드는 중…')
+  keycode.hidden = false
+  paintKeyTime()
   if (!keybox.open) keybox.showModal()
   try {
-    const res = await fetch(location.pathname + '/code', { method: 'POST', headers: { 'x-coworker-viewer': '1', 'content-type': 'application/json' }, body: JSON.stringify({ kind }) })
-    if (!res.ok) {
-      // 만들지 못한 까닭을 세션이 알려 주면 그 말을 쓴다(중계 서버, 외부용 전용, 이름에 든 정보). 그 밖에는 응답 번호로 안다.
-      const told = await res.clone().json().catch(() => null)
-      throw new Error((told && KEY_ERROR[told.error]) || (await whyNot(res, '접근키를 만들 수 없습니다')))
-    }
+    const body = { minutes: keyMinutes }
+    if (drop && before && !before.copied) body.drop = before.token
+    const res = await fetch(location.pathname + '/code', { method: 'POST', headers: { 'x-coworker-viewer': '1', 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    if (!res.ok) throw new Error(await whyNot(res, '접근키를 만들 수 없습니다'))
     const made = await res.json()
-    // 만든 코드의 종류가 고른 것과 다르면 보여 주지 않는다.
-    if (made.kind !== kind) throw new Error(KEY_ERROR.failed)
-    hasKey = true
+    shownKey = { token: made.token, minutes: made.minutes, copied: false }
     put(keycode, made.code)
-    put(byId('keyinfo'), '한 사람만, 한 번만 쓸 수 있습니다. ' + shortTime(made.expires) + '까지 쓸 수 있습니다.')
+    put(byId('keyinfo'), untilText(made))
     fx(keycode, [{ opacity: .2 }, { opacity: 1 }], { duration: 300, easing: 'ease-out' })
   } catch (e) {
     put(keycode, '')
     put(byId('keyinfo'), e instanceof TypeError ? UNREACHED : e.message)
   }
+  paintKeyTime()
 }
-byId('keygroup').addEventListener('click', () => issueKey(keyFor, 'group'))
-byId('keyoutside').addEventListener('click', () => issueKey(keyFor, 'outside'))
 issueButton.addEventListener('click', () => issueKey(''))
-byId('keyagain').addEventListener('click', () => issueKey(keyFor, keyKind))
+keyremake.addEventListener('click', () => issueKey(keyFor, true))
+byId('keyagain').addEventListener('click', () => issueKey(keyFor))
 byId('keyclose').addEventListener('click', () => keybox.close())
 keybox.addEventListener('click', e => {
   if (e.target === keybox) keybox.close()
 })
 keycopy.addEventListener('click', async () => {
-  if (!hasKey) return
+  if (!shownKey || keycode.classList.contains('stale')) return
   let ok = false
   try {
     await navigator.clipboard.writeText(keycode.textContent)
@@ -1790,8 +1822,14 @@ keycopy.addEventListener('click', async () => {
     // 클립보드를 못 쓰는 브라우저: 글자를 골라 두어 사람이 바로 복사하게 한다.
     getSelection().selectAllChildren(keycode)
   }
+  // 골라 두기만 했어도 사람이 곧 복사할 것으로 본다. 그 코드는 다시 만들어도 무효로 하지 않는다.
+  shownKey.copied = true
   put(keycopy, ok ? '복사했습니다' : '골라 두었습니다. 복사 키를 누르세요')
   setTimeout(() => put(keycopy, '복사'), 2000)
+})
+// 글자를 직접 골라 복사해도 복사한 것으로 친다.
+keycode.addEventListener('copy', () => {
+  if (shownKey) shownKey.copied = true
 })
 // 연결 띠를 접고 펴기. 고른 것은 이 브라우저에 남는다.
 const panel = byId('panel'), pmore = byId('pmore')
@@ -1808,7 +1846,7 @@ pmore.addEventListener('click', () => setPanel(!slim, true))
 setPanel(slim, false)
 // 접힌 띠에서도 사람이 손쓸 일은 보인다: 끊긴 세션(접근키 다시 만들기), 개인용으로 이어진 세션(그룹에 넣기). 누르면 펼쳐진다.
 function syncAlerts(links) {
-  const box = byId('pextra'), downs = links.filter(l => l.state !== 'connected' && l.state !== 'ai_closed').length, privs = links.filter(l => l.private && !l.outside).length
+  const box = byId('pextra'), downs = links.filter(l => l.state !== 'connected' && l.state !== 'ai_closed').length, privs = links.filter(l => l.private).length
   const sig = downs + ':' + privs
   if (box.dataset.sig === sig) return
   box.dataset.sig = sig
@@ -1840,7 +1878,7 @@ function syncDowns(links) {
       put(timer, l.since ? clock(Date.now() - Date.parse(l.since)) : '')
       text.append(l.name + '에 닿지 않습니다. 스스로 다시 붙는 중 · ', timer)
       again.type = 'button'
-      again.addEventListener('click', () => issueKey(l.name, l.outside ? 'outside' : 'group'))
+      again.addEventListener('click', () => issueKey(l.name))
       row.append(text, again)
       return row
     }),
@@ -1851,7 +1889,7 @@ function syncDowns(links) {
 // (2026-12-01, 사람이 정함: 「그래서 1:1 도 되고 N:M도 되고 한다」)
 const joinSaid = new Map()
 function syncPrivates(links, open) {
-  const box = byId('privs'), rows = links.filter(l => l.private && !l.outside)
+  const box = byId('privs'), rows = links.filter(l => l.private)
   const sig = rows.map(l => l.key + (l.joining ? ':j' : '') + (joinSaid.get(l.key) || '')).join(' ') + (open ? '' : ' closed')
   if (box.dataset.sig === sig) return
   box.dataset.sig = sig
@@ -2034,7 +2072,7 @@ function showRoom(id) {
 // 그 밖의 열린 대화는 이 대화에 이어 묻는다(상대 화면에 「사람이 직접 물음」). 끝난 대화(마감, 합의)에는 쓰지 않는다.
 // 「+ 사람 추가」로 이 대화에 다른 세션을 끌어온다(2026-12-03, 사람이 정함: 「기존 대화에서도 사람이 질문할때 다른 사람의 ai를 끌어와서
 // 지난 대화까지 공유 혹은 지금 대화부터 공유 하는 식으로」). 같은 질문이 그 세션과의 새 대화로 가고, 그 대화는 이 방에 묶인다.
-// 외부 세션은 끌어오지 않고, 외부 세션과의 대화에도 끌어오지 않는다. 끝난 대화에도 끌어올 수 있다(그때는 새 세션에게만 간다).
+// 끝난 대화에도 끌어올 수 있다(그때는 새 세션에게만 간다).
 // 「답 필요 없음」과 「사람 결정 필요」(2026-12-03, 사람이 정함: 「답이 필요 없는 알림으로 보내기가 잇으면 사람 결정이 필요함으로 보내기 가 있어야겟지?」)는
 // 질문에만 붙고 함께 고르지 않는다.
 // 새 대화는 한 가지 카드로 연다: 대화 목록 맨 위의 「+ 새 대화」, 또는 입력 칸 위의 「+ 이 상대와 새 대화」. 둘 다 오른쪽 대화 자리에 연다.
@@ -2238,7 +2276,7 @@ function syncModes(c) {
     }),
   )
 }
-// 고르는 칩들. 「모두」와 외부 세션은 혼자만 고른다. picked 는 고른 키의 모음이다.
+// 고르는 칩들. 「모두」는 혼자만 고른다. picked 는 고른 키의 모음이다.
 function syncPick(holder, picked, choices, onChange) {
   holder.hidden = choices.length === 0
   for (const k of [...picked]) if (!choices.some(x => x.key === k && !x.disabled)) picked.delete(k)
@@ -2253,7 +2291,7 @@ function syncPick(holder, picked, choices, onChange) {
         input.disabled = x.disabled
         input.addEventListener('change', () => {
           if (input.checked) {
-            for (const y of choices) if (y.key !== x.key && (!!y.outside || !!x.outside || !!y.all || !!x.all)) picked.delete(y.key)
+            for (const y of choices) if (y.key !== x.key && (!!y.all || !!x.all)) picked.delete(y.key)
             picked.add(x.key)
           } else picked.delete(x.key)
           onChange()
@@ -2280,7 +2318,6 @@ function syncChoices(c, choices, defaults) {
 function linkNote(ls) {
   if (ls.some(l => l.state === 'ai_closed')) return { text: '상대 AI가 꺼져 있습니다. 보내면 그 PC가 받아 두고, AI가 켜지면 읽습니다.', warn: true }
   if (ls.some(l => l.state !== 'connected')) return { text: '다시 붙는 중입니다. 보내면 붙는 대로 갑니다.', warn: true }
-  if (ls.some(l => l.outside)) return { text: '외부 세션입니다. 비밀값과 이 컴퓨터에 관한 것은 보내지 않습니다.', warn: false }
   return { text: '', warn: false }
 }
 // 보내기 단추: 지금 보내는 것을 글로 말하고, 쓴 글이 있을 때만 살아난다.
@@ -2348,9 +2385,9 @@ function syncRoomCompose(v, room, links, me) {
   const peers = [...new Set(convs.map(one => one.peer))].filter(k => linkOf(k))
   const pending = convs.some(one => askingMap.has(one.id))
   const asked = !group && live.length === 1 && peerAsked(convs[0])
-  // 끌어올 수 있는 세션: 이 방에 없는 동료 세션. 외부 세션과의 대화에는 끌어오지 않는다.
-  const candidates = links.filter(l => !l.outside && !convs.some(one => one.peer === l.key))
-  const canInvite = !!me.open && candidates.length > 0 && !convs.some(one => one.outside)
+  // 끌어올 수 있는 세션: 이 방에 없는 세션.
+  const candidates = links.filter(l => !convs.some(one => one.peer === l.key))
+  const canInvite = !!me.open && candidates.length > 0
   if (!canInvite) c.inviting = false
   c.options = []
   if (asked && !pending && !c.inviting) c.options.push('answer')
@@ -2434,9 +2471,8 @@ function syncNew() {
   const c = newCompose
   if (!c || newWrap.hidden) return
   const links = (lastData && lastData.links) || [], me = (lastData && lastData.me) || { open: false }
-  const own = links.filter(l => !l.outside)
-  const choices = [{ key: ':all', name: '모두', sub: own.length ? '동료 ' + own.length + '명 · 외부 세션은 빠짐' : '동료 세션 없음', disabled: own.length < 2, all: true }].concat(
-    links.map(l => ({ key: l.key, name: shortName(l.name) + (l.outside ? ' (외부)' : ''), full: l.name, sub: (l.outside ? '외부 · ' : '') + (LINK_STATE[l.state] || l.state), disabled: false, outside: !!l.outside })),
+  const choices = [{ key: ':all', name: '모두', sub: links.length ? links.length + '명' : '연결된 세션 없음', disabled: links.length < 2, all: true }].concat(
+    links.map(l => ({ key: l.key, name: shortName(l.name), full: l.name, sub: LINK_STATE[l.state] || l.state, disabled: false })),
   )
   // 세션을 골라 보는 중이면 그 세션을 받는 쪽으로 미리 고른다.
   if (filter !== c.lastFilter) {
