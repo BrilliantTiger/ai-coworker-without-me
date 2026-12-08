@@ -6,7 +6,7 @@ export const SITE = {
   company: 'https://brillianttigercorp.com/',
   version: '0.18.1',
   /** GA4 측정 ID(G-XXXXXXXXXX). 비어 있으면 방문 통계를 붙이지 않는다. */
-  gaId: '',
+  gaId: 'G-BKLRZLRDGW',
 }
 
 export const INSTALL = {

@@ -1,20 +1,28 @@
-// 무대. DOM으로 만든 물체(세션 창, 카드)를 CSS 3D 공간에 세우고, 같은 카메라로 빛 레이어(WebGL2)를 겹쳐 그린다.
+// 무대. DOM으로 만든 물체(터미널 판, 질문 창, 합의문)를 CSS 3D 공간에 세우고, 같은 카메라로 선 층(SVG)을 겹쳐 그린다.
 // 세계의 단위는 "초점 거리에서의 CSS px"다. 카메라에서 초점 거리만큼 떨어진 물체는 제 크기로 보인다.
-// 글자는 모두 진짜 DOM이라 선명하고, 번역되고, WebGL이 없어도 남는다.
-import { Light, type Beam, type Glow, type Packet } from './light'
+// 글자는 모두 진짜 DOM이라 선명하고, 번역되고, 읽어 주는 프로그램이 읽는다.
+import { Ink, type Cable, type Capsule, type Tag } from './ink'
 import { css, lookAt, model, multiply, perspective, transform, type M4, type V3 } from './math'
 
-export type Pose = { pos: V3; yaw?: number; pitch?: number; roll?: number; scale?: number; alpha?: number; blur?: number }
+export type Pose = { pos: V3; yaw?: number; pitch?: number; roll?: number; scale?: number; alpha?: number }
 export type Camera = { target: V3; yaw: number; pitch: number; zoom: number }
-export type Layout = 'wide' | 'compact'
+/** 무대의 배치. wide: 넓고 높은 무대(판 400px). low: 넓지만 낮은 무대(판 300px). compact: 좁은 무대(작은 판을 위아래로 엇갈려).
+    row: 아주 낮은 무대(눕힌 휴대폰). 작은 판을 좌우로 나란히 둔다. 판의 모양(CSS)은 compact와 같다. */
+export type Layout = 'wide' | 'low' | 'compact' | 'row'
 
-/** 장면이 한 프레임에 쓰는 도구. 물체를 놓고, 빛을 더하고, 물체 안의 상태(class)를 바꾼다. */
+/** 장면이 한 프레임에 쓰는 도구. 물체를 놓고, 선과 캡슐을 더하고, 물체 안의 상태(class)를 바꾼다. */
 export interface Frame {
-  /** 장면 안에서 흐르는 시간(초). 모션을 끄면 장면이 고른 정지 시각이다. */
-  time: number
-  /** 멈추지 않고 흐르는 시계(초). 장면을 멈춰 둔 동안에도 숨 쉬듯 흔들리는 데 쓴다. */
-  clock: number
+  /** 장면마다 흐르는 시간(초). 지금 장면의 것만 흐르고, 떠난 장면의 것은 잠깐 멈췄다가 0으로 돌아간다. */
+  times: readonly number[]
+  /** 장면마다의 켜짐(0..1). 지금 장면은 1로, 떠난 장면은 0으로 간다. 그 장면에만 있는 물체가 이 값으로 사라진다. */
+  live: readonly number[]
+  /** 지금 장면의 번호. */
+  now: number
+  /** 무대가 처음 나타나는 정도(0..1). */
+  intro: number
   layout: Layout
+  /** 무대의 크기(세계 px). 카메라가 제자리(zoom 1)일 때 보이는 넓이다. */
+  room: { w: number; h: number }
   /** 움직임을 그리는 중인지. 꺼져 있으면 장면은 정지 화면을 그린다. */
   moving: boolean
   camera(camera: Camera): void
@@ -23,17 +31,13 @@ export interface Frame {
   size(name: string): { w: number; h: number }
   /** 놓인 물체 위의 한 점(세계 좌표). x, y는 -1..1(가운데가 0, 오른쪽과 위가 +). out은 겉으로 띄우는 거리. */
   point(name: string, x: number, y: number, out?: number): V3
-  beam(beam: Beam): void
-  packet(packet: Packet): void
-  glow(glow: Glow): void
+  cable(cable: Cable): void
+  capsule(capsule: Capsule): void
+  tag(tag: Tag): void
+  /** 꼬리표에 쓰는 낱말(번역된 것). */
+  word(key: string): string
   /** 물체나 그 안의 요소에 class를 켜고 끈다. 바뀔 때만 DOM을 건드린다. */
   set(selector: string, name: string, on: boolean): void
-  /** 요소의 글을 바꾼다. 바뀔 때만. */
-  text(selector: string, value: string): void
-  /** 요소의 CSS 값을 바꾼다. 바뀔 때만. */
-  css(selector: string, property: string, value: string): void
-  /** 빛 레이어가 켜져 있는지. 꺼져 있으면 장면이 CSS 선을 대신 놓는다. */
-  light: boolean
 }
 
 export type Scene = (frame: Frame, progress: number) => void
@@ -43,24 +47,32 @@ const FOCAL = 2.0 // 초점 거리 = 무대 높이의 2배(세로 시야각 약 
 export class Stage {
   private world: HTMLElement
   private view: HTMLElement
-  private objects = new Map<string, { el: HTMLElement; w: number; h: number; pose: Pose | null; matrix: M4 | null; shown: boolean; alpha: number; blur: number }>()
+  private objects = new Map<string, { el: HTMLElement; w: number; h: number; matrix: M4 | null; shown: boolean; alpha: number }>()
   private queried = new Map<string, HTMLElement[]>()
   private flags = new Map<string, boolean>()
-  private texts = new Map<string, string>()
-  private light: Light | null = null
+  private words: Record<string, string> = {}
+  private ink: Ink
   private width = 0
   private height = 0
-  private ratio = 1
   private cam: Camera = { target: [0, 0, 0], yaw: 0, pitch: 0, zoom: 1 }
   private sway: [number, number] = [0, 0]
   private pointer: [number, number] = [0, 0]
   private placed = new Set<string>()
+  private tiltBase: [number, number] | null = null
+  private tiltAt = 0
+  private tiltHeard = false
+  private tiltWanted = false
+  /** 기기의 기울기(자이로)를 쓰는지. off: 쓰지 않는다(마우스 기기이거나 거절됨). new: 아직 알아보지 않았다.
+      probing: 알아보는 중. ask: 사람의 허락이 필요하다(iOS). 단추가 enableTilt()를 불러야 한다. on: 허락됐다. */
+  tilt: 'off' | 'new' | 'probing' | 'ask' | 'on' = 'off'
+  /** tilt가 바뀌면 부른다(단추를 보이고 숨기는 데 쓴다). */
+  onTilt: () => void = () => {}
+  /** 무대의 크기가 바뀌어 다시 쟀으면 부른다. 정지 화면(모션 끔)은 이때 다시 그려야 한다: 그러지 않으면 앞 크기의 배치로 남는다. */
+  onResize: () => void = () => {}
   layout: Layout = 'wide'
   fit = 1
   /** 화면에 보이는지. 보이지 않으면 그리지 않는다. */
   visible = false
-  /** 빛 레이어가 느려서 껐는지. */
-  dimmed = false
 
   constructor(
     public el: HTMLElement,
@@ -70,18 +82,16 @@ export class Stage {
     this.view = el.querySelector<HTMLElement>('.stage-view')!
     this.world = el.querySelector<HTMLElement>('.world')!
     for (const node of el.querySelectorAll<HTMLElement>('[data-obj]')) {
-      this.objects.set(node.dataset.obj!, { el: node, w: 0, h: 0, pose: null, matrix: null, shown: false, alpha: -1, blur: -1 })
+      this.objects.set(node.dataset.obj!, { el: node, w: 0, h: 0, matrix: null, shown: false, alpha: -1 })
     }
-    const canvas = el.querySelector<HTMLCanvasElement>('canvas.stage-light')
-    if (canvas) {
-      try {
-        this.light = new Light(canvas)
-        el.classList.add('has-light')
-      } catch {
-        this.light = null
-      }
-    }
-    new ResizeObserver(() => this.measure()).observe(el)
+    try {
+      this.words = JSON.parse(el.dataset.words || '{}')
+    } catch {}
+    this.ink = new Ink(el, this.view)
+    new ResizeObserver(() => {
+      this.measure()
+      this.onResize()
+    }).observe(el)
     this.measure()
     if (matchMedia('(hover: hover) and (pointer: fine)').matches) {
       addEventListener(
@@ -94,40 +104,123 @@ export class Stage {
         },
         { passive: true },
       )
+    } else if ('DeviceOrientationEvent' in window && matchMedia('(hover: none) and (pointer: coarse)').matches) {
+      // 손가락으로 쓰는 기기: 포인터 대신 기기의 기울기가 카메라를 아주 조금 돌린다.
+      // 센서는 무대가 움직이는 동안에만 듣는다(useTilt). 모션을 껐거나 무대가 안 보이면 듣지 않는다.
+      this.tilt = 'new'
+      screen.orientation?.addEventListener('change', () => this.levelTilt())
     }
   }
 
-  /** 무대와 물체의 크기를 다시 잰다. 글이 바뀌어 물체 크기가 달라졌을 때도 부른다. */
+  /** 기울기를 지금 쓸지 알린다. 무대가 보이고 움직이는 동안에만 true로 부른다(프레임마다 불러도 된다). 그때만 센서를 듣는다. */
+  useTilt(on: boolean) {
+    if (this.tilt === 'off') return
+    this.tiltWanted = on
+    if (this.tilt === 'on') return this.hearTilt(on)
+    if (!on || this.tilt !== 'new') return
+    const ask = (DeviceOrientationEvent as any).requestPermission
+    if (typeof ask !== 'function') return this.setTilt('on')
+    // 허락을 묻는 함수가 있는 브라우저다(iOS). 손짓 없이 한 번 불러 본다.
+    // 물을 필요가 없거나 이미 허락했으면 바로 켜진다. 브라우저가 안 된다고 답하면 쓰지 않는다.
+    // 손짓이 있어야 물을 수 있으면 거절로 끝난다. 그때는 무대의 단추가 enableTilt()를 부른다.
+    // 사람이 방금 무엇을 누른 참이면 알아보지 않는다: 그 손짓 덕에 허락 창이 느닷없이 뜬다. 다음 프레임에 다시 본다.
+    if ((navigator as any).userActivation?.isActive) return
+    this.tilt = 'probing'
+    Promise.resolve()
+      .then(() => ask.call(DeviceOrientationEvent))
+      .then(
+        (answer: string) => this.setTilt(answer === 'granted' ? 'on' : 'off'),
+        () => this.setTilt('ask'),
+      )
+  }
+
+  /** 기울기를 쓰게 허락을 받는다(iOS). 단추를 누른 그 손짓 안에서 불러야 한다. */
+  async enableTilt(): Promise<boolean> {
+    let allowed = false
+    try {
+      allowed = (await (DeviceOrientationEvent as any).requestPermission()) === 'granted'
+    } catch {}
+    this.setTilt(allowed ? 'on' : 'off')
+    return allowed
+  }
+
+  private setTilt(state: 'off' | 'ask' | 'on') {
+    this.tilt = state
+    this.hearTilt(state === 'on' && this.tiltWanted)
+    this.onTilt()
+  }
+
+  private levelTilt() {
+    this.tiltBase = null
+    if (this.tilt !== 'off') this.pointer = [0, 0]
+  }
+
+  private hearTilt(on: boolean) {
+    if (on === this.tiltHeard) return
+    this.tiltHeard = on
+    this.levelTilt()
+    if (on) addEventListener('deviceorientation', this.onOrientation, { passive: true })
+    else removeEventListener('deviceorientation', this.onOrientation)
+  }
+
+  private onOrientation = (event: DeviceOrientationEvent) => {
+    if (event.gamma == null || event.beta == null) return
+    // 화면이 돌아가 있으면 좌우와 앞뒤가 바뀐다
+    const angle = screen.orientation?.angle ?? 0
+    let x = event.gamma, y = event.beta
+    if (angle === 90) [x, y] = [event.beta, -event.gamma]
+    else if (angle === 270) [x, y] = [-event.beta, event.gamma]
+    else if (angle === 180) [x, y] = [-event.gamma, -event.beta]
+    const now = event.timeStamp || performance.now()
+    const dt = Math.min(0.25, Math.max(0, (now - this.tiltAt) / 1000))
+    this.tiltAt = now
+    // 누워서 보는 자세처럼 값이 끝에서 뒤집히는 곳에서는 쓰지 않고 기준을 새로 잡는다
+    if (Math.abs(x) > 75 || !this.tiltBase) {
+      this.tiltBase = [x, y]
+      this.pointer = [0, 0]
+      return
+    }
+    // 기준은 지금 든 자세 쪽으로 천천히 따라간다(약 1.4초). 자세를 바꿔 들어도 조금 뒤에는 다시 가운데다.
+    const follow = 1 - Math.exp(-dt / 1.4)
+    this.tiltBase[0] += (x - this.tiltBase[0]) * follow
+    this.tiltBase[1] += (y - this.tiltBase[1]) * follow
+    // 손떨림은 무시하고(1.5도), 그 너머 14도까지를 쓴다
+    const lean = (value: number) => Math.sign(value) * Math.min(1, Math.max(0, Math.abs(value) - 1.5) / 14)
+    this.pointer = [lean(x - this.tiltBase[0]), lean(y - this.tiltBase[1])]
+  }
+
+  /** 무대와 물체의 크기를 다시 잰다. */
   measure() {
     this.width = this.el.clientWidth
     this.height = this.el.clientHeight
     if (!this.width || !this.height) return
     // data-force-layout: 넓이와 상관없이 배치를 정한다(공유 그림을 뽑을 때 쓴다).
-    this.layout = (this.el.dataset.forceLayout as Layout) || (this.width < 560 ? 'compact' : 'wide')
-    this.el.dataset.layout = this.layout
+    // 넓고 높으면 wide, 넓고 웬만큼 높으면 low. 그보다 낮은데 옆으로 길면 row, 그 밖에는 위아래로 쌓는다(compact).
+    const w = this.width, h = this.height
+    this.layout = (this.el.dataset.forceLayout as Layout) || (w >= 980 && h >= 400 ? 'wide' : w >= 760 && h >= 280 && w >= h * 1.25 ? 'low' : w >= h * 1.9 ? 'row' : 'compact')
+    // 판의 모양(CSS)은 row와 compact가 같다
+    this.el.dataset.layout = this.layout === 'row' ? 'compact' : this.layout
+    this.el.toggleAttribute('data-row', this.layout === 'row')
     const [dw, dh] = this.design[this.layout]
-    // 큰 화면에서도 물체가 제 크기의 1.15배를 넘지 않게 한다(글자가 흐려지고 무대가 넘친다).
-    this.fit = Math.min(this.width / dw, this.height / dh, Number(this.el.dataset.maxFit) || 1.15)
+    // 큰 화면에서도 물체가 제 크기의 1.3배를 넘지 않게 한다(글자가 흐려지고 무대가 넘친다).
+    this.fit = Math.min(this.width / dw, this.height / dh, Number(this.el.dataset.maxFit) || 1.3)
     for (const item of this.objects.values()) {
       item.w = item.el.offsetWidth
       item.h = item.el.offsetHeight
     }
-    this.ratio = Math.min(devicePixelRatio || 1, this.dimmed ? 1 : 2)
-    this.light?.resize(this.width, this.height, this.ratio)
+    this.ink.resize(this.width, this.height)
   }
 
-  /** 한 프레임을 그린다. time은 장면의 시각(초), progress는 스크롤 진행도, clock은 멈추지 않는 시계다. */
-  draw(time: number, progress: number, moving: boolean, clock = time) {
+  /** 한 프레임을 그린다. clock은 장면들의 시각과 켜짐, progress는 장면의 진행도(0..3)다. */
+  draw(clock: { times: readonly number[]; live: readonly number[]; now: number; intro: number }, progress: number, moving: boolean) {
     if (!this.width || !this.height) return
     const focal = this.height * FOCAL
     this.placed.clear()
-    const beams: Beam[] = []
-    const packets: Packet[] = []
-    const glows: Glow[] = []
+    this.ink.begin()
     const frame: Frame = {
-      time,
-      clock,
+      ...clock,
       layout: this.layout,
+      room: { w: this.width / this.fit, h: this.height / this.fit },
       moving,
       camera: camera => void (this.cam = camera),
       place: (name, pose) => this.place(name, pose),
@@ -140,13 +233,11 @@ export class Stage {
         if (!item || !item.matrix) return [0, 0, 0]
         return transform(item.matrix, [(x * item.w) / 2, (y * item.h) / 2, out])
       },
-      beam: beam => void beams.push(beam),
-      packet: packet => void packets.push(packet),
-      glow: glow => void glows.push(glow),
+      cable: cable => this.ink.cable(cable),
+      capsule: capsule => this.ink.capsule(capsule),
+      tag: tag => this.ink.tag(tag),
+      word: key => this.words[key] ?? key,
       set: (selector, name, on) => this.flag(selector, name, on),
-      text: (selector, value) => this.write(selector, value),
-      css: (selector, property, value) => this.style(selector, property, value),
-      light: this.hasLight,
     }
     this.scene(frame, progress)
     // 놓이지 않은 물체는 감춘다
@@ -159,18 +250,19 @@ export class Stage {
       item.matrix = null
     }
 
-    // 카메라. 포인터를 따라 아주 조금 돌고(넓은 화면), 가만히 있어도 숨 쉬듯 조금 흔들린다.
+    // 카메라. 포인터를 따라 아주 조금 돈다(마우스가 있는 화면만). 포인터가 멈추면 카메라도 멈춘다.
+    // 가만히 있을 때 흔들지 않는다: 기울어진 작은 글자가 매 프레임 다시 그려지며 떨리기 때문이다.
     const cam = this.cam
     if (moving) {
-      const k = 1 - Math.exp(-0.08)
-      this.sway[0] += (this.pointer[0] - this.sway[0]) * k
-      this.sway[1] += (this.pointer[1] - this.sway[1]) * k
-    } else {
-      this.sway = [0, 0]
-    }
-    const drift = moving ? 1 : 0
-    const yaw = cam.yaw + this.sway[0] * 0.05 + Math.sin(clock * 0.23) * 0.018 * drift
-    const pitch = cam.pitch + this.sway[1] * 0.03 + Math.sin(clock * 0.31 + 1.3) * 0.01 * drift
+      this.sway[0] += (this.pointer[0] - this.sway[0]) * 0.07
+      this.sway[1] += (this.pointer[1] - this.sway[1]) * 0.07
+      if (Math.abs(this.pointer[0] - this.sway[0]) < 0.002) this.sway[0] = this.pointer[0]
+      if (Math.abs(this.pointer[1] - this.sway[1]) < 0.002) this.sway[1] = this.pointer[1]
+    } else this.sway = [0, 0]
+    // 포인터로는 좌우 약 2.6도, 기울기로는 약 2.2도까지 돈다. 작은 화면의 작은 글자가 출렁이지 않을 만큼이다.
+    const reach = this.tilt === 'on' ? 0.85 : 1
+    const yaw = cam.yaw + this.sway[0] * 0.045 * reach
+    const pitch = cam.pitch + this.sway[1] * 0.022 * reach
     const distance = focal / (this.fit * cam.zoom)
     const eye: V3 = [cam.target[0] + Math.sin(yaw) * Math.cos(pitch) * distance, cam.target[1] + Math.sin(pitch) * distance, cam.target[2] + Math.cos(yaw) * Math.cos(pitch) * distance]
     const view = lookAt(eye, cam.target)
@@ -183,13 +275,8 @@ export class Stage {
     this.view.style.perspective = focal.toFixed(2) + 'px'
     this.world.style.transform = 'translateZ(' + focal.toFixed(2) + 'px) ' + css(flipped)
 
-    if (this.light && !this.dimmed) {
-      const proj = perspective((2 * focal) / this.height, this.width / this.height, focal * 0.05, focal * 12)
-      for (const beam of beams) this.light.beam(beam)
-      for (const packet of packets) this.light.packet(packet)
-      for (const glow of glows) this.light.glow(glow)
-      this.light.render(view, proj, multiply(proj, view), clock, focal, this.ratio)
-    }
+    const proj = perspective((2 * focal) / this.height, this.width / this.height, focal * 0.05, focal * 12)
+    this.ink.render(multiply(proj, view), focal)
   }
 
   private place(name: string, pose: Pose) {
@@ -221,49 +308,17 @@ export class Stage {
       item.el.style.setProperty('--o', alpha.toFixed(3))
       item.alpha = alpha
     }
-    const blur = Math.round((pose.blur ?? 0) * 2) / 2
-    if (blur !== item.blur) {
-      item.el.style.setProperty('--blur', blur + 'px')
-      item.blur = blur
-    }
-  }
-
-  private nodes(selector: string): HTMLElement[] {
-    let found = this.queried.get(selector)
-    if (!found) {
-      found = [...this.el.querySelectorAll<HTMLElement>(selector)]
-      this.queried.set(selector, found)
-    }
-    return found
   }
 
   private flag(selector: string, name: string, on: boolean) {
     const key = selector + '|' + name
     if (this.flags.get(key) === on) return
     this.flags.set(key, on)
-    for (const node of this.nodes(selector)) node.classList.toggle(name, on)
-  }
-
-  private write(selector: string, value: string) {
-    if (this.texts.get(selector) === value) return
-    this.texts.set(selector, value)
-    for (const node of this.nodes(selector)) node.textContent = value
-  }
-
-  private style(selector: string, property: string, value: string) {
-    const key = selector + '|' + property
-    if (this.texts.get(key) === value) return
-    this.texts.set(key, value)
-    for (const node of this.nodes(selector)) node.style.setProperty(property, value)
-  }
-
-  /** 빛 레이어를 끈다(느린 기기). DOM 세계는 그대로 있다. */
-  dim() {
-    this.dimmed = true
-    this.el.classList.remove('has-light')
-    this.el.classList.add('no-light')
-  }
-  get hasLight() {
-    return !!this.light && !this.dimmed
+    let found = this.queried.get(selector)
+    if (!found) {
+      found = [...this.el.querySelectorAll<HTMLElement>(selector)]
+      this.queried.set(selector, found)
+    }
+    for (const node of found) node.classList.toggle(name, on)
   }
 }

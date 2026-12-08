@@ -71,11 +71,13 @@ function fontsFor(text: string, base: string) {
   return need.map(face => `@font-face{font-family:"Pretendard Variable";font-style:normal;font-display:swap;font-weight:45 920;src:url(${base}assets/fonts/${face.file}) format("woff2-variations");unicode-range:${face.range}}`).join('')
 }
 
-// 4) 데모의 어두운 사본. 소개 페이지가 어두워서, 그 안에 넣는 미리보기도 늘 어둡게 둔다.
+// 4) 데모의 사본 둘. 소개 페이지에 넣는 미리보기는 운영체제가 아니라 이 페이지의 밝음/어두움을 따라야 한다.
+//    그래서 늘 어두운 사본(embed.html)과 늘 밝은 사본(embed-light.html)을 만들어 두고, 페이지가 골라서 넣는다.
 if (existsSync(out('demo/index.html'))) {
   const demo = readFileSync(out('demo/index.html'), 'utf8')
   if (!demo.includes('(prefers-color-scheme: dark)')) throw new Error('the demo page no longer has a dark scheme query')
   writeFileSync(out('demo/embed.html'), demo.replaceAll('(prefers-color-scheme: dark)', 'all').replace('content="light dark"', 'content="dark"'))
+  writeFileSync(out('demo/embed-light.html'), demo.replaceAll('(prefers-color-scheme: dark)', 'not all').replace('content="light dark"', 'content="light"'))
 } else console.warn('demo/index.html is missing: make it from the product repository (bun scripts/demo-static.ts)')
 
 // 5) 페이지

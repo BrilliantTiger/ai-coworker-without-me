@@ -1,236 +1,95 @@
-// 두 무대의 대본. 시간(초)과 스크롤 진행도를 받아 물체의 자리, 빛, 물체 안의 글 상태를 정한다.
+// 무대의 대본. 무대는 하나고 장면은 넷이다: ① 직접 묻고 답함 → ② 여럿 → ③ 양 끝 암호화와 비밀값 차단 → ④ 사람 결정과 합의문.
+// progress(0..3)가 카메라와 판의 자리를 정하고, 장면마다의 시각(times)이 그 장면 안의 일을 정한다.
 // 모두 시간의 함수라서 어느 시각이든 바로 그릴 수 있다(모션을 끄면 장면마다 고른 한 시각을 그린다).
-// 움직임의 말은 제품의 대화 화면과 같다: 글이 오가면 선을 따라 빛이 건너가고, 닿은 쪽에 고리가 한 번 퍼지고,
-// 기다리는 선은 답할 쪽으로 점선이 천천히 흐른다.
+// 물체는 터미널 판 둘(나, 동료)과 작은 판 셋, 주황 케이블이다. 글이 가면 케이블을 타고 캡슐 하나가 건너간다.
+// 한 번에 움직이는 꼬리표는 하나뿐이다.
+// 배치는 넷이다. wide · low: 두 판이 좌우로 마주 본다. row: 작은 판 둘이 좌우로 마주 본다(눕힌 휴대폰).
+// compact: 작은 판 둘을 위아래로 쌓는다(세운 휴대폰). 이때만 케이블이 세로다.
+import type { Curve } from './ink'
 import { bezier, clamp, easeInOut, easeOut, lerp, mix3, smooth, win, type V3 } from './math'
-import type { Frame, Pose, Scene } from './stage'
+import type { Camera, Frame, Layout, Pose, Scene } from './stage'
 
-const ASK: V3 = [0.557, 0.667, 1.0]
-const ANSWER: V3 = [0.435, 0.831, 0.608]
-const DECIDE: V3 = [0.91, 0.72, 0.353]
-const AGREE: V3 = [0.725, 0.635, 1.0]
-const WARN: V3 = [1.0, 0.5, 0.46]
-const LINE: V3 = [0.5, 0.56, 0.92]
-const GREY: V3 = [0.72, 0.75, 0.82]
 const FLAT = -Math.PI / 2
 
-type Path = { p0: V3; p1: V3; p2: V3 }
-/** 두 점을 잇는 휜 길. lift는 가운데를 들어 올리는 만큼. */
-const arc = (a: V3, b: V3, lift: V3 = [0, 0, 0]): Path => ({ p0: a, p1: [(a[0] + b[0]) / 2 + lift[0], (a[1] + b[1]) / 2 + lift[1], (a[2] + b[2]) / 2 + lift[2]], p2: b })
-const reverse = (path: Path): Path => ({ p0: path.p2, p1: path.p1, p2: path.p0 })
+export const SHOW = {
+  /** 장면마다 한 바퀴의 길이(초). */
+  loops: [8, 10, 11, 13],
+  /** 모션을 껐을 때 그리는 시각. 캡슐이 떠 있지 않은 때를 골랐다. */
+  stills: [6.2, 8.4, 7.6, 10],
+}
 
-/** 빛 패킷 하나가 길을 건너간다. 닿으면 꼬리가 머리를 따라잡으며 사라진다. */
-function fly(f: Frame, path: Path, t: number, start: number, duration: number, color: V3, power = 1, cipher = 0, stop = 1) {
+/** 두 점을 잇는 휜 길. lift는 가운데를 옮기는 만큼. */
+const arc = (a: V3, b: V3, lift: V3 = [0, 0, 0]): Curve => ({ p0: a, p1: [(a[0] + b[0]) / 2 + lift[0], (a[1] + b[1]) / 2 + lift[1], (a[2] + b[2]) / 2 + lift[2]], p2: b })
+const reverse = (curve: Curve): Curve => ({ p0: curve.p2, p1: curve.p1, p2: curve.p0 })
+const during = (t: number, from: number, length = 0.6) => t >= from && t < from + length
+
+type Kind = 'plain' | 'cipher' | 'warn'
+/** 꼬리표를 놓는 자리. 케이블이 가로면 캡슐 위에 놓고, 세로면(위아래로 쌓은 배치) 캡슐 오른쪽에 놓는다. */
+const beside = (f: Frame) => (f.layout === 'compact' ? ({ side: 'right', dx: 13 } as const) : {})
+/** 캡슐 하나가 길을 건너간다. 양 끝에서는 흐려진다(판 가장자리에서 툭 튀어나오지 않게). label을 주면 꼬리표가 따라간다. */
+function fly(f: Frame, curve: Curve, t: number, start: number, duration: number, power = 1, label = '', kind: Kind = 'plain') {
   const u = (t - start) / duration
-  if (u <= 0 || u >= 1.3 || power <= 0.01) return
-  const head = easeInOut(Math.min(u, 1)) * stop
-  const fade = u > 1 ? 1 - (u - 1) / 0.3 : Math.min(1, u * 8)
-  const tail = Math.max(0.02, (u > 1 ? 0.42 * (1 - (u - 1) / 0.3) : Math.min(0.42, head)) * (stop < 1 ? 0.6 : 1))
-  f.packet({ ...path, color, alpha: power * fade, head, tail, cipher, width: 19 })
-  let glow = color
-  if (cipher > 0) glow = mix3(color, GREY, smooth(0.5 - cipher, 0.5 - cipher * 0.7, head) * smooth(0.5 + cipher, 0.5 + cipher * 0.7, head))
-  f.glow({ pos: bezier(path.p0, path.p1, path.p2, head), size: 22, color: glow, alpha: 0.8 * power * fade })
-}
-
-/** 닿은 자리가 한 번 환해진다. 고리는 창의 테두리(DOM)에서 퍼진다. */
-function ripple(f: Frame, at: V3, t: number, start: number, color: V3, power = 1) {
-  const u = (t - start) / 0.7
   if (u <= 0 || u >= 1 || power <= 0.01) return
-  f.glow({ pos: at, size: 26 + 26 * easeOut(u), color, alpha: (1 - u) * (1 - u) * 0.55 * power })
+  const head = easeInOut(u)
+  const alpha = power * clamp(Math.min(u / 0.08, (1 - u) / 0.08))
+  f.capsule({ ...curve, head, tail: 0.12, alpha, kind })
+  if (label) f.tag({ at: bezier(curve.p0, curve.p1, curve.p2, Math.max(0, head - 0.06)), text: label, alpha, kind, ...beside(f) })
 }
 
-/** 물체의 상태 줄 가운데 하나만 켠다. */
-function status(f: Frame, name: string, keys: readonly string[], now: string) {
-  for (const key of keys) f.set(`[data-obj="${name}"] [data-st="${key}"]`, 'on', key === now)
+/** 판 안의 줄을 켜고 끈다. on에 없는 줄은 끈다. */
+function lines(f: Frame, name: string, keys: readonly string[], on: Record<string, boolean>) {
+  for (const key of keys) f.set(`[data-obj="${name}"] [data-ln="${key}"]`, 'on', !!on[key])
 }
-const during = (t: number, from: number, length = 0.8) => t >= from && t < from + length
+const ME = ['d-prompt', 'd-sent', 'd-got', 'g-prompt', 'g-sent', 'g-some', 'g-all', 'e-sent', 'e-draft', 'e-blocked', 'h-ask', 'h-decided', 'h-saved'] as const
+const PEER = ['idle', 'd-got', 'd-sent', 'g-got', 'g-sent', 'e-got', 'h-wait', 'h-decided', 'h-saved'] as const
+const MINI = ['read', 'done'] as const
+const CIPHERS = ['9f3a c17e 04bd', '6b0d 2e91 f7a4', 'c44f 80a3 5d1b']
 
-function floor(f: Frame, y: number, shades: [string, V3, number][]) {
-  f.place('floor', { pos: [0, y, -20], pitch: FLAT })
-  for (const [name, at, alpha] of shades) f.place(name, { pos: [at[0], y + 1, at[2]], pitch: FLAT, alpha })
-}
+type Chapter = { camera: Camera; cast: Record<string, Pose> }
+const NAMES = ['m1', 'm2', 'm3', 'me', 'peer'] as const
 
-/** 빛 레이어가 없을 때 두 점 사이에 놓는 CSS 선. */
-function wire(f: Frame, a: V3, b: V3, show: boolean) {
-  if (!show) return
-  const dx = b[0] - a[0], dy = b[1] - a[1]
-  f.css('[data-obj="wire"]', '--len', Math.hypot(dx, dy).toFixed(1) + 'px')
-  f.place('wire', { pos: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2], roll: Math.atan2(dy, dx) })
-}
-
-// ───── 첫 화면: 질문 → 답 → 사람 결정 → 합의문 ─────
-export const HERO = {
-  loop: 12.5,
-  /** 박자가 시작하는 시각. */
-  beats: [0, 3.3, 5.6, 9.25],
-  /** 박자를 눌러 멈췄을 때 보여 주는 시각. */
-  holds: [2.7, 5.1, 7.65, 11.2],
-  /** 모션을 껐을 때 그리는 시각. */
-  still: 7.65,
-}
-const ME_HERO = ['prompt', 'idle', 'sent', 'got', 'ask', 'decided', 'saved'] as const
-const PEER_HERO = ['idle', 'got', 'sent', 'wait', 'decided', 'saved'] as const
-
-export const hero: Scene = (f, away) => {
-  const t = f.time
-  const wide = f.layout === 'wide'
-  const bob = (phase: number) => (f.moving ? Math.sin(f.clock * 0.9 + phase) * 2.5 : 0)
-  const deciding = win(t, 5.6, 8.4, 0.45)
-  // 카메라는 이야기를 따라 조금만 움직인다: 결정 카드가 뜨면 위를, 합의문이 놓이면 아래를 본다.
-  const docs = smooth(9.9, 10.4, t) * (1 - smooth(12.0, 12.45, t))
-  // 첫 화면을 내려 보내는 동안(away 0→1)에는 카메라가 위로 올라가며 내려다본다. 무대가 평면이 아니라는 것이 여기서 드러난다.
-  const lift = f.moving ? away : 0
-  f.camera(
-    wide
-      ? { target: [0, -6 + deciding * 62 - docs * 34, 0], yaw: -0.02 + deciding * 0.05 - lift * 0.1, pitch: 0.08 + lift * 0.34, zoom: 1.05 - lift * 0.1 }
-      : { target: [0, 2, 0], yaw: -lift * 0.08, pitch: 0.06 + lift * 0.3, zoom: 1 - lift * 0.08 },
-  )
-
-  const me: Pose = wide ? { pos: [-198, 4 + bob(0), 0], yaw: 0.3 } : { pos: [-58, 62 + bob(0), 20], yaw: 0.13, alpha: 1 - deciding * 0.45 }
-  const peer: Pose = wide ? { pos: [198, 4 + bob(2.1), 0], yaw: -0.3 } : { pos: [58, -58 + bob(2.1), -30], yaw: -0.13, alpha: 1 - deciding * 0.45 }
-  f.place('me', me)
-  f.place('peer', peer)
-  floor(f, wide ? -178 : -150, [
-    ['shade-me', me.pos, 0.9],
-    ['shade-peer', peer.pos, 0.9],
-  ])
-
-  // 글 상태
-  const life = t < 12.1
-  f.set('[data-obj="me"] [data-pr="ask"]', 'on', true)
-  status(f, 'me', ME_HERO, !life ? 'saved' : t < 0.9 ? (wide ? 'idle' : 'prompt') : t < 4.3 ? 'sent' : t < 5.6 ? 'got' : t < 7.9 ? 'ask' : t < 10.2 ? 'decided' : 'saved')
-  status(f, 'peer', PEER_HERO, t < 1.9 ? 'idle' : t < 3.3 ? 'got' : t < 5.6 ? 'sent' : t < 9.0 ? 'wait' : t < 10.2 ? 'decided' : 'saved')
-  f.set('[data-obj="peer"]', 'hit-ask', during(t, 1.9))
-  f.set('[data-obj="me"]', 'hit-answer', during(t, 4.3))
-  f.set('[data-obj="peer"]', 'hit-decide', during(t, 9.0))
-  f.set('[data-obj="peer"]', 'hit-agree', during(t, 10.05))
-  f.set('[data-obj="me"]', 'hit-agree', during(t, 10.05))
-
-  // 광선과 패킷
-  const a = wide ? f.point('me', 1, 0.08) : f.point('me', 1, -0.1)
-  const b = wide ? f.point('peer', -1, 0.08) : f.point('peer', 0.1, 1)
-  const path: Path = wide ? arc(a, b, [0, 30, 30]) : { p0: a, p1: [b[0] + 6, a[1] + 4, (a[2] + b[2]) / 2 + 26], p2: b }
-  const waitingPeer = t >= 1.9 && t < 3.3
-  const waitingMe = t >= 5.6 && t < 8.0
-  // 좁은 무대에서는 결정 카드가 광선 위에 온다. 그동안 광선을 낮춘다.
-  f.beam({ ...path, color: LINE, alpha: 0.55 * (wide ? 1 : 1 - deciding * 0.9), dashes: waitingPeer || waitingMe ? 9 : 0, flow: waitingPeer ? 0.55 : -0.55 })
-  wire(f, a, b, !f.light)
-  fly(f, path, t, 0.9, 1.0, ASK)
-  ripple(f, b, t, 1.9, ASK)
-  fly(f, reverse(path), t, 3.3, 1.0, ANSWER)
-  ripple(f, a, t, 4.3, ANSWER)
-  fly(f, path, t, 8.0, 1.0, DECIDE)
-  ripple(f, b, t, 9.0, DECIDE)
-  fly(f, path, t, 9.25, 0.8, AGREE)
-  ripple(f, b, t, 10.05, AGREE)
-
-  // 결정 카드: 내 창 위로 떠오르고, ①이 골라지면 내려간다
-  const rise = easeOut((t - 5.6) / 0.6)
-  const sink = smooth(7.9, 8.4, t)
-  f.place('decide', {
-    pos: wide ? [lerp(-190, -136, rise), lerp(100, 170, rise) - sink * 26, lerp(40, 120, rise)] : [lerp(-30, 4, rise), lerp(40, 8, rise) - sink * 14, lerp(60, 130, rise)],
-    yaw: wide ? 0.16 : 0.04,
-    pitch: -0.04,
-    scale: lerp(0.86, 1, rise),
-    alpha: deciding,
-  })
-  f.set('[data-obj="decide"] [data-opt="1"]', 'pick', t >= 7.4 && t < 8.6)
-
-  // 합의문: 두 창 아래에 하나씩 내려앉는다
-  const drop = (1 - easeOut((t - 9.9) / 0.6)) * 14
-  if (wide) {
-    f.place('doc-me', { pos: [-176, -104 + drop, 46], yaw: 0.16, alpha: docs })
-    f.place('doc-peer', { pos: [176, -104 + drop, 46], yaw: -0.16, alpha: docs })
-  } else {
-    f.place('doc-me', { pos: [-86, 8 + drop, 50], yaw: 0.13, alpha: docs })
-    f.place('doc-peer', { pos: [86, -112 + drop, 0], yaw: -0.13, alpha: docs })
-  }
-}
-
-// ───── 원리: 그룹 → 양 끝 암호화 → 결정과 합의문 ─────
-export const STORY = {
-  loops: [9.5, 11, 13],
-  stills: [6.4, 8.2, 9.6],
-}
-const ME_STORY = ['idle', 'g-prompt', 'g-sent', 'g-some', 'g-all', 'e-sent', 'e-draft', 'e-blocked', 'd-ask', 'd-decided', 'd-saved'] as const
-const PEER_STORY = ['idle', 'read', 'done', 'e-got', 'd-wait', 'd-decided', 'd-saved'] as const
-const MINI = ['idle', 'read', 'done'] as const
-const CIPHERS = ['9f3a c17e 04bd e2a8 51c0', '6b0d 2e91 f7a4 138c d05e', 'c44f 80a3 5d1b e96c 27f8']
-
-type Cast = Record<string, Pose>
-type Chapter = { camera: { target: V3; yaw: number; pitch: number; zoom: number }; cast: Cast; floor: number }
-
-function chapters(wide: boolean): Chapter[] {
-  if (wide)
+/** 장면마다 카메라와 판의 자리. 판의 크기는 CSS가 정하고(배치마다 다르다), 자리는 그 크기에서 셈한다.
+    sw, sh: 터미널 판의 크기. mh: 작은 판의 높이. roomH: 무대의 높이(세계 px). */
+function chapters(layout: Layout, sw: number, sh: number, mh: number, roomH: number): Chapter[] {
+  if (layout === 'compact') {
+    // 좁은 무대: 두 판을 위아래로 엇갈려 쌓는다. 케이블은 세로로 내려간다.
+    // 무대가 높으면(긴 휴대폰) 그만큼 두 판을 벌려 케이블을 길게 둔다.
+    const dy = clamp((roomH - sh) / 2 - 12, sh / 2 + 34, sh / 2 + 92)
+    // ② 여럿: 작은 판 셋 · 나 · 동료를 세 층으로 쌓는다. 무대가 낮으면 카메라를 조금 물리고, 높으면 층 사이를 벌린다.
+    // 작은 판은 뒤로 물리지 않는다: 그만큼 글자가 작아져서 읽히지 않는다.
+    const tier = mh + 12
+    const zoom = clamp(roomH / (2 * sh + tier + 108), 0.86, 1)
+    const gap = clamp((roomH / zoom - 2 * sh - tier - 16) / 2, 22, 64)
+    const meY = (sh - tier) / 2
+    const miniY = meY + sh / 2 + gap + tier / 2
+    const mx = 112
+    const minis = { m1: { pos: [-mx, miniY - 6, 0] as V3, yaw: 0.05 }, m2: { pos: [0, miniY + 6, -24] as V3 }, m3: { pos: [mx, miniY - 6, 0] as V3, yaw: -0.05 } }
+    const gone = (x: number): Pose => ({ pos: [x, miniY + 44, -260], alpha: 0 })
+    const away = { m1: gone(-mx), m2: gone(0), m3: gone(mx) }
     return [
-      {
-        camera: { target: [0, 6, -30], yaw: 0, pitch: 0.17, zoom: 0.9 },
-        floor: -206,
-        cast: {
-          me: { pos: [-196, -84, 110], yaw: 0.3 },
-          peer: { pos: [196, -84, 110], yaw: -0.3 },
-          m1: { pos: [-196, 100, -130], yaw: 0.2 },
-          m2: { pos: [0, 162, -240], yaw: 0 },
-          m3: { pos: [196, 100, -130], yaw: -0.2 },
-        },
-      },
-      {
-        camera: { target: [0, 8, 0], yaw: -0.07, pitch: 0.05, zoom: 1 },
-        floor: -170,
-        cast: {
-          me: { pos: [-232, 8, 0], yaw: 0.4 },
-          peer: { pos: [232, 8, 0], yaw: -0.4 },
-          m1: { pos: [-300, 190, -330], yaw: 0.2, alpha: 0 },
-          m2: { pos: [0, 250, -420], yaw: 0, alpha: 0 },
-          m3: { pos: [300, 190, -330], yaw: -0.2, alpha: 0 },
-        },
-      },
-      {
-        camera: { target: [0, 14, 0], yaw: 0.03, pitch: 0.09, zoom: 0.97 },
-        floor: -214,
-        cast: {
-          me: { pos: [-226, -110, -30], yaw: 0.34 },
-          peer: { pos: [226, -110, -30], yaw: -0.34 },
-          m1: { pos: [-300, 190, -330], yaw: 0.2, alpha: 0 },
-          m2: { pos: [0, 250, -420], yaw: 0, alpha: 0 },
-          m3: { pos: [300, 190, -330], yaw: -0.2, alpha: 0 },
-        },
-      },
+      { camera: { target: [0, 0, 0], yaw: 0, pitch: 0.05, zoom: 1 }, cast: { me: { pos: [-44, dy, 0], yaw: 0.07 }, peer: { pos: [44, -dy, 0], yaw: -0.07 }, ...away } },
+      { camera: { target: [0, 0, 0], yaw: 0, pitch: 0.06, zoom }, cast: { me: { pos: [-40, meY, 0], yaw: 0.06 }, peer: { pos: [40, meY - sh - gap, 0], yaw: -0.06 }, ...minis } },
+      { camera: { target: [-6, 6, 0], yaw: -0.03, pitch: 0.05, zoom: 1.02 }, cast: { me: { pos: [-44, dy, 0], yaw: 0.08 }, peer: { pos: [44, -dy, 0], yaw: -0.07 }, ...away } },
+      { camera: { target: [0, 0, 0], yaw: 0.02, pitch: 0.06, zoom: 0.94 }, cast: { me: { pos: [-44, dy + 26, -50], yaw: 0.07 }, peer: { pos: [44, -dy - 26, -50], yaw: -0.07 }, ...away } },
     ]
+  }
+  // 두 판이 좌우로 마주 본다. 크기는 판 너비(400, 300, 292)에 맞춰 줄인다.
+  const k = sw / 400
+  const dx = sw / 2 + (layout === 'wide' ? 125 : layout === 'low' ? 92 : 58)
+  // 눕힌 휴대폰(row)은 무대가 아주 낮다. 카메라를 덜 내려 본다.
+  const look = layout === 'row' ? -22 : -40
+  // ② 작은 판 셋은 두 판의 위쪽에 놓는다. 가운데 것이 조금 더 높고 멀다.
+  const lift = -58 * k + sh / 2 + 34 * k + mh / 2
+  const m1: Pose = { pos: [-dx * 0.86, lift, -70 * k], yaw: 0.08 }
+  const m2: Pose = { pos: [0, lift + 34 * k, -130 * k] }
+  const m3: Pose = { pos: [dx * 0.86, lift, -70 * k], yaw: -0.08 }
+  const gone = (pose: Pose): Pose => ({ pos: [pose.pos[0], pose.pos[1] + 50 * k, pose.pos[2] - 220 * k], yaw: pose.yaw, alpha: 0 })
+  const away = { m1: gone(m1), m2: gone(m2), m3: gone(m3) }
   return [
-    {
-      camera: { target: [0, 4, -20], yaw: 0, pitch: 0.15, zoom: 0.98 },
-      floor: -150,
-      cast: {
-        me: { pos: [-97, -84, 60], yaw: 0.18, scale: 0.9 },
-        peer: { pos: [97, -84, 60], yaw: -0.18, scale: 0.9 },
-        m1: { pos: [-118, 34, -90], yaw: 0.16 },
-        m2: { pos: [0, 94, -170], yaw: 0 },
-        m3: { pos: [118, 34, -90], yaw: -0.16 },
-      },
-    },
-    {
-      camera: { target: [0, 0, 0], yaw: -0.04, pitch: 0.05, zoom: 1 },
-      floor: -150,
-      cast: {
-        me: { pos: [-84, 84, 0], yaw: 0.14 },
-        peer: { pos: [84, -86, 0], yaw: -0.14 },
-        m1: { pos: [-150, 120, -260], yaw: 0.16, alpha: 0 },
-        m2: { pos: [0, 170, -320], yaw: 0, alpha: 0 },
-        m3: { pos: [150, 120, -260], yaw: -0.16, alpha: 0 },
-      },
-    },
-    {
-      camera: { target: [0, 0, 0], yaw: 0.02, pitch: 0.07, zoom: 1 },
-      floor: -152,
-      cast: {
-        me: { pos: [-96, -98, -20], yaw: 0.16 },
-        peer: { pos: [96, -98, -20], yaw: -0.16 },
-        m1: { pos: [-150, 120, -260], yaw: 0.16, alpha: 0 },
-        m2: { pos: [0, 170, -320], yaw: 0, alpha: 0 },
-        m3: { pos: [150, 120, -260], yaw: -0.16, alpha: 0 },
-      },
-    },
+    { camera: { target: [0, look * k, 0], yaw: 0, pitch: 0.09, zoom: 1 }, cast: { me: { pos: [-dx, 0, 0], yaw: 0.15 }, peer: { pos: [dx, 0, 0], yaw: -0.15 }, ...away } },
+    { camera: { target: [0, 26 * k, -20 * k], yaw: 0, pitch: 0.13, zoom: 0.88 }, cast: { me: { pos: [-dx, -58 * k, 60 * k], yaw: 0.15 }, peer: { pos: [dx, -58 * k, 60 * k], yaw: -0.15 }, m1, m2, m3 } },
+    { camera: { target: [-dx * 0.12, -2 * k, 0], yaw: -0.04, pitch: 0.07, zoom: 1.04 }, cast: { me: { pos: [-dx, 0, 0], yaw: 0.17 }, peer: { pos: [dx, 0, 0], yaw: -0.15 }, ...away } },
+    { camera: { target: [0, 4 * k, 0], yaw: 0.02, pitch: 0.09, zoom: 0.97 }, cast: { me: { pos: [-dx - 14 * k, -6 * k, -30 * k], yaw: 0.16 }, peer: { pos: [dx + 14 * k, -6 * k, -30 * k], yaw: -0.16 }, ...away } },
   ]
 }
 
@@ -242,19 +101,27 @@ const blend = (a: Pose, b: Pose, s: number): Pose => ({
   alpha: lerp(a.alpha ?? 1, b.alpha ?? 1, s),
 })
 
-export const story: Scene = (f, progress) => {
-  const wide = f.layout === 'wide'
-  const all = chapters(wide)
-  const p = clamp(progress, 0, 2)
-  const index = Math.min(1, Math.floor(p))
-  const s = smooth(0.18, 0.82, p - index)
+export const show: Scene = (f, progress) => {
+  // stacked: 두 판을 위아래로 쌓은 배치. small: 판이 작은 배치(쌓은 것과 눕힌 것). 질문 창과 합의문이 두 판을 덮는다.
+  const stacked = f.layout === 'compact'
+  const row = f.layout === 'row'
+  const small = stacked || row
+  const { w: sw, h: sh } = f.size('me')
+  const k = stacked ? 1 : (sw || 400) / 400
+  const all = chapters(f.layout, sw || 400, sh || 190, f.size('m1').h || 50, f.room.h)
+  const p = clamp(progress, 0, 3)
+  const index = Math.min(2, Math.floor(p))
+  const s = smooth(0.16, 0.84, p - index)
   const from = all[index], to = all[index + 1]
-  // 장마다의 세기. 그 장에만 있는 것(카드, 패킷)은 이 값으로 나타나고 사라진다.
-  const w = [0, 1, 2].map(i => 1 - smooth(0.22, 0.6, Math.abs(p - i)))
-  const now = w.indexOf(Math.max(...w))
-  // 모션을 껐으면 지금 장은 받은 시각(정지 화면의 시각)을, 다른 장은 제 정지 시각을 쓴다.
-  const time = (i: number) => (f.moving ? f.time % STORY.loops[i] : i === now ? f.time : STORY.stills[i])
-  const bob = (phase: number) => (f.moving ? Math.sin(f.time * 0.9 + phase) * 2.5 : 0)
+  // 장면마다의 세기. 그 장면에만 있는 것(질문 창, 합의문, 캡슐)은 이 값으로 나타나고 사라진다.
+  // 카메라가 그 장면에 얼마나 와 있는지(스크롤)와 그 장면이 켜져 있는지(시간)를 곱한다.
+  const w = [0, 1, 2, 3].map(i => (1 - smooth(0.2, 0.62, Math.abs(p - i))) * f.live[i])
+  const now = f.now
+  const [t0, t1, t2, t3] = f.times
+  // 무대가 처음 나타날 때: 판이 아래에서 올라오고, 그다음 케이블이 자란다
+  const rise = easeOut(f.intro / 0.7)
+  const rise2 = easeOut((f.intro - 0.12) / 0.7)
+  const grown = easeInOut((f.intro - 0.45) / 0.55)
 
   f.camera({
     target: mix3(from.camera.target, to.camera.target, s),
@@ -262,147 +129,170 @@ export const story: Scene = (f, progress) => {
     pitch: lerp(from.camera.pitch, to.camera.pitch, s),
     zoom: lerp(from.camera.zoom, to.camera.zoom, s),
   })
-  const cast: Cast = {}
-  let phase = 0
-  for (const name of ['me', 'peer', 'm1', 'm2', 'm3']) {
-    const pose = blend(from.cast[name], to.cast[name], s)
-    pose.pos = [pose.pos[0], pose.pos[1] + bob(phase), pose.pos[2]]
-    phase += 1.7
-    cast[name] = pose
-  }
-  // 큰 카드가 앞에 있는 동안 창은 한 걸음 물러난다
-  const t2 = time(2)
-  const cardUp = Math.max(win(t2, 0.4, 4.8, 0.5), win(t2, 6.2, 12.4, 0.6)) * w[2]
-  cast.me.alpha = (cast.me.alpha ?? 1) * (1 - cardUp * (wide ? 0.25 : 0.5))
-  cast.peer.alpha = (cast.peer.alpha ?? 1) * (1 - cardUp * (wide ? 0.25 : 0.5))
-  for (const name of ['m1', 'm2', 'm3', 'me', 'peer']) f.place(name, cast[name])
-  floor(f, lerp(from.floor, to.floor, s), [
-    ['shade-me', cast.me.pos, 0.9],
-    ['shade-peer', cast.peer.pos, 0.9],
-  ])
+  const cast: Record<string, Pose> = {}
+  for (const name of NAMES) cast[name] = blend(from.cast[name], to.cast[name], s)
+  // ④ 질문 창과 합의문이 올라와 있는 동안
+  const paperUp = win(t3, 5.5, 12.3, 0.5) * w[3]
+  const askUp = win(t3, 0.4, 4.0, 0.4) * w[3]
+  // 판이 작은 배치에서는 질문 창과 합의문이 두 판을 덮는다. 그동안 두 판과 케이블은 옅게 물러난다.
+  // 어중간하게 흐리면 어두운 판이 탁한 회색이 된다. 그래서 확실히 옅게 한다.
+  const back = 1 - Math.max(paperUp, askUp) * (small ? 0.84 : 0)
+  // 넓은 배치에서는 물러나지 않는다. 합의문이 올라오면 두 판이 옆으로 한 걸음 비켜 자리를 내준다.
+  const aside = small ? 0 : paperUp * (f.layout === 'wide' ? 56 : 40) * k
+  cast.me.alpha = (cast.me.alpha ?? 1) * back * rise
+  cast.peer.alpha = (cast.peer.alpha ?? 1) * back * rise2
+  cast.me.pos = [cast.me.pos[0] - aside, cast.me.pos[1] - (1 - rise) * 22, cast.me.pos[2]]
+  cast.peer.pos = [cast.peer.pos[0] + aside, cast.peer.pos[1] - (1 - rise2) * 22, cast.peer.pos[2]]
+  for (const name of NAMES) f.place(name, cast[name])
 
-  // ── 1장: 한 명, 몇 명, 전체 ──
-  const t0 = time(0)
-  const others = ['peer', 'm1', 'm3', 'm2']
-  const answersAt = [3.0, 3.9, 5.0, 7.0]
-  const meTop = (x: number) => f.point('me', x, 1)
-  const links: Path[] = [
-    arc(f.point('me', 1, 0.1), f.point('peer', -1, 0.1), [0, 22, 30]),
-    arc(meTop(-0.5), f.point('m1', -0.2, -1), [-26, 0, 0]),
-    arc(meTop(0.72), f.point('m3', -0.6, -1), [-10, 30, 0]),
-    arc(meTop(0.2), f.point('m2', -0.3, -1), [-30, 10, 0]),
-  ]
+  // 책상에 떨어지는 부드러운 그림자(두 판이 좌우로 놓인 배치만)
+  const floorY = Math.min(cast.me.pos[1], cast.peer.pos[1]) - sh / 2 - 30 * k
+  if (!stacked) {
+    f.place('shade-me', { pos: [cast.me.pos[0], floorY, cast.me.pos[2]], pitch: FLAT, alpha: 0.9 * back * rise })
+    f.place('shade-peer', { pos: [cast.peer.pos[0], floorY, cast.peer.pos[2]], pitch: FLAT, alpha: 0.9 * back * rise })
+  }
+
+  // ── 케이블: 두 판을 잇는 주황 선 하나. 가운데가 책상 쪽으로 처진다 ──
+  const main: Curve = stacked ? arc(f.point('me', 0.42, -1), f.point('peer', -0.42, 1), [-26, 0, 36]) : arc(f.point('me', 1, -0.46), f.point('peer', -1, -0.46), [0, -62 * k, 44 * k])
+  const ZONE: [number, number] = [0.3, 0.7]
+  f.cable({ ...main, castY: stacked ? undefined : floorY + 2, zone: ZONE, zoneAlpha: w[2], alpha: back, to: grown })
+
+  // ── ① 직접: 질문이 가고 답이 온다 ──
   if (w[0] > 0.01) {
-    const k = w[0]
-    for (let i = 0; i < 4; i++) {
-      const waiting = t0 >= 1.9 && t0 < answersAt[i]
-      f.beam({ ...links[i], color: LINE, alpha: 0.5 * k * (i === 0 ? 1 : 0.9), dashes: waiting ? 8 : 0, flow: 0.5 })
-      fly(f, links[i], t0, 0.8 + i * 0.1, 1.05, ASK, k)
-      ripple(f, links[i].p2, t0, 1.85 + i * 0.1, ASK, k * 0.8)
-      fly(f, reverse(links[i]), t0, answersAt[i], 0.9, ANSWER, k)
-    }
-    // 그룹 안의 다른 연결(서로 다 이어져 있다): 옅은 선으로만
-    const mesh: [string, string, V3][] = [
-      ['peer', 'm3', [20, 0, 0]],
-      ['m1', 'm2', [-10, 14, 0]],
-      ['m2', 'm3', [10, 14, 0]],
-    ]
-    for (const [x, y, lift] of mesh) {
-      const pa = x === 'peer' ? f.point('peer', 0.5, 1) : f.point(x, x === 'm1' ? 0.6 : 1, x === 'm1' ? 1 : 0)
-      const pb = y === 'm3' && x === 'peer' ? f.point('m3', 0.5, -1) : y === 'm2' ? f.point('m2', -1, 0) : f.point('m3', -0.6, 1)
-      f.beam({ ...arc(pa, pb, lift), color: LINE, alpha: 0.2 * k, width: 7 })
-    }
-    for (let i = 0; i < 4; i++) ripple(f, f.point('me', [1, -0.5, 0.72, 0.2][i], i === 0 ? 0.1 : 1), t0, answersAt[i] + 0.9, ANSWER, k * 0.7)
+    fly(f, main, t0, 0.9, 1.15, w[0], f.word('ask'))
+    fly(f, reverse(main), t0, 3.4, 1.15, w[0], f.word('answer'))
   }
-  // ── 2장: 양 끝에서만 읽는다 ──
-  const t1 = time(1)
-  const direct: Path = wide
-    ? arc(f.point('me', 1, 0.05), f.point('peer', -1, 0.05), [0, 6, 34])
-    : (() => {
-        const a = f.point('me', 0.4, -1), b = f.point('peer', -0.4, 1)
-        return arc(a, b, [0, 0, 30])
-      })()
+
+  // ── ② 여럿: 넷에게 묻고, 답이 하나씩 돌아온다 ──
+  const answersAt = [3.0, 4.0, 6.4, 5.0] // 동료, m1, m2, m3
   if (w[1] > 0.01) {
-    const k = w[1]
-    f.beam({ ...direct, color: LINE, alpha: 0.6 * k })
-    fly(f, direct, t1, 0.7, 1.9, ASK, k, 0.2)
-    ripple(f, direct.p2, t1, 2.6, ASK, k)
-    fly(f, reverse(direct), t1, 3.2, 1.9, ANSWER, k, 0.2)
-    ripple(f, direct.p0, t1, 5.1, ANSWER, k)
-    // 비밀값이 든 글은 떠나지 못한다: 조금 가다 멈추고 사라진다
-    fly(f, direct, t1, 7.0, 0.7, WARN, k, 0, 0.16)
+    const g = w[1]
+    const links: Curve[] = stacked
+      ? [arc(f.point('me', -0.5, 1), f.point('m1', 0.1, -1), [-14, 0, 10]), arc(f.point('me', 0.1, 1), f.point('m2', -0.2, -1), [-10, 0, 0]), arc(f.point('me', 0.7, 1), f.point('m3', -0.3, -1), [6, 8, 0])]
+      : [arc(f.point('me', -0.5, 1), f.point('m1', -0.1, -1), [-18 * k, 0, 10 * k]), arc(f.point('me', 0.5, 1), f.point('m2', -0.5, -1), [-12 * k, 24 * k, 0]), arc(f.point('me', 0.86, 1), f.point('m3', -0.7, -1), [0, 34 * k, 0])]
+    for (const link of links) f.cable({ ...link, width: 3.2, alpha: 0.92 * g })
+    // 그룹 안의 다른 연결(서로 다 이어져 있다): 옅은 선으로만
+    if (!stacked) {
+      f.cable({ ...arc(f.point('peer', 0.5, 1), f.point('m3', 0.3, -1), [16 * k, 0, 0]), kind: 'faint', alpha: 0.9 * g })
+      f.cable({ ...arc(f.point('m1', 1, 0.1), f.point('m2', -1, -0.3), [0, 10 * k, 0]), kind: 'faint', alpha: 0.9 * g })
+      f.cable({ ...arc(f.point('m2', 1, -0.3), f.point('m3', -1, 0.1), [0, 10 * k, 0]), kind: 'faint', alpha: 0.9 * g })
+    }
+    const paths = [main, ...links]
+    for (let i = 0; i < 4; i++) {
+      fly(f, paths[i], t1, 0.9, 1.2, g, i === 0 ? f.word('askAll') : '')
+      fly(f, reverse(paths[i]), t1, answersAt[i], 0.95, g, f.word('answer'))
+    }
   }
-  const mid = bezier(direct.p0, direct.p1, direct.p2, 0.5)
-  const cipherOn = w[1] * (wide ? 1 : 1 - win(t1, 6.6, 10.6, 0.4))
-  const strip: V3 = wide ? [mid[0], mid[1] + 112, mid[2] + 10] : [mid[0], mid[1], mid[2] + 50]
-  f.place('cipher', { pos: strip, alpha: cipherOn, scale: lerp(0.92, 1, w[1]) })
-  // 띠가 가리키는 자리: 광선의 한가운데
-  if (wide && w[1] > 0.01) {
-    f.beam({ p0: [strip[0], strip[1] - 34, strip[2]], p1: [mid[0], mid[1] + 40, mid[2]], p2: mid, color: GREY, alpha: 0.32 * w[1], width: 6 })
-    f.glow({ pos: mid, size: 9, color: GREY, alpha: 0.5 * w[1] })
-  }
-  f.text('[data-cipher]', CIPHERS[Math.floor(((f.moving ? f.time : 0) + 0.3) / 2.6) % CIPHERS.length])
-  f.set('[data-obj="me"]', 'deny', now === 1 && during(t1, 7.4, 0.9))
 
-  // ── 3장: 결정은 사람이, 끝나면 합의문 ──
+  // ── ③ 암호화: 가운데 구간에서는 암호문만 보인다. 비밀값이 든 글은 떠나지 못한다 ──
   if (w[2] > 0.01) {
-    const k = w[2]
-    const line: Path = arc(f.point('me', 1, 0.1), f.point('peer', -1, 0.1), [0, 20, 30])
-    const waiting = t2 >= 0.4 && t2 < 4.2
-    f.beam({ ...line, color: LINE, alpha: 0.5 * k, dashes: waiting ? 9 : 0, flow: -0.55 })
-    fly(f, line, t2, 4.2, 1.0, DECIDE, k)
-    ripple(f, line.p2, t2, 5.2, DECIDE, k)
-    fly(f, line, t2, 5.9, 0.9, AGREE, k)
-    ripple(f, line.p2, t2, 6.8, AGREE, k)
+    const e = w[2]
+    const u = (t2 - 0.5) / 2.2
+    if (u > 0 && u < 1) {
+      const head = easeInOut(u)
+      const inside = head > ZONE[0] + 0.03 && head < ZONE[1] + 0.05
+      const alpha = e * clamp(Math.min(u / 0.08, (1 - u) / 0.08))
+      f.capsule({ ...main, head, tail: 0.12, alpha, kind: inside ? 'cipher' : 'plain' })
+      f.tag({ at: bezier(main.p0, main.p1, main.p2, Math.max(0, head - 0.06)), text: inside ? CIPHERS[Math.floor(t2 * 2.4) % CIPHERS.length].slice(0, row ? 9 : 14) : f.word('ask'), alpha, kind: inside ? 'cipher' : 'plain', ...beside(f) })
+    }
+    // 구간이 무엇인지 한 줄. 케이블이 가로면 가운데 아래에, 세로면 캡슐의 꼬리표 반대쪽(왼쪽)에 짧게 적는다.
+    const middle = bezier(main.p0, main.p1, main.p2, 0.5)
+    if (stacked) f.tag({ at: middle, text: f.word('noteShort'), alpha: e, kind: 'note', side: 'left', dx: -14 })
+    else f.tag({ at: middle, text: f.word(row ? 'noteShort' : 'note'), alpha: e, kind: 'note', dy: 30 })
+    // 비밀값: 케이블에 들어서자마자 멈추고 되돌아온다
+    const v = (t2 - 5.2) / 1.0
+    if (v > 0 && v < 1) {
+      const head = 0.14 * (v < 0.5 ? easeOut(v / 0.5) : 1 - easeInOut((v - 0.5) / 0.5))
+      const alpha = e * clamp(Math.min(v / 0.1, (1 - v) / 0.12))
+      f.capsule({ ...main, head: Math.max(0.03, head), tail: 0.1, alpha, kind: 'warn' })
+      f.tag({ at: bezier(main.p0, main.p1, main.p2, 0.07), text: f.word('blocked'), alpha, kind: 'warn', ...beside(f) })
+    }
   }
-  const cardIn = easeOut((t2 - 0.4) / 0.6)
-  const cardOut = smooth(4.3, 4.85, t2)
-  f.place('decide', {
-    pos: wide ? [-70, lerp(40, 104, cardIn) - cardOut * 30, lerp(60, 150, cardIn)] : [0, lerp(-10, 44, cardIn) - cardOut * 20, lerp(40, 110, cardIn)],
-    yaw: wide ? 0.1 : 0.02,
-    pitch: -0.03,
-    scale: lerp(0.88, 1, cardIn),
-    alpha: win(t2, 0.4, 4.85, 0.45) * w[2],
-  })
-  f.set('[data-obj="decide"] [data-opt="1"]', 'pick', t2 >= 2.6)
-  f.set('[data-obj="decide"]', 'sent', t2 >= 3.4)
-  const docIn = easeOut((t2 - 6.2) / 0.7)
-  f.place('agreement', {
-    pos: wide ? [36, lerp(30, 84, docIn), lerp(50, 140, docIn)] : [0, lerp(-10, 44, docIn), lerp(40, 110, docIn)],
-    yaw: wide ? -0.07 : -0.02,
-    pitch: -0.03,
-    scale: lerp(0.9, 1, docIn),
-    alpha: win(t2, 6.2, 12.4, 0.5) * w[2],
-  })
-  for (let row = 0; row < 4; row++) f.set(`[data-obj="agreement"] .doc-rows > div:nth-child(${row + 1})`, 'on', t2 >= 6.7 + row * 0.45)
-  const saved = smooth(8.8, 9.3, t2) * (1 - smooth(12.2, 12.8, t2)) * w[2]
-  const drop = (1 - easeOut((t2 - 8.8) / 0.6)) * 12
-  f.place('doc-me', { pos: [cast.me.pos[0], cast.me.pos[1] - (wide ? 104 : 70) + drop, cast.me.pos[2] + 40], yaw: cast.me.yaw, alpha: saved })
-  f.place('doc-peer', { pos: [cast.peer.pos[0], cast.peer.pos[1] - (wide ? 104 : 70) + drop, cast.peer.pos[2] + 40], yaw: cast.peer.yaw, alpha: saved })
 
-  // ── 창 안의 글: 지금 장의 것만 ──
-  f.set('[data-obj="me"] [data-pr="group"]', 'on', wide && now === 0)
-  f.set('[data-obj="me"] [data-pr="draft"]', 'on', wide && now === 1 && t1 >= 5.9)
-  f.set('[data-obj="me"]', 'bare', wide && (now === 2 || (now === 1 && t1 < 5.9)))
-  let meNow = 'idle', peerNow = 'idle'
+  // ── ④ 결정과 합의문 ──
+  if (w[3] > 0.01) fly(f, main, t3, 4.0, 1.15, w[3], f.word('decide'))
+  const askIn = easeOut((t3 - 0.4) / 0.6)
+  const askOut = smooth(3.6, 4.0, t3)
+  f.place('ask', {
+    pos: stacked
+      ? [0, lerp(-24, 4, askIn) - askOut * 14, lerp(60, 120, askIn)]
+      : row
+        ? [cast.me.pos[0] + 56, lerp(-22, -8, askIn) - askOut * 10, lerp(40, 96, askIn)]
+        : [cast.me.pos[0] + 96 * k, cast.me.pos[1] + lerp(-96, -70, askIn) * k - askOut * 16 * k, cast.me.pos[2] + lerp(40, 110, askIn) * k],
+    yaw: stacked ? 0.02 : 0.1,
+    pitch: -0.03,
+    scale: lerp(0.9, 1, askIn),
+    alpha: askUp,
+  })
+  // 사람이 고르고(1.9초), 확인 줄이 뜬다(2.4초). 창은 3.6초부터 닫힌다. 확인 줄을 읽을 틈이 1초 넘게 있다.
+  f.set('[data-obj="ask"] [data-opt="1"]', 'pick', t3 >= 1.9)
+  f.set('[data-obj="ask"]', 'sent', t3 >= 2.4)
+  const paperIn = easeOut((t3 - 5.5) / 0.7)
+  f.place('paper', {
+    pos: stacked ? [0, lerp(-30, 0, paperIn), lerp(60, 130, paperIn)] : [0, lerp(-24, row ? 2 : 12, paperIn) * k, lerp(60, f.layout === 'wide' ? 110 : 84, paperIn) * k],
+    yaw: -0.03,
+    pitch: -0.03,
+    scale: lerp(0.92, 1, paperIn),
+    alpha: paperUp,
+  })
+  for (let line = 0; line < 4; line++) f.set(`[data-obj="paper"] .paper-rows > div:nth-child(${line + 1})`, 'on', t3 >= 6.4 + line * 0.45)
+
+  // ── 판 안의 글: 지금 장면의 것만 ──
+  const me: Record<string, boolean> = {}
+  const peer: Record<string, boolean> = {}
+  // 장면이 막 바뀌었으면 글을 잠깐 비웠다가 새 장면의 글을 쌓는다
+  let wipe = f.live[now] < 0.5
+  let meBusy = false, peerBusy = false
   if (now === 0) {
-    meNow = t0 < 0.8 ? (wide ? 'idle' : 'g-prompt') : t0 < 5.9 ? 'g-sent' : t0 < 7.9 ? 'g-some' : 'g-all'
-    peerNow = t0 < 1.9 ? 'idle' : t0 < 3.0 ? 'read' : 'done'
+    me['d-prompt'] = t0 >= 0.25
+    me['d-sent'] = t0 >= 0.9
+    me['d-got'] = t0 >= 4.55
+    peer['d-got'] = t0 >= 2.05
+    peer['d-sent'] = t0 >= 3.4
+    peerBusy = t0 >= 2.05 && t0 < 3.4
+    wipe ||= t0 >= 7.4
   } else if (now === 1) {
-    meNow = t1 < 0.7 ? 'idle' : t1 < 5.9 ? 'e-sent' : t1 < 7.45 ? (wide ? 'idle' : 'e-draft') : 'e-blocked'
-    peerNow = t1 < 2.6 ? 'idle' : 'e-got'
+    me['g-prompt'] = t1 >= 0.3
+    me['g-sent'] = t1 >= 0.9
+    me['g-some'] = t1 >= 5.95 && t1 < 7.35
+    me['g-all'] = t1 >= 7.35
+    peer['g-got'] = t1 >= 2.1
+    peer['g-sent'] = t1 >= 3.0
+    peerBusy = t1 >= 2.1 && t1 < 3.0
+    wipe ||= t1 >= 9.4
+  } else if (now === 2) {
+    me['e-sent'] = t2 >= 0.5
+    me['e-draft'] = t2 >= 4.2
+    me['e-blocked'] = t2 >= 5.55
+    peer['e-got'] = t2 >= 2.7
+    wipe ||= t2 >= 10.4
   } else {
-    meNow = t2 < 0.4 ? 'idle' : t2 < 4.2 ? 'd-ask' : t2 < 8.8 ? 'd-decided' : 'd-saved'
-    peerNow = t2 < 0.4 ? 'idle' : t2 < 5.2 ? 'd-wait' : t2 < 8.8 ? 'd-decided' : 'd-saved'
+    me['h-ask'] = t3 >= 0.4
+    me['h-decided'] = t3 >= 3.6
+    me['h-saved'] = t3 >= 9.0
+    peer['h-wait'] = t3 >= 0.9
+    peer['h-decided'] = t3 >= 5.15
+    peer['h-saved'] = t3 >= 9.0
+    meBusy = t3 >= 0.4 && t3 < 3.6
+    wipe ||= t3 >= 12.4
   }
-  status(f, 'me', ME_STORY, meNow)
-  status(f, 'peer', PEER_STORY, peerNow)
-  const minis = ['m1', 'm3', 'm2']
-  for (let i = 0; i < 3; i++) status(f, minis[i], MINI, t0 < 1.95 + i * 0.1 ? 'idle' : t0 < answersAt[i + 1] ? 'read' : 'done')
-  f.set('[data-obj="peer"]', 'hit-ask', (now === 0 && during(t0, 1.85)) || (now === 1 && during(t1, 2.6)))
-  f.set('[data-obj="me"]', 'hit-answer', (now === 0 && (during(t0, 3.9) || during(t0, 4.8) || during(t0, 5.9) || during(t0, 7.9))) || (now === 1 && during(t1, 5.1)))
-  f.set('[data-obj="peer"]', 'hit-decide', now === 2 && during(t2, 5.2))
-  f.set('[data-obj="peer"]', 'hit-agree', now === 2 && during(t2, 6.8))
-  wire(f, direct.p0, direct.p2, !f.light)
-  void others
+  // 동료 쪽은 받은 것이 없을 때 「듣는 중」 한 줄을 보인다. 빈 판은 꺼진 화면처럼 보인다.
+  peer.idle = !Object.values(peer).some(Boolean)
+  lines(f, 'me', ME, me)
+  lines(f, 'peer', PEER, peer)
+  const minis = ['m1', 'm2', 'm3']
+  for (let i = 0; i < 3; i++) {
+    const at = answersAt[i + 1]
+    lines(f, minis[i], MINI, { read: now === 1 && t1 >= 2.1 && t1 < at, done: now === 1 && t1 >= at })
+    f.set(`[data-obj="${minis[i]}"]`, 'is-busy', now === 1 && t1 >= 2.1 && t1 < at)
+    f.set(`[data-obj="${minis[i]}"]`, 'is-done', now === 1 && t1 >= at)
+  }
+  f.set('[data-obj="me"]', 'wipe', f.moving && wipe)
+  f.set('[data-obj="peer"]', 'wipe', f.moving && wipe)
+  f.set('[data-obj="me"]', 'is-busy', meBusy)
+  f.set('[data-obj="peer"]', 'is-busy', peerBusy)
+  // 글이 닿으면 판의 테두리가 한 번 켜진다
+  f.set('[data-obj="peer"]', 'hit', f.moving && ((now === 0 && during(t0, 2.05)) || (now === 1 && during(t1, 2.1)) || (now === 2 && during(t2, 2.7)) || (now === 3 && during(t3, 5.15))))
+  f.set('[data-obj="me"]', 'hit', f.moving && ((now === 0 && during(t0, 4.55)) || (now === 1 && (during(t1, 3.95) || during(t1, 4.95) || during(t1, 5.95) || during(t1, 7.35)))))
+  f.set('[data-obj="me"]', 'deny', f.moving && now === 2 && during(t2, 5.55, 0.45))
 }

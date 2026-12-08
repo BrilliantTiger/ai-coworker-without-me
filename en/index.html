@@ -3,15 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="light dark">
 <title>AI Co-worker Without Me — Your AI asks your co-worker’s AI, directly</title>
 <meta name="description" content="Your AI asks your co-worker’s AI and gets the answer, directly. An open-source plugin that links Claude Code and Codex sessions. You watch, you make the decisions, and an agreement file is left at the end.">
-<meta name="theme-color" content="#07080d">
+<meta name="theme-color" content="#FBF8F2" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0E0B08" media="(prefers-color-scheme: dark)">
 <link rel="canonical" href="https://brillianttigercorp.com/ai-coworker-without-me/en/">
 <link rel="alternate" hreflang="ko" href="https://brillianttigercorp.com/ai-coworker-without-me/">
 <link rel="alternate" hreflang="en" href="https://brillianttigercorp.com/ai-coworker-without-me/en/">
 <link rel="alternate" hreflang="x-default" href="https://brillianttigercorp.com/ai-coworker-without-me/en/">
-<link rel="icon" type="image/png" href="../assets/icon.png">
+<link rel="icon" type="image/svg+xml" href="../assets/icon.svg">
+<link rel="icon" type="image/png" sizes="256x256" href="../assets/icon.png">
 <link rel="apple-touch-icon" href="../assets/icon.png">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="AI Co-worker Without Me">
@@ -26,18 +28,38 @@
 <meta name="twitter:title" content="AI Co-worker Without Me">
 <meta name="twitter:description" content="Your AI asks your co-worker’s AI, directly. You watch and make the decisions.">
 <meta name="twitter:image" content="https://brillianttigercorp.com/ai-coworker-without-me/assets/og-en.png">
-<style>@font-face{font-family:"Pretendard Variable";font-style:normal;font-display:swap;font-weight:45 920;src:url(../assets/fonts/PretendardVariable.subset.13.woff2) format("woff2-variations");unicode-range:U+cef0-cef3,U+cef6,U+cef9-ceff,U+cf01-cf03,U+cf05-cf07,U+cf09-cf0f,U+cf11-cf12,U+cf14-cf1b,U+cf1d-cf1f,U+cf21-cf2f,U+cf31-cf53,U+cf56-cf57,U+cf59-cf5b,U+cf5d-cf63,U+cf66,U+cf68,U+cf6a-cf6f,U+cf71-cf84,U+cf86-cf8b,U+cf8d-cfa1}@font-face{font-family:"Pretendard Variable";font-style:normal;font-display:swap;font-weight:45 920;src:url(../assets/fonts/PretendardVariable.subset.70.woff2) format("woff2-variations");unicode-range:U+215b-215e,U+2162-2169,U+2170-2179,U+2195-2199,U+21b0-21b4,U+21bc,U+21c0,U+21c4-21c5,U+21cd,U+21cf-21d4,U+21e0-21e3,U+21e6-21e9,U+2200,U+2202-2203,U+2206-2209,U+220b-220c,U+220f,U+2211,U+2213,U+221a,U+221d-2220,U+2222,U+2225-2227,U+2229-222c,U+222e,U+2234-2237,U+223d,U+2243,U+2245,U+2248,U+2250-2253,U+225a,U+2260-2262,U+2264-2267,U+226a-226b,U+226e-2273,U+2276-2277,U+2279-227b,U+2280-2287,U+228a-228b,U+2295-2297,U+22a3-22a5,U+22bb-22bc,U+22ce-22cf,U+22da-22db,U+22ee-22ef,U+2306,U+2312,U+2314,U+2467-2478}@font-face{font-family:"Pretendard Variable";font-style:normal;font-display:swap;font-weight:45 920;src:url(../assets/fonts/PretendardVariable.subset.71.woff2) format("woff2-variations");unicode-range:U+81-82,U+84,U+a2-a5,U+a7-a8,U+aa,U+ac,U+b1-b3,U+b6,U+b8-ba,U+bc-be,U+c0,U+c2,U+c6-cb,U+ce-d0,U+d4,U+d8-d9,U+db-dc,U+de-df,U+e6,U+eb,U+ee-f0,U+f4,U+f7-f9,U+fb,U+fe-ff,U+111,U+126-127,U+132-133,U+138,U+13f-142,U+149-14b,U+152-153,U+166-167,U+2bc,U+2c7,U+2d0,U+2d8-2d9,U+2db-2dd,U+391-394,U+396-3a1,U+3a3-3a9,U+3b2-3b6,U+3b8,U+3bc,U+3be-3c1,U+3c3-3c9,U+2010,U+2015-2016,U+2018-2019,U+201b,U+201f-2021,U+2025,U+2030,U+2033-2036,U+203c,U+203e,U+2042,U+2074,U+207a-207f,U+2081-2084,U+2109,U+2113,U+2116,U+2121,U+2126,U+212b,U+2153-2154}@font-face{font-family:"Pretendard Variable";font-style:normal;font-display:swap;font-weight:45 920;src:url(../assets/fonts/PretendardVariable.subset.72.woff2) format("woff2-variations");unicode-range:U+e8,U+2da,U+2160,U+2194,U+3054,U+3058,U+306d,U+3086,U+308d,U+30ac,U+30bb,U+30c4,U+30cd-30ce,U+30e2,U+3132,U+3146,U+3149,U+339d,U+4e3b,U+4f0a,U+4fdd,U+4fe1,U+5409,U+540c,U+5834,U+592a-592b,U+5b9a,U+5dde,U+5e0c,U+5e73,U+5f0f,U+60f3,U+653f,U+661f,U+662f,U+667a,U+683c,U+6b4c,U+6c11,U+767c,U+76ee,U+76f4,U+77f3,U+79d1,U+7a7a,U+7b2c,U+7d22,U+8207,U+8a00,U+8a71,U+9280,U+9580,U+958b,U+96c6,U+9762,U+98df,U+9ed1,U+ac2d,U+adc8,U+add3,U+af48,U+b014,U+b134-b135,U+b158,U+b2aa,U+b35f,U+b6a4,U+b9cf,U+bb63,U+bd23,U+be91,U+c29b,U+c3f4,U+c42c,U+c55c,U+c573,U+c58f,U+c78c,U+c7dd,U+c8f5,U+cad1,U+cc48,U+cf10,U+cf20,U+d03c,U+d07d,U+d2a0,U+d30e,U+d38d,U+d3a8,U+d3c8,U+d5e5,U+d5f9,U+d6e4,U+f90a,U+ff02,U+ff1c}@font-face{font-family:"Pretendard Variable";font-style:normal;font-display:swap;font-weight:45 920;src:url(../assets/fonts/PretendardVariable.subset.78.woff2) format("woff2-variations");unicode-range:U+2039-203a,U+223c,U+25b3,U+25b7,U+25bd,U+25cf,U+266a,U+3002,U+300b,U+304b,U+3057,U+305f,U+306a-306b,U+307e,U+308a-308b,U+3093,U+30a2,U+30af,U+30b9,U+30c3,U+30c8,U+30e9-30eb,U+33a1,U+4e00,U+524d,U+5357,U+5b50,U+7121,U+884c,U+9751,U+ac94,U+aebe,U+aecd,U+af08,U+af41,U+af49,U+b010,U+b053,U+b109,U+b11b,U+b128,U+b154,U+b291,U+b2e6,U+b301,U+b385,U+b525,U+b5b4,U+b729,U+b72f,U+b738,U+b7ff,U+b837,U+b975,U+ba67,U+bb47,U+bc1f,U+bd90,U+bfd4,U+c27c,U+c324,U+c379,U+c3e0,U+c465,U+c53b,U+c58c,U+c610,U+c653,U+c6cd,U+c813,U+c82f,U+c999,U+c9e0,U+cac4,U+cad3,U+cbd4,U+cc10,U+cc22,U+ccb8,U+ccbc,U+cda5,U+ce84,U+cea3,U+cf67,U+cfe1,U+d241,U+d30d,U+d31c,U+d391,U+d401,U+d479,U+d5c9,U+d5db,U+d649,U+d6d4}@font-face{font-family:"Pretendard Variable";font-style:normal;font-display:swap;font-weight:45 920;src:url(../assets/fonts/PretendardVariable.subset.80.woff2) format("woff2-variations");unicode-range:U+e0,U+e2,U+395,U+3b7,U+3ba,U+2460-2461,U+25a0,U+3010-3011,U+306e,U+30f3,U+314a,U+314c,U+5927,U+65b0,U+7e41,U+97d3,U+9ad4,U+ad49,U+ae0b,U+ae0d,U+ae43,U+ae5d,U+aecf,U+af3c,U+af64,U+afd4,U+b080,U+b084,U+b0c5,U+b10c,U+b1e8,U+b2ac,U+b36e,U+b451,U+b515,U+b540,U+b561,U+b6ab,U+b6b1,U+b72c,U+b730,U+b744,U+b800,U+b8ec,U+b8f0,U+b904,U+b968,U+b96d,U+b987,U+b9d9,U+bb36,U+bb49,U+bc2d,U+bc43,U+bcf6,U+bd89,U+be57,U+be61,U+bed4,U+c090,U+c130,U+c148,U+c19c,U+c2f9,U+c36c,U+c37c,U+c384,U+c3df,U+c575,U+c584,U+c660,U+c719,U+c816,U+ca4d,U+ca54,U+cabc,U+cb49,U+cc14,U+cff5,U+d004,U+d038,U+d0b4,U+d0d3,U+d0e0,U+d0ed,U+d131,U+d1b0,U+d31f,U+d33d,U+d3a0,U+d3ab,U+d514,U+d584,U+d6a1,U+d6cc,U+d749,U+d760,U+d799}@font-face{font-family:"Pretendard Variable";font-style:normal;font-display:swap;font-weight:45 920;src:url(../assets/fonts/PretendardVariable.subset.81.woff2) format("woff2-variations");unicode-range:U+24,U+60,U+3b9,U+3bb,U+3bd,U+2191,U+2606,U+300c-300d,U+3131,U+3134,U+3139,U+3141-3142,U+3148,U+3161,U+3163,U+321c,U+4eba,U+5317,U+ac31,U+ac77,U+ac9f,U+acb9,U+acf0-acf1,U+acfd,U+ad73,U+af3d,U+b00c,U+b04a,U+b057,U+b0c4,U+b188,U+b1cc,U+b214,U+b2db,U+b2ee,U+b304,U+b4ed,U+b518,U+b5bc,U+b625,U+b69c-b69d,U+b7ac,U+b801,U+b86c,U+b959,U+b95c,U+b985,U+ba48,U+bb58,U+bc0c,U+bc38,U+bc85,U+bc9a,U+bf40,U+c068,U+c0bd,U+c0cc,U+c12f,U+c149,U+c1e0,U+c22b,U+c22d,U+c250,U+c2fc,U+c300,U+c313,U+c370,U+c3d8,U+c557,U+c580,U+c5e3,U+c62e,U+c634,U+c6f0,U+c74d,U+c783,U+c78e,U+c796,U+c7bc,U+c92c,U+ca4c,U+cc1c,U+cc54,U+cc59,U+ce04,U+cf30,U+cfc4,U+d140,U+d321,U+d38c,U+d399,U+d54f,U+d587,U+d5d0,U+d6e8,U+d770}@font-face{font-family:"Pretendard Variable";font-style:normal;font-display:swap;font-weight:45 920;src:url(../assets/fonts/PretendardVariable.subset.82.woff2) format("woff2-variations");unicode-range:U+d7,U+ea,U+fc,U+2192,U+25bc,U+3000,U+3137,U+3145,U+315c,U+7f8e,U+ac13,U+ac71,U+ac90,U+acb8,U+ace7,U+ad7f,U+ae50,U+aef4,U+af34,U+afbc,U+b048,U+b09a,U+b0ad,U+b0bc,U+b113,U+b125,U+b141,U+b20c,U+b2d9,U+b2ed,U+b367,U+b369,U+b374,U+b3cb,U+b4ec,U+b611,U+b760,U+b81b,U+b834,U+b8b0,U+b8e1,U+b989,U+b9d1,U+b9e1,U+b9fa,U+ba4d,U+ba78,U+bb35,U+bb54,U+bbf9,U+bc11,U+bcb3,U+bd05,U+bd95,U+bdd4,U+be10,U+bed0,U+bf51,U+c0d8,U+c232,U+c2b7,U+c2eb,U+c378,U+c500,U+c52c,U+c549,U+c568,U+c598,U+c5c9,U+c61b,U+c639,U+c67c,U+c717,U+c78a,U+c80a,U+c90c-c90d,U+c950,U+c9e7,U+cbe4,U+cca9,U+cce4,U+cdb0,U+ce78,U+ce94,U+ce98,U+cf8c,U+d018,U+d034,U+d0f1,U+d1b1,U+d280,U+d2f8,U+d338,U+d380,U+d3b4,U+d610,U+d69f,U+d6fc,U+d758}@font-face{font-family:"Pretendard Variable";font-style:normal;font-display:swap;font-weight:45 920;src:url(../assets/fonts/PretendardVariable.subset.83.woff2) format("woff2-variations");unicode-range:U+e7,U+2022,U+203b,U+25c0,U+2605,U+2661,U+3147,U+318d,U+672c,U+8a9e,U+acaa,U+acbc,U+ad1c,U+ae4a,U+ae5c,U+b044,U+b054,U+b0c8-b0c9,U+b2a6,U+b2d0,U+b35c,U+b364,U+b428,U+b454,U+b465,U+b4b7,U+b4e3,U+b51c,U+b5a1,U+b784,U+b790,U+b7ab,U+b7f4,U+b82c,U+b835,U+b8e9,U+b8f8,U+b9d8,U+b9f9,U+ba5c,U+ba64,U+babd,U+bb18,U+bb3b,U+bbff,U+bc0d,U+bc45,U+bc97,U+bcbc,U+be45,U+be75,U+be7c,U+bfcc,U+c0b6,U+c0f7,U+c14b,U+c2b4,U+c30d,U+c4f8,U+c5bb,U+c5d1,U+c5e0,U+c5ee,U+c5fd,U+c606,U+c6c5,U+c6e0,U+c708,U+c81d,U+c820,U+c824,U+c878,U+c918,U+c96c,U+c9e4,U+c9f1,U+cc2e,U+cd09,U+cea1,U+cef5,U+cef7,U+cf64,U+cf69,U+cfe8,U+d035,U+d0ac,U+d230,U+d234,U+d2f4,U+d31d,U+d575,U+d578,U+d608,U+d614,U+d718,U+d751,U+d761,U+d78c,U+d790}@font-face{font-family:"Pretendard Variable";font-style:normal;font-display:swap;font-weight:45 920;src:url(../assets/fonts/PretendardVariable.subset.84.woff2) format("woff2-variations");unicode-range:U+2665,U+3160,U+4e2d,U+6587,U+65e5,U+ac12,U+ac14,U+ac16,U+ac81,U+ad34,U+ade0,U+ae54,U+aebc,U+af2c,U+afc0,U+afc8,U+b04c,U+b08c,U+b099,U+b0a9,U+b0ac,U+b0ae,U+b0b8,U+b123,U+b179,U+b2e5,U+b2f7,U+b4c0,U+b531,U+b538,U+b545,U+b550,U+b5a8,U+b6f0,U+b728,U+b73b,U+b7ad,U+b7ed,U+b809,U+b864,U+b86d,U+b871,U+b9bf,U+b9f5,U+ba40,U+ba4b,U+ba58,U+ba87,U+baac,U+bbc0,U+bc16,U+bc34,U+bd07,U+bd99,U+be59,U+bfd0,U+c058,U+c0e4,U+c0f5,U+c12d,U+c139,U+c228,U+c529,U+c5c7,U+c635,U+c637,U+c735,U+c77d,U+c787,U+c789,U+c8c4,U+c989,U+c98c,U+c9d0,U+c9d3,U+cc0c,U+cc99,U+cd0c,U+cd2c,U+cd98,U+cda4,U+ce59,U+ce60,U+ce6d,U+cea0,U+d0d0-d0d1,U+d0d5,U+d14d,U+d1a4,U+d29c,U+d2f1,U+d301,U+d39c,U+d3bc,U+d4e8,U+d540,U+d5ec,U+d640,U+d750}@font-face{font-family:"Pretendard Variable";font-style:normal;font-display:swap;font-weight:45 920;src:url(../assets/fonts/PretendardVariable.subset.86.woff2) format("woff2-variations");unicode-range:U+3c-3d,U+2026,U+24d2,U+314b,U+ac11,U+acf3,U+ad74,U+ad81,U+adf9,U+ae34,U+af43,U+afb8,U+b05d,U+b07c,U+b110,U+b118,U+b17c,U+b180,U+b18d,U+b192,U+b2cc,U+b355,U+b378,U+b4a4,U+b4ef,U+b78d,U+b799,U+b7a9,U+b7fd,U+b807,U+b80c,U+b839,U+b9b4,U+b9db,U+ba3c,U+bab0,U+bba4,U+bc94,U+be4c,U+c154,U+c1c4,U+c26c,U+c2ac,U+c2ed,U+c4f4,U+c55e,U+c561,U+c571,U+c5b5,U+c5c4,U+c654-c655,U+c695,U+c6e8,U+c6f9,U+c724,U+c751,U+c775,U+c7a0,U+c7c1,U+c874,U+c880,U+c9d5,U+c9f8,U+cabd,U+cc29,U+cc2c,U+cca8,U+ccab,U+ccd0,U+ce21,U+ce35,U+ce7c,U+ce90,U+cee8,U+cef4,U+cfe0,U+d070,U+d0b9,U+d0c1,U+d0c4,U+d0c8,U+d15c,U+d1a1,U+d2c0,U+d300,U+d314,U+d3ed,U+d478,U+d480,U+d48d,U+d508,U+d53d,U+d5e4,U+d611,U+d61c,U+d68d,U+d6a8,U+d798}@font-face{font-family:"Pretendard Variable";font-style:normal;font-display:swap;font-weight:45 920;src:url(../assets/fonts/PretendardVariable.subset.87.woff2) format("woff2-variations");unicode-range:U+23,U+25,U+5f,U+a9,U+ac08,U+ac78,U+aca8,U+acac,U+ace8,U+ad70,U+adc0,U+addc,U+b137,U+b140,U+b208,U+b290,U+b2f5,U+b3c5,U+b3cc,U+b420,U+b429,U+b529,U+b530,U+b77d,U+b79c,U+b7a8,U+b7c9,U+b7f0,U+b7fc,U+b828,U+b860,U+b9ad,U+b9c1,U+b9c9,U+b9dd-b9de,U+b9e8,U+ba38-ba39,U+babb,U+bc00,U+bc8c,U+bca0,U+bca4,U+bcd1,U+bcfc,U+bd09,U+bdf0,U+be60,U+c0ad,U+c0b4,U+c0bc,U+c190,U+c1fc,U+c220,U+c288,U+c2b9,U+c2f6,U+c528,U+c545,U+c558,U+c5bc,U+c5d4,U+c600,U+c644,U+c6c0,U+c6c3,U+c721,U+c798,U+c7a1,U+c811,U+c838,U+c871,U+c904,U+c990,U+c9dc,U+cc38,U+cc44,U+cca0,U+cd1d,U+cd95,U+cda9,U+ce5c,U+cf00,U+cf58,U+d150,U+d22c,U+d305,U+d328,U+d37c,U+d3f0,U+d551,U+d5a5,U+d5c8,U+d5d8,U+d63c,U+d64d,U+d669,U+d734,U+d76c}@font-face{font-family:"Pretendard Variable";font-style:normal;font-display:swap;font-weight:45 920;src:url(../assets/fonts/PretendardVariable.subset.88.woff2) format("woff2-variations");unicode-range:U+26,U+2b,U+3e,U+40,U+7e,U+ac01,U+ac19,U+ac1d,U+aca0,U+aca9,U+acb0,U+ad8c,U+ae09,U+ae38,U+ae40,U+aed8,U+b09c,U+b0a0,U+b108,U+b204,U+b298,U+b2d8,U+b2eb-b2ec,U+b2f4,U+b313,U+b358,U+b450,U+b4e0,U+b54c,U+b610,U+b780,U+b78c,U+b791,U+b8e8,U+b958,U+b974,U+b984,U+b9b0,U+b9bc-b9bd,U+b9ce,U+ba70,U+bbfc,U+bc0f,U+bc15,U+bc1b,U+bc31,U+bc95,U+bcc0,U+bcc4,U+bd81,U+bd88,U+c0c8,U+c11d,U+c13c,U+c158,U+c18d,U+c1a1,U+c21c,U+c4f0,U+c54a,U+c560,U+c5b8,U+c5c8,U+c5f4,U+c628,U+c62c,U+c678,U+c6cc,U+c808,U+c810,U+c885,U+c88b,U+c900,U+c988,U+c99d,U+c9c8,U+cc3d-cc3e,U+cc45,U+cd08,U+ce20,U+cee4,U+d074,U+d0a4,U+d0dd,U+d2b9,U+d3b8,U+d3c9,U+d488,U+d544,U+d559,U+d56d,U+d588,U+d615,U+d648,U+d655,U+d658,U+d65c}@font-face{font-family:"Pretendard Variable";font-style:normal;font-display:swap;font-weight:45 920;src:url(../assets/fonts/PretendardVariable.subset.89.woff2) format("woff2-variations");unicode-range:U+d,U+7c,U+ac10,U+ac15,U+ac74,U+ac80,U+ac83,U+acc4,U+ad11,U+ad50,U+ad6d,U+adfc,U+ae00,U+ae08,U+ae4c,U+b0a8,U+b124,U+b144,U+b178,U+b274,U+b2a5,U+b2e8,U+b2f9,U+b354,U+b370,U+b418,U+b41c,U+b4f1,U+b514,U+b798,U+b808,U+b824-b825,U+b8cc,U+b978,U+b9d0,U+b9e4,U+baa9,U+bb3c,U+bc18,U+bc1c,U+bc30,U+bc84,U+bcf5,U+bcf8,U+bd84,U+be0c,U+be14,U+c0b0,U+c0c9,U+c0dd,U+c124,U+c2dd,U+c2e4,U+c2ec,U+c54c,U+c57c-c57d,U+c591,U+c5c5-c5c6,U+c5ed,U+c608,U+c640,U+c6b8,U+c6d4,U+c784,U+c7ac,U+c800-c801,U+c9c1,U+c9d1,U+cc28,U+cc98,U+cc9c,U+ccad,U+cd5c,U+cd94,U+cd9c,U+cde8,U+ce68,U+cf54,U+d0dc,U+d14c,U+d1a0,U+d1b5,U+d2f0,U+d30c,U+d310,U+d398,U+d45c,U+d50c,U+d53c,U+d560,U+d568,U+d589,U+d604,U+d6c4,U+d788}@font-face{font-family:"Pretendard Variable";font-style:normal;font-display:swap;font-weight:45 920;src:url(../assets/fonts/PretendardVariable.subset.90.woff2) format("woff2-variations");unicode-range:U+ac04,U+ac1c,U+ac70,U+ac8c,U+acbd,U+acf5,U+acfc,U+ad00,U+ad6c,U+adf8,U+b098,U+b0b4,U+b294,U+b2c8,U+b300,U+b3c4,U+b3d9,U+b4dc,U+b4e4,U+b77c,U+b7ec,U+b85d,U+b97c,U+b9c8,U+b9cc,U+ba54,U+ba74,U+ba85,U+baa8,U+bb34,U+bb38,U+bbf8,U+bc14,U+bc29,U+bc88,U+bcf4,U+bd80,U+be44,U+c0c1,U+c11c,U+c120,U+c131,U+c138,U+c18c,U+c218,U+c2b5,U+c2e0,U+c544,U+c548,U+c5b4,U+c5d0,U+c5ec,U+c5f0,U+c601,U+c624,U+c694,U+c6a9,U+c6b0,U+c6b4,U+c6d0,U+c704,U+c720,U+c73c,U+c740,U+c744,U+c74c,U+c758,U+c77c,U+c785,U+c788,U+c790-c791,U+c7a5,U+c804,U+c815,U+c81c,U+c870,U+c8fc,U+c911,U+c9c4,U+ccb4,U+ce58,U+ce74,U+d06c,U+d0c0,U+d130,U+d2b8,U+d3ec,U+d504,U+d55c,U+d569,U+d574,U+d638,U+d654,U+d68c}@font-face{font-family:"Pretendard Variable";font-style:normal;font-display:swap;font-weight:45 920;src:url(../assets/fonts/PretendardVariable.subset.91.woff2) format("woff2-variations");unicode-range:U+20-22,U+27-2a,U+2c-39,U+3a-3b,U+3f,U+41-4e,U+4f-5d,U+61-7b,U+7d,U+a0-a1,U+ab,U+ad-ae,U+b7,U+bb,U+bf,U+2013-2014,U+201c-201d,U+2122,U+ac00,U+ace0,U+ae30,U+b2e4,U+b85c,U+b9ac,U+c0ac,U+c2a4,U+c2dc,U+c774,U+c778,U+c9c0,U+d558}</style>
-<link rel="stylesheet" href="../assets/app-ba1e2354.css">
+<style>@font-face{font-family:"Pretendard Variable";font-style:normal;font-display:swap;font-weight:45 920;src:url(../assets/fonts/PretendardVariable.subset.13.woff2) format("woff2-variations");unicode-range:U+cef0-cef3,U+cef6,U+cef9-ceff,U+cf01-cf03,U+cf05-cf07,U+cf09-cf0f,U+cf11-cf12,U+cf14-cf1b,U+cf1d-cf1f,U+cf21-cf2f,U+cf31-cf53,U+cf56-cf57,U+cf59-cf5b,U+cf5d-cf63,U+cf66,U+cf68,U+cf6a-cf6f,U+cf71-cf84,U+cf86-cf8b,U+cf8d-cfa1}@font-face{font-family:"Pretendard Variable";font-style:normal;font-display:swap;font-weight:45 920;src:url(../assets/fonts/PretendardVariable.subset.70.woff2) format("woff2-variations");unicode-range:U+215b-215e,U+2162-2169,U+2170-2179,U+2195-2199,U+21b0-21b4,U+21bc,U+21c0,U+21c4-21c5,U+21cd,U+21cf-21d4,U+21e0-21e3,U+21e6-21e9,U+2200,U+2202-2203,U+2206-2209,U+220b-220c,U+220f,U+2211,U+2213,U+221a,U+221d-2220,U+2222,U+2225-2227,U+2229-222c,U+222e,U+2234-2237,U+223d,U+2243,U+2245,U+2248,U+2250-2253,U+225a,U+2260-2262,U+2264-2267,U+226a-226b,U+226e-2273,U+2276-2277,U+2279-227b,U+2280-2287,U+228a-228b,U+2295-2297,U+22a3-22a5,U+22bb-22bc,U+22ce-22cf,U+22da-22db,U+22ee-22ef,U+2306,U+2312,U+2314,U+2467-2478}@font-face{font-family:"Pretendard Variable";font-style:normal;font-display:swap;font-weight:45 920;src:url(../assets/fonts/PretendardVariable.subset.71.woff2) format("woff2-variations");unicode-range:U+81-82,U+84,U+a2-a5,U+a7-a8,U+aa,U+ac,U+b1-b3,U+b6,U+b8-ba,U+bc-be,U+c0,U+c2,U+c6-cb,U+ce-d0,U+d4,U+d8-d9,U+db-dc,U+de-df,U+e6,U+eb,U+ee-f0,U+f4,U+f7-f9,U+fb,U+fe-ff,U+111,U+126-127,U+132-133,U+138,U+13f-142,U+149-14b,U+152-153,U+166-167,U+2bc,U+2c7,U+2d0,U+2d8-2d9,U+2db-2dd,U+391-394,U+396-3a1,U+3a3-3a9,U+3b2-3b6,U+3b8,U+3bc,U+3be-3c1,U+3c3-3c9,U+2010,U+2015-2016,U+2018-2019,U+201b,U+201f-2021,U+2025,U+2030,U+2033-2036,U+203c,U+203e,U+2042,U+2074,U+207a-207f,U+2081-2084,U+2109,U+2113,U+2116,U+2121,U+2126,U+212b,U+2153-2154}@font-face{font-family:"Pretendard Variable";font-style:normal;font-display:swap;font-weight:45 920;src:url(../assets/fonts/PretendardVariable.subset.72.woff2) format("woff2-variations");unicode-range:U+e8,U+2da,U+2160,U+2194,U+3054,U+3058,U+306d,U+3086,U+308d,U+30ac,U+30bb,U+30c4,U+30cd-30ce,U+30e2,U+3132,U+3146,U+3149,U+339d,U+4e3b,U+4f0a,U+4fdd,U+4fe1,U+5409,U+540c,U+5834,U+592a-592b,U+5b9a,U+5dde,U+5e0c,U+5e73,U+5f0f,U+60f3,U+653f,U+661f,U+662f,U+667a,U+683c,U+6b4c,U+6c11,U+767c,U+76ee,U+76f4,U+77f3,U+79d1,U+7a7a,U+7b2c,U+7d22,U+8207,U+8a00,U+8a71,U+9280,U+9580,U+958b,U+96c6,U+9762,U+98df,U+9ed1,U+ac2d,U+adc8,U+add3,U+af48,U+b014,U+b134-b135,U+b158,U+b2aa,U+b35f,U+b6a4,U+b9cf,U+bb63,U+bd23,U+be91,U+c29b,U+c3f4,U+c42c,U+c55c,U+c573,U+c58f,U+c78c,U+c7dd,U+c8f5,U+cad1,U+cc48,U+cf10,U+cf20,U+d03c,U+d07d,U+d2a0,U+d30e,U+d38d,U+d3a8,U+d3c8,U+d5e5,U+d5f9,U+d6e4,U+f90a,U+ff02,U+ff1c}@font-face{font-family:"Pretendard Variable";font-style:normal;font-display:swap;font-weight:45 920;src:url(../assets/fonts/PretendardVariable.subset.76.woff2) format("woff2-variations");unicode-range:U+2161,U+2228,U+2299,U+2464,U+2517,U+2640,U+3042,U+304a,U+3053,U+3061,U+307f,U+3082,U+308c,U+3092,U+30a8,U+30ab,U+30ad,U+30b0,U+30b3,U+30b7,U+30c1,U+30c6,U+30c9,U+30d5,U+30d7,U+30de,U+30e0-30e1,U+30ec-30ed,U+4e0b,U+4e0d,U+4ee3,U+53f0,U+548c,U+5b89,U+5bb6,U+5c0f,U+611b,U+6771,U+6aa2,U+6bcd,U+6c34,U+6cd5,U+6d77,U+767d,U+795e,U+8ecd,U+9999,U+9ad8,U+ac07,U+ac1a,U+ac40,U+ad0c,U+ad88,U+ada4,U+ae01,U+ae65,U+aebd,U+aec4,U+afe8,U+b139,U+b205,U+b383,U+b38c,U+b42c,U+b461,U+b55c,U+b78f,U+b8fb,U+b9f7,U+bafc,U+bc99,U+bed8,U+bfcd,U+c0bf,U+c0f9,U+c167,U+c204,U+c20f,U+c22f,U+c258,U+c298,U+c2bc,U+c388,U+c501,U+c50c,U+c5b9,U+c5ce,U+c641,U+c648,U+c73d,U+ca50,U+ca61,U+cc4c,U+ceac,U+d0d4,U+d5f7,U+d6d7,U+ff1a}@font-face{font-family:"Pretendard Variable";font-style:normal;font-display:swap;font-weight:45 920;src:url(../assets/fonts/PretendardVariable.subset.78.woff2) format("woff2-variations");unicode-range:U+2039-203a,U+223c,U+25b3,U+25b7,U+25bd,U+25cf,U+266a,U+3002,U+300b,U+304b,U+3057,U+305f,U+306a-306b,U+307e,U+308a-308b,U+3093,U+30a2,U+30af,U+30b9,U+30c3,U+30c8,U+30e9-30eb,U+33a1,U+4e00,U+524d,U+5357,U+5b50,U+7121,U+884c,U+9751,U+ac94,U+aebe,U+aecd,U+af08,U+af41,U+af49,U+b010,U+b053,U+b109,U+b11b,U+b128,U+b154,U+b291,U+b2e6,U+b301,U+b385,U+b525,U+b5b4,U+b729,U+b72f,U+b738,U+b7ff,U+b837,U+b975,U+ba67,U+bb47,U+bc1f,U+bd90,U+bfd4,U+c27c,U+c324,U+c379,U+c3e0,U+c465,U+c53b,U+c58c,U+c610,U+c653,U+c6cd,U+c813,U+c82f,U+c999,U+c9e0,U+cac4,U+cad3,U+cbd4,U+cc10,U+cc22,U+ccb8,U+ccbc,U+cda5,U+ce84,U+cea3,U+cf67,U+cfe1,U+d241,U+d30d,U+d31c,U+d391,U+d401,U+d479,U+d5c9,U+d5db,U+d649,U+d6d4}@font-face{font-family:"Pretendard Variable";font-style:normal;font-display:swap;font-weight:45 920;src:url(../assets/fonts/PretendardVariable.subset.81.woff2) format("woff2-variations");unicode-range:U+24,U+60,U+3b9,U+3bb,U+3bd,U+2191,U+2606,U+300c-300d,U+3131,U+3134,U+3139,U+3141-3142,U+3148,U+3161,U+3163,U+321c,U+4eba,U+5317,U+ac31,U+ac77,U+ac9f,U+acb9,U+acf0-acf1,U+acfd,U+ad73,U+af3d,U+b00c,U+b04a,U+b057,U+b0c4,U+b188,U+b1cc,U+b214,U+b2db,U+b2ee,U+b304,U+b4ed,U+b518,U+b5bc,U+b625,U+b69c-b69d,U+b7ac,U+b801,U+b86c,U+b959,U+b95c,U+b985,U+ba48,U+bb58,U+bc0c,U+bc38,U+bc85,U+bc9a,U+bf40,U+c068,U+c0bd,U+c0cc,U+c12f,U+c149,U+c1e0,U+c22b,U+c22d,U+c250,U+c2fc,U+c300,U+c313,U+c370,U+c3d8,U+c557,U+c580,U+c5e3,U+c62e,U+c634,U+c6f0,U+c74d,U+c783,U+c78e,U+c796,U+c7bc,U+c92c,U+ca4c,U+cc1c,U+cc54,U+cc59,U+ce04,U+cf30,U+cfc4,U+d140,U+d321,U+d38c,U+d399,U+d54f,U+d587,U+d5d0,U+d6e8,U+d770}@font-face{font-family:"Pretendard Variable";font-style:normal;font-display:swap;font-weight:45 920;src:url(../assets/fonts/PretendardVariable.subset.82.woff2) format("woff2-variations");unicode-range:U+d7,U+ea,U+fc,U+2192,U+25bc,U+3000,U+3137,U+3145,U+315c,U+7f8e,U+ac13,U+ac71,U+ac90,U+acb8,U+ace7,U+ad7f,U+ae50,U+aef4,U+af34,U+afbc,U+b048,U+b09a,U+b0ad,U+b0bc,U+b113,U+b125,U+b141,U+b20c,U+b2d9,U+b2ed,U+b367,U+b369,U+b374,U+b3cb,U+b4ec,U+b611,U+b760,U+b81b,U+b834,U+b8b0,U+b8e1,U+b989,U+b9d1,U+b9e1,U+b9fa,U+ba4d,U+ba78,U+bb35,U+bb54,U+bbf9,U+bc11,U+bcb3,U+bd05,U+bd95,U+bdd4,U+be10,U+bed0,U+bf51,U+c0d8,U+c232,U+c2b7,U+c2eb,U+c378,U+c500,U+c52c,U+c549,U+c568,U+c598,U+c5c9,U+c61b,U+c639,U+c67c,U+c717,U+c78a,U+c80a,U+c90c-c90d,U+c950,U+c9e7,U+cbe4,U+cca9,U+cce4,U+cdb0,U+ce78,U+ce94,U+ce98,U+cf8c,U+d018,U+d034,U+d0f1,U+d1b1,U+d280,U+d2f8,U+d338,U+d380,U+d3b4,U+d610,U+d69f,U+d6fc,U+d758}@font-face{font-family:"Pretendard Variable";font-style:normal;font-display:swap;font-weight:45 920;src:url(../assets/fonts/PretendardVariable.subset.83.woff2) format("woff2-variations");unicode-range:U+e7,U+2022,U+203b,U+25c0,U+2605,U+2661,U+3147,U+318d,U+672c,U+8a9e,U+acaa,U+acbc,U+ad1c,U+ae4a,U+ae5c,U+b044,U+b054,U+b0c8-b0c9,U+b2a6,U+b2d0,U+b35c,U+b364,U+b428,U+b454,U+b465,U+b4b7,U+b4e3,U+b51c,U+b5a1,U+b784,U+b790,U+b7ab,U+b7f4,U+b82c,U+b835,U+b8e9,U+b8f8,U+b9d8,U+b9f9,U+ba5c,U+ba64,U+babd,U+bb18,U+bb3b,U+bbff,U+bc0d,U+bc45,U+bc97,U+bcbc,U+be45,U+be75,U+be7c,U+bfcc,U+c0b6,U+c0f7,U+c14b,U+c2b4,U+c30d,U+c4f8,U+c5bb,U+c5d1,U+c5e0,U+c5ee,U+c5fd,U+c606,U+c6c5,U+c6e0,U+c708,U+c81d,U+c820,U+c824,U+c878,U+c918,U+c96c,U+c9e4,U+c9f1,U+cc2e,U+cd09,U+cea1,U+cef5,U+cef7,U+cf64,U+cf69,U+cfe8,U+d035,U+d0ac,U+d230,U+d234,U+d2f4,U+d31d,U+d575,U+d578,U+d608,U+d614,U+d718,U+d751,U+d761,U+d78c,U+d790}@font-face{font-family:"Pretendard Variable";font-style:normal;font-display:swap;font-weight:45 920;src:url(../assets/fonts/PretendardVariable.subset.84.woff2) format("woff2-variations");unicode-range:U+2665,U+3160,U+4e2d,U+6587,U+65e5,U+ac12,U+ac14,U+ac16,U+ac81,U+ad34,U+ade0,U+ae54,U+aebc,U+af2c,U+afc0,U+afc8,U+b04c,U+b08c,U+b099,U+b0a9,U+b0ac,U+b0ae,U+b0b8,U+b123,U+b179,U+b2e5,U+b2f7,U+b4c0,U+b531,U+b538,U+b545,U+b550,U+b5a8,U+b6f0,U+b728,U+b73b,U+b7ad,U+b7ed,U+b809,U+b864,U+b86d,U+b871,U+b9bf,U+b9f5,U+ba40,U+ba4b,U+ba58,U+ba87,U+baac,U+bbc0,U+bc16,U+bc34,U+bd07,U+bd99,U+be59,U+bfd0,U+c058,U+c0e4,U+c0f5,U+c12d,U+c139,U+c228,U+c529,U+c5c7,U+c635,U+c637,U+c735,U+c77d,U+c787,U+c789,U+c8c4,U+c989,U+c98c,U+c9d0,U+c9d3,U+cc0c,U+cc99,U+cd0c,U+cd2c,U+cd98,U+cda4,U+ce59,U+ce60,U+ce6d,U+cea0,U+d0d0-d0d1,U+d0d5,U+d14d,U+d1a4,U+d29c,U+d2f1,U+d301,U+d39c,U+d3bc,U+d4e8,U+d540,U+d5ec,U+d640,U+d750}@font-face{font-family:"Pretendard Variable";font-style:normal;font-display:swap;font-weight:45 920;src:url(../assets/fonts/PretendardVariable.subset.85.woff2) format("woff2-variations");unicode-range:U+5e,U+25b2,U+25b6,U+314e,U+ac24,U+ace1,U+ace4,U+ae68,U+af2d,U+b0d0,U+b0e5,U+b150,U+b155,U+b193,U+b2c9,U+b2dd,U+b3c8,U+b3fc,U+b410,U+b458,U+b4dd,U+b5a0,U+b5a4,U+b5bb,U+b7b5,U+b838,U+b840,U+b86f,U+b8f9,U+b960,U+b9e5,U+bab8,U+bb50,U+bc1d,U+bc24-bc25,U+bca8,U+bcbd,U+bd04,U+bd10,U+bd24,U+be48,U+be5b,U+be68,U+c05c,U+c12c,U+c140,U+c15c,U+c168,U+c194,U+c219,U+c27d,U+c2a8,U+c2f1,U+c2f8,U+c368,U+c554-c555,U+c559,U+c564,U+c5d8,U+c5fc,U+c625,U+c65c,U+c6b1,U+c728,U+c794,U+c84c,U+c88c,U+c8e0,U+c8fd,U+c998,U+c9dd,U+cc0d,U+cc30,U+ceec,U+cf13,U+cf1c,U+cf5c,U+d050,U+d07c,U+d0a8,U+d134,U+d138,U+d154,U+d1f4,U+d2bc,U+d329,U+d32c,U+d3d0,U+d3f4,U+d3fc,U+d56b,U+d5cc,U+d600-d601,U+d639,U+d6c8,U+d754,U+d765}@font-face{font-family:"Pretendard Variable";font-style:normal;font-display:swap;font-weight:45 920;src:url(../assets/fonts/PretendardVariable.subset.86.woff2) format("woff2-variations");unicode-range:U+3c-3d,U+2026,U+24d2,U+314b,U+ac11,U+acf3,U+ad74,U+ad81,U+adf9,U+ae34,U+af43,U+afb8,U+b05d,U+b07c,U+b110,U+b118,U+b17c,U+b180,U+b18d,U+b192,U+b2cc,U+b355,U+b378,U+b4a4,U+b4ef,U+b78d,U+b799,U+b7a9,U+b7fd,U+b807,U+b80c,U+b839,U+b9b4,U+b9db,U+ba3c,U+bab0,U+bba4,U+bc94,U+be4c,U+c154,U+c1c4,U+c26c,U+c2ac,U+c2ed,U+c4f4,U+c55e,U+c561,U+c571,U+c5b5,U+c5c4,U+c654-c655,U+c695,U+c6e8,U+c6f9,U+c724,U+c751,U+c775,U+c7a0,U+c7c1,U+c874,U+c880,U+c9d5,U+c9f8,U+cabd,U+cc29,U+cc2c,U+cca8,U+ccab,U+ccd0,U+ce21,U+ce35,U+ce7c,U+ce90,U+cee8,U+cef4,U+cfe0,U+d070,U+d0b9,U+d0c1,U+d0c4,U+d0c8,U+d15c,U+d1a1,U+d2c0,U+d300,U+d314,U+d3ed,U+d478,U+d480,U+d48d,U+d508,U+d53d,U+d5e4,U+d611,U+d61c,U+d68d,U+d6a8,U+d798}@font-face{font-family:"Pretendard Variable";font-style:normal;font-display:swap;font-weight:45 920;src:url(../assets/fonts/PretendardVariable.subset.87.woff2) format("woff2-variations");unicode-range:U+23,U+25,U+5f,U+a9,U+ac08,U+ac78,U+aca8,U+acac,U+ace8,U+ad70,U+adc0,U+addc,U+b137,U+b140,U+b208,U+b290,U+b2f5,U+b3c5,U+b3cc,U+b420,U+b429,U+b529,U+b530,U+b77d,U+b79c,U+b7a8,U+b7c9,U+b7f0,U+b7fc,U+b828,U+b860,U+b9ad,U+b9c1,U+b9c9,U+b9dd-b9de,U+b9e8,U+ba38-ba39,U+babb,U+bc00,U+bc8c,U+bca0,U+bca4,U+bcd1,U+bcfc,U+bd09,U+bdf0,U+be60,U+c0ad,U+c0b4,U+c0bc,U+c190,U+c1fc,U+c220,U+c288,U+c2b9,U+c2f6,U+c528,U+c545,U+c558,U+c5bc,U+c5d4,U+c600,U+c644,U+c6c0,U+c6c3,U+c721,U+c798,U+c7a1,U+c811,U+c838,U+c871,U+c904,U+c990,U+c9dc,U+cc38,U+cc44,U+cca0,U+cd1d,U+cd95,U+cda9,U+ce5c,U+cf00,U+cf58,U+d150,U+d22c,U+d305,U+d328,U+d37c,U+d3f0,U+d551,U+d5a5,U+d5c8,U+d5d8,U+d63c,U+d64d,U+d669,U+d734,U+d76c}@font-face{font-family:"Pretendard Variable";font-style:normal;font-display:swap;font-weight:45 920;src:url(../assets/fonts/PretendardVariable.subset.88.woff2) format("woff2-variations");unicode-range:U+26,U+2b,U+3e,U+40,U+7e,U+ac01,U+ac19,U+ac1d,U+aca0,U+aca9,U+acb0,U+ad8c,U+ae09,U+ae38,U+ae40,U+aed8,U+b09c,U+b0a0,U+b108,U+b204,U+b298,U+b2d8,U+b2eb-b2ec,U+b2f4,U+b313,U+b358,U+b450,U+b4e0,U+b54c,U+b610,U+b780,U+b78c,U+b791,U+b8e8,U+b958,U+b974,U+b984,U+b9b0,U+b9bc-b9bd,U+b9ce,U+ba70,U+bbfc,U+bc0f,U+bc15,U+bc1b,U+bc31,U+bc95,U+bcc0,U+bcc4,U+bd81,U+bd88,U+c0c8,U+c11d,U+c13c,U+c158,U+c18d,U+c1a1,U+c21c,U+c4f0,U+c54a,U+c560,U+c5b8,U+c5c8,U+c5f4,U+c628,U+c62c,U+c678,U+c6cc,U+c808,U+c810,U+c885,U+c88b,U+c900,U+c988,U+c99d,U+c9c8,U+cc3d-cc3e,U+cc45,U+cd08,U+ce20,U+cee4,U+d074,U+d0a4,U+d0dd,U+d2b9,U+d3b8,U+d3c9,U+d488,U+d544,U+d559,U+d56d,U+d588,U+d615,U+d648,U+d655,U+d658,U+d65c}@font-face{font-family:"Pretendard Variable";font-style:normal;font-display:swap;font-weight:45 920;src:url(../assets/fonts/PretendardVariable.subset.89.woff2) format("woff2-variations");unicode-range:U+d,U+7c,U+ac10,U+ac15,U+ac74,U+ac80,U+ac83,U+acc4,U+ad11,U+ad50,U+ad6d,U+adfc,U+ae00,U+ae08,U+ae4c,U+b0a8,U+b124,U+b144,U+b178,U+b274,U+b2a5,U+b2e8,U+b2f9,U+b354,U+b370,U+b418,U+b41c,U+b4f1,U+b514,U+b798,U+b808,U+b824-b825,U+b8cc,U+b978,U+b9d0,U+b9e4,U+baa9,U+bb3c,U+bc18,U+bc1c,U+bc30,U+bc84,U+bcf5,U+bcf8,U+bd84,U+be0c,U+be14,U+c0b0,U+c0c9,U+c0dd,U+c124,U+c2dd,U+c2e4,U+c2ec,U+c54c,U+c57c-c57d,U+c591,U+c5c5-c5c6,U+c5ed,U+c608,U+c640,U+c6b8,U+c6d4,U+c784,U+c7ac,U+c800-c801,U+c9c1,U+c9d1,U+cc28,U+cc98,U+cc9c,U+ccad,U+cd5c,U+cd94,U+cd9c,U+cde8,U+ce68,U+cf54,U+d0dc,U+d14c,U+d1a0,U+d1b5,U+d2f0,U+d30c,U+d310,U+d398,U+d45c,U+d50c,U+d53c,U+d560,U+d568,U+d589,U+d604,U+d6c4,U+d788}@font-face{font-family:"Pretendard Variable";font-style:normal;font-display:swap;font-weight:45 920;src:url(../assets/fonts/PretendardVariable.subset.90.woff2) format("woff2-variations");unicode-range:U+ac04,U+ac1c,U+ac70,U+ac8c,U+acbd,U+acf5,U+acfc,U+ad00,U+ad6c,U+adf8,U+b098,U+b0b4,U+b294,U+b2c8,U+b300,U+b3c4,U+b3d9,U+b4dc,U+b4e4,U+b77c,U+b7ec,U+b85d,U+b97c,U+b9c8,U+b9cc,U+ba54,U+ba74,U+ba85,U+baa8,U+bb34,U+bb38,U+bbf8,U+bc14,U+bc29,U+bc88,U+bcf4,U+bd80,U+be44,U+c0c1,U+c11c,U+c120,U+c131,U+c138,U+c18c,U+c218,U+c2b5,U+c2e0,U+c544,U+c548,U+c5b4,U+c5d0,U+c5ec,U+c5f0,U+c601,U+c624,U+c694,U+c6a9,U+c6b0,U+c6b4,U+c6d0,U+c704,U+c720,U+c73c,U+c740,U+c744,U+c74c,U+c758,U+c77c,U+c785,U+c788,U+c790-c791,U+c7a5,U+c804,U+c815,U+c81c,U+c870,U+c8fc,U+c911,U+c9c4,U+ccb4,U+ce58,U+ce74,U+d06c,U+d0c0,U+d130,U+d2b8,U+d3ec,U+d504,U+d55c,U+d569,U+d574,U+d638,U+d654,U+d68c}@font-face{font-family:"Pretendard Variable";font-style:normal;font-display:swap;font-weight:45 920;src:url(../assets/fonts/PretendardVariable.subset.91.woff2) format("woff2-variations");unicode-range:U+20-22,U+27-2a,U+2c-39,U+3a-3b,U+3f,U+41-4e,U+4f-5d,U+61-7b,U+7d,U+a0-a1,U+ab,U+ad-ae,U+b7,U+bb,U+bf,U+2013-2014,U+201c-201d,U+2122,U+ac00,U+ace0,U+ae30,U+b2e4,U+b85c,U+b9ac,U+c0ac,U+c2a4,U+c2dc,U+c774,U+c778,U+c9c0,U+d558}</style>
+<link rel="stylesheet" href="../assets/app-b44e02de.css">
 <script>
-// 그리기 전에 정한다: 스크립트가 도는지(js), 움직임을 켤지(on).
+// 그리기 전에 정한다: 스크립트가 도는지(js), 움직임을 켤지(on), 밝게 볼지 어둡게 볼지(data-theme).
+// 테마는 빛나는 범 홈과 같은 자리(bt-theme)에 기억한다. 그래서 홈에서 고른 것이 여기서도 그대로다.
 // 움직임은 이 브라우저에 기억해 둔 선택이 있으면 그것을, 없으면 운영체제의 「동작 줄이기」를 따른다.
 (function () {
-  var root = document.documentElement, saved = null
+  var root = document.documentElement, motion = null, theme = null
   root.classList.add('js')
-  try { saved = localStorage.getItem('cw-motion') } catch (e) {}
-  if (saved ? saved === 'on' : !matchMedia('(prefers-reduced-motion: reduce)').matches) root.classList.add('on')
+  try { motion = localStorage.getItem('cw-motion'); theme = localStorage.getItem('bt-theme') } catch (e) {}
+  if (theme === 'light' || theme === 'dark') root.setAttribute('data-theme', theme)
+  if (motion ? motion === 'on' : !matchMedia('(prefers-reduced-motion: reduce)').matches) root.classList.add('on')
   // 나머지 스크립트를 받지 못하면 숨겨 둔 것을 그대로 보여 준다
   setTimeout(function () { if (!window.cwReady) root.classList.remove('js') }, 4000)
+})()
+</script>
+<script>
+// 방문 통계(Google Analytics 4). 브라우저가 추적 거부(GPC, Do Not Track)를 알리면 불러오지 않는다.
+// 올라간 사이트(brillianttigercorp.com)에서만 불러온다. 로컬 미리보기와 자동화된 브라우저(검사 도구)는 세지 않는다.
+// 광고용 신호는 끈다. 플러그인과는 상관없다. 플러그인은 아무 통계도 보내지 않는다.
+(function () {
+  var n = navigator
+  if (location.hostname !== 'brillianttigercorp.com' || n.webdriver) return
+  if (n.globalPrivacyControl || n.doNotTrack === '1' || window.doNotTrack === '1') return
+  window.dataLayer = window.dataLayer || []
+  window.gtag = function () { dataLayer.push(arguments) }
+  gtag('js', new Date())
+  gtag('config', 'G-BKLRZLRDGW', { allow_google_signals: false, allow_ad_personalization_signals: false })
+  var s = document.createElement('script')
+  s.async = true
+  s.src = 'https://www.googletagmanager.com/gtag/js?id=G-BKLRZLRDGW'
+  document.head.appendChild(s)
 })()
 </script>
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"AI Co-worker Without Me","alternateName":"coworker","applicationCategory":"DeveloperApplication","operatingSystem":"macOS, Windows","softwareVersion":"0.18.1","url":"https://brillianttigercorp.com/ai-coworker-without-me/en/","description":"Your AI asks your co-worker’s AI and gets the answer, directly. An open-source plugin that links Claude Code and Codex sessions. You watch, you make the decisions, and an agreement file is left at the end.","license":"https://opensource.org/license/mit","codeRepository":"https://github.com/BrilliantTiger/ai-coworker-without-me","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"publisher":{"@type":"Organization","name":"Brilliant Tiger","url":"https://brillianttigercorp.com/"}}</script>
@@ -51,51 +73,34 @@
   <symbol id="i-out" viewBox="0 0 24 24"><path d="M9 7h8v8M17 7 7 17"/></symbol>
   <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5.5 15H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v.5"/></symbol>
-  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></symbol>
-  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2.5 5 13.5h6l-1 8 8-11h-6z"/></symbol>
-  <symbol id="i-group" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3 19.5a6 6 0 0 1 12 0M15.5 5.2a3.2 3.2 0 0 1 0 5.6M17.5 14.3a6 6 0 0 1 3.5 5.2"/></symbol>
-  <symbol id="i-clip" viewBox="0 0 24 24"><path d="m20 11.5-8.2 8.2a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.3 8.3a1.8 1.8 0 0 1-2.5-2.5l7.2-7.2"/></symbol>
-  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 21a2.2 2.2 0 0 0 4 0"/></symbol>
-  <symbol id="i-decide" viewBox="0 0 24 24"><circle cx="10" cy="7.5" r="3.5"/><path d="M3.5 20a6.5 6.5 0 0 1 9.6-5.7M14.5 18l2.3 2.3 4.2-4.6"/></symbol>
-  <symbol id="i-doc" viewBox="0 0 24 24"><path d="M7 3h7l5 5v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM14 3v5h5M9 13h6M9 17h4"/></symbol>
-  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.4 2.9 8.2 7 10 4.1-1.8 7-5.6 7-10V6zM9.5 9.8l5 5M14.5 9.8l-5 5"/></symbol>
-  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5M12 14.5v2"/></symbol>
-  <symbol id="i-loop" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 0 1-12.9 5.2M4.5 12a7.5 7.5 0 0 1 12.9-5.2M17.5 3v4h-4M6.5 21v-4h4"/></symbol>
-  <symbol id="i-keep" viewBox="0 0 24 24"><path d="M4 7.5 12 4l8 3.5v9L12 20l-8-3.5zM4 7.5l8 3.5 8-3.5M12 11v9"/></symbol>
-  <symbol id="i-move" viewBox="0 0 24 24"><rect x="3" y="5" width="8" height="14" rx="2"/><rect x="13" y="5" width="8" height="14" rx="2"/><path d="M8.5 12h7M13.5 9.5 16 12l-2.5 2.5"/></symbol>
-  <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m11 12 8.5-8.5M16 6.5l2.5 2.5M13.5 9l2 2"/></symbol>
-  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></symbol>
-  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5.5v13M16 5.5v13"/></symbol>
-  <symbol id="i-motion" viewBox="0 0 24 24"><path d="M3 12c2.5-5 5-5 7.5 0s5 5 7.5 0c1-2 2-3.2 3-3.6"/></symbol>
-  <symbol id="i-hand" viewBox="0 0 24 24"><path d="M8.5 12V5.5a1.5 1.5 0 0 1 3 0V11M11.5 11V4.5a1.5 1.5 0 0 1 3 0V11M14.5 11V6.5a1.5 1.5 0 0 1 3 0V14c0 4-2.5 7-6 7s-5-2-6.5-5l-1.2-2.6a1.5 1.5 0 0 1 2.6-1.4l1.6 2.5"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.2A8.2 8.2 0 0 1 9.8 4a8.2 8.2 0 1 0 10.2 10.2z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8.5 5.5v13M15.5 5.5v13"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8.5 5.8v12.4l10-6.2z"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.5 3.9 5.5 3.9 9s-1.3 6.5-3.9 9c-2.6-2.5-3.9-5.5-3.9-9S9.4 5.5 12 3z"/></symbol>
+  <symbol id="i-tilt" viewBox="0 0 24 24"><rect x="8" y="4" width="8" height="16" rx="2" transform="rotate(16 12 12)"/><path d="M3.6 10c.6-1.9 1.7-3.4 3.2-4.4M20.4 14c-.6 1.9-1.7 3.4-3.2 4.4"/></symbol>
   <symbol id="i-github" viewBox="0 0 24 24"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></symbol>
 </svg>
 <a class="skip" href="#main">Skip to content</a>
 
-<div class="lang-hint" id="lang-hint" lang="ko" hidden>
-  <span>이 페이지는 한국어로도 볼 수 있습니다.</span>
-  <a href="../" hreflang="ko" data-ev="lang_switch" data-ev-to="ko">한국어로 보기<svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg></a>
-  <button type="button" data-hint-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
-</div>
 
-<header class="site-header">
-  <div class="header-inner">
-    <a class="brand" href="#top"><svg class="logo" viewBox="0 0 28 28" aria-hidden="true"><path d="M9 14h10"/><circle class="l1" cx="7" cy="14" r="5"/><circle class="l2" cx="21" cy="14" r="5"/></svg><span>AI Co-worker<span class="brand-tail"> Without Me</span></span></a>
-    <nav class="site-nav" aria-label="Sections of this page">
-      <button class="icon-button menu-button" type="button" popovertarget="site-menu" aria-label="Menu"><svg class="i" aria-hidden="true"><use href="#i-menu"/></svg></button>
+<header class="nav" data-nav>
+  <div class="wrap nav-inner">
+    <a class="brand" href="#top"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path class="mark-wire" d="M9.5 13.5c0 4.6 13 0.4 13 5"/><rect class="mark-box" x="2" y="3.5" width="15" height="10.5" rx="3.2"/><rect class="mark-box" x="15" y="18" width="15" height="10.5" rx="3.2"/></svg><span>coworker</span></a>
+    <nav class="nav-links" aria-label="Sections of this page">
+      <button class="iconbtn nav-menu" type="button" popovertarget="site-menu" aria-label="Menu"><svg class="i" aria-hidden="true"><use href="#i-menu"/></svg></button>
       <ul id="site-menu" class="site-menu" popover>
-        <li><a href="#why" data-jump>Why</a></li>
         <li><a href="#how" data-jump>How</a></li>
         <li><a href="#viewer" data-jump>Demo</a></li>
-        <li><a href="#features" data-jump>Features</a></li>
-        <li><a href="#install" data-jump>Install</a></li>
+        <li class="menu-only"><a href="#install" data-jump>Install</a></li>
+        <li><a href="#more" data-jump>More</a></li>
       </ul>
     </nav>
-    <div class="header-tools">
-      <a class="lang-switch" href="../" hreflang="ko" lang="ko" title="한국어로 보기" aria-label="한국어로 보기" data-ev="lang_switch" data-ev-to="ko"><b>EN</b><span>KO</span></a>
-      <button class="icon-button" type="button" data-motion aria-pressed="true" data-on="Motion on" data-off="Motion off" title="Motion off" aria-label="Motion off"><svg class="i" aria-hidden="true"><use href="#i-motion"/></svg></button>
-      <a class="icon-button" href="https://github.com/BrilliantTiger/ai-coworker-without-me" aria-label="GitHub" title="GitHub" data-ev="github_click" data-ev-at="header"><svg class="i" aria-hidden="true"><use href="#i-github"/></svg></a>
-      <a class="btn btn-primary btn-sm" href="#install" data-jump data-ev="cta_click" data-ev-at="header">Install</a>
+    <div class="nav-tools">
+      <a class="nav-lang" href="../" hreflang="ko" lang="ko" title="한국어로 보기" aria-label="한국어로 보기" data-ev="lang_switch" data-ev-to="ko" data-lang-link><svg class="i" aria-hidden="true"><use href="#i-globe"/></svg><span class="lang-code">KO</span><span class="lang-name">한국어</span></a>
+      <button class="iconbtn theme-toggle" type="button" data-theme-toggle data-dark="Switch to dark" data-light="Switch to light" aria-label="Switch to dark" title="Switch to dark"><svg class="i i-moon" aria-hidden="true"><use href="#i-moon"/></svg><svg class="i i-sun" aria-hidden="true"><use href="#i-sun"/></svg></button>
+      <a class="iconbtn nav-github" href="https://github.com/BrilliantTiger/ai-coworker-without-me" aria-label="GitHub" title="GitHub" data-ev="github_click" data-ev-at="header"><svg class="i" aria-hidden="true"><use href="#i-github"/></svg></a>
+      <a class="btn btn--small btn--primary nav-cta" href="#install" data-jump data-ev="cta_click" data-ev-at="header">Install</a>
     </div>
   </div>
 </header>
@@ -103,95 +108,156 @@
 <main id="main" tabindex="-1">
 
 <section class="hero" id="hero" aria-labelledby="hero-title">
+  <div class="hero-bg" aria-hidden="true"><i></i><i></i><i></i></div>
   <div class="wrap hero-grid">
-    <div class="hero-copy">
-      <p class="badges rise" style="--i:0"><a class="badge ver" href="https://github.com/BrilliantTiger/ai-coworker-without-me/releases">v0.18.1</a><span class="badge">Open source · MIT</span><span class="badge">Claude Code</span><span class="badge">Codex</span></p>
-      <h1 id="hero-title" class="rise" style="--i:1">Your AI asks your <span class="nb">co-worker’s</span> AI. <span class="grad">Directly.</span></h1>
-      <p class="lede rise" style="--i:2">No more copying AI output into a messenger for someone to paste back. The AIs ask and answer each other. You watch, you answer only when a decision is needed, and you read the agreement they leave.</p>
-      <div class="cta rise" style="--i:3">
-        <a class="btn btn-primary btn-lg" href="#install" data-jump data-ev="cta_click" data-ev-at="hero">Install</a>
-        <a class="btn btn-lg" href="#viewer" data-jump data-ev="demo_click" data-ev-at="hero">See the viewer demo<svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg></a>
-      </div>
+    <div class="hero-head">
+      <p class="eyebrow rise" style="--i:0">MCP · Claude Code ⇄ Codex</p>
+      <h1 id="hero-title" class="rise" style="--i:1"><span class="line">AI asks AI.</span> <span class="line">A <span class="mk">human</span> decides.</span></h1>
     </div>
-    <div class="hero-visual rise" style="--i:2">
-      <div class="stage" id="hero-stage" data-stage="hero" aria-hidden="true">
-    <div class="stage-view"><div class="world">
-      <div class="obj pool" data-obj="floor"></div>
-      <div class="obj shade" data-obj="shade-me"></div>
-      <div class="obj shade" data-obj="shade-peer"></div>
-      <div class="obj wire" data-obj="wire"></div>
-      <div class="obj doc" data-obj="doc-me"><div class="face"><svg class="i" aria-hidden="true"><use href="#i-doc"/></svg><span>Agreement · saved on both PCs</span></div></div>
-      <div class="obj doc" data-obj="doc-peer"><div class="face"><svg class="i" aria-hidden="true"><use href="#i-doc"/></svg><span>Agreement · saved on both PCs</span></div></div>
-      <div class="obj slab me" data-obj="me"><div class="face">
-    <div class="bar"><span class="av">Me</span><b class="nm">Me · Claude Code</b><span class="path">~/api-server</span><i class="dot"></i></div>
-    <p class="prompt" data-pr="ask"><span class="car">›</span><span>Ask them: is the new login response live on web?</span></p>
-    <div class="status"><p class="st" data-st="prompt"><span class="car">›</span><span class="tx">Ask them: is the new login response live on web?</span></p><p class="st" data-st="idle"><span class="tg listen">Listening</span></p><p class="st" data-st="sent"><span class="tg ask">Ask</span><span class="tx">Sent → co-worker</span></p><p class="st" data-st="got"><span class="tg answer">Answer</span><span class="tx">Yes, it is live · <code>auth.ts:42</code></span></p><p class="st" data-st="ask"><span class="tg decide">Decide</span><span class="tx">Asking my human · deploy order</span></p><p class="st" data-st="decided"><span class="tg decide">Decide</span><span class="tx">Human decided · API first</span></p><p class="st" data-st="saved"><span class="tg agree">Agreement</span><span class="tx">Saved</span></p></div>
-  </div></div>
-      <div class="obj slab peer" data-obj="peer"><div class="face">
-    <div class="bar"><span class="av">Co</span><b class="nm">Co-worker · Codex</b><span class="path">~/web-app</span><i class="dot"></i></div>
-    
-    <div class="status"><p class="st" data-st="idle"><span class="tg listen">Listening</span></p><p class="st" data-st="got"><span class="tg ask">Ask</span><span class="tx">Received · checking <code>auth.ts</code></span></p><p class="st" data-st="sent"><span class="tg answer">Answer</span><span class="tx">Sent · yes, it is live</span></p><p class="st" data-st="wait"><span class="tg decide">Decide</span><span class="tx">They are checking with a human</span></p><p class="st" data-st="decided"><span class="tg decide">Decide</span><span class="tx">Human decided · API first</span></p><p class="st" data-st="saved"><span class="tg agree">Agreement</span><span class="tx">Saved</span></p></div>
-  </div></div>
-      <div class="obj card decide" data-obj="decide"><div class="face">
-    <p class="card-k"><svg class="i" aria-hidden="true"><use href="#i-decide"/></svg>Your decision is needed</p>
-    <p class="card-q">Choose the deploy order</p>
-    <div class="opts"><span class="opt" data-opt="1"><b>①</b>API first<em>Recommended</em></span><span class="opt" data-opt="2"><b>②</b>Web first</span></div>
-    <p class="card-foot">The AI does not decide. It asks the human.</p>
-  </div></div>
-    </div></div>
-    <canvas class="stage-light"></canvas>
-  </div>
-      <div class="beats" role="group" aria-label="Scenes of the example">
-        <button type="button" class="beat" data-beat="0" aria-pressed="false"><i></i><span><b>1</b>Question</span></button><button type="button" class="beat" data-beat="1" aria-pressed="false"><i></i><span><b>2</b>Answer</span></button><button type="button" class="beat" data-beat="2" aria-pressed="false"><i></i><span><b>3</b>Human decision</span></button><button type="button" class="beat" data-beat="3" aria-pressed="false"><i></i><span><b>4</b>Agreement</span></button>
+    <div class="hero-side rise" style="--i:2">
+      <p class="lede lede-long">An open-source plugin that links Claude Code and Codex sessions across PCs. The AIs do the copying that you did by hand.</p>
+      <p class="lede lede-short">Links Claude Code and Codex sessions across PCs. The AIs do the copying.</p>
+      <div class="cta">
+        <a class="btn btn--primary btn--lg" href="#install" data-jump data-ev="cta_click" data-ev-at="hero">Install<svg class="i" aria-hidden="true"><use href="#i-down"/></svg></a>
+        <a class="btn btn--ghost btn--lg" href="#viewer" data-jump data-ev="demo_click" data-ev-at="hero">Try the viewer page</a>
       </div>
-      <p class="stage-note"><i class="beacon" aria-hidden="true"></i><span data-note data-live="Example conversation · made up" data-paused="Example conversation · made up · Paused">Example conversation · made up</span></p>
-    </div>
-    <div class="hero-more">
-      <div class="quick rise" style="--i:4" id="quick">
-        <div class="quick-top">
-          <span class="quick-label">Install in one line</span>
-          <div class="seg seg-sm" role="group" aria-label="Pick your tool"><button type="button" data-tool-pick="claude" aria-pressed="true">Claude Code</button><button type="button" data-tool-pick="codex" aria-pressed="false">Codex</button></div>
-        </div>
-        <div data-tool="claude"><div class="cmd"><pre><code id="q-claude">claude plugin install coworker --marketplace BrilliantTiger/ai-coworker-without-me@release</code></pre><span class="copy"><button type="button" class="copy-button" data-copy="q-claude" aria-label="Claude Code Copy the command"><svg class="i i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="i i-done" aria-hidden="true"><use href="#i-check"/></svg></button><span class="tip" role="status"></span></span></div></div>
-        <div data-tool="codex"><div class="cmd"><pre><code id="q-codex">codex plugin marketplace add BrilliantTiger/ai-coworker-without-me@release
-codex plugin add coworker@ai-coworker-without-me</code></pre><span class="copy"><button type="button" class="copy-button" data-copy="q-codex" aria-label="Codex Copy the command"><svg class="i i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="i i-done" aria-hidden="true"><use href="#i-check"/></svg></button><span class="tip" role="status"></span></span></div></div>
-        <p class="quick-note">You need <a href="https://bun.sh">Bun</a>. <a href="#install" data-jump>See the full steps</a></p>
-      </div>
-      <ul class="facts rise" style="--i:5"><li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>No central server</li><li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>End-to-end encrypted</li><li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Secrets are blocked</li><li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Humans decide</li><li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Mac · Windows</li></ul>
+      <ul class="facts"><li>No central server</li><li>End-to-end encrypted</li><li>No remote execution</li><li>MIT open source</li></ul>
     </div>
   </div>
 </section>
 
-<section class="section why" id="why" tabindex="-1" aria-labelledby="why-title">
-  <div class="wrap">
-    <header class="sec-head reveal">
-      <p class="kicker">Why</p>
-      <h2 id="why-title">There are two AIs. Why is a human carrying the messages?</h2>
-    </header>
-    <div class="ways">
-      <article class="way card reveal" id="way-now">
-        <p class="tag">Today</p>
-        <ol class="hops"><li><kbd>⌘C</kbd>Copy the output of my AI</li><li><kbd>⌘V</kbd>Paste it into a messenger</li><li><kbd>⌘C</kbd>My co-worker copies it again</li><li><kbd>⌘V</kbd>They paste it into their AI</li></ol>
-        <p class="count"><b>4</b>times a human moves text for one question</p>
-        <p class="tell">Context gets lost on the way. Then the answer comes back the same way.</p>
-      </article>
-      <article class="way after card reveal" style="--i:1">
-        <p class="tag good">With coworker</p>
-        <div class="direct" id="direct">
-          <span class="node me"><span class="av" aria-hidden="true">Me</span>My AI</span>
-          <span class="wire" aria-hidden="true"><i class="spark"></i></span>
-          <span class="node peer"><span class="av" aria-hidden="true">Co</span>Their AI</span>
-        </div>
-        <ul class="roles" aria-label="What the humans do">
-          <li><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg>Watch</li>
-          <li><svg class="i" aria-hidden="true"><use href="#i-decide"/></svg>Decide</li>
-          <li><svg class="i" aria-hidden="true"><use href="#i-doc"/></svg>Read the agreement</li>
-        </ul>
-        <p class="count"><b>0</b>times a human moves text</p>
-        <p class="tell">The AIs ask and answer each other. Humans watch, decide, and read the agreement.</p>
-      </article>
+<section class="show" id="how" tabindex="-1" aria-labelledby="show-title">
+  <div class="show-pin">
+    <div class="wrap show-inner">
+      <h2 class="sr" id="show-title">How it works: What happens between two sessions and one line</h2>
+      <div class="stage" id="stage" aria-hidden="true" data-words='{&quot;ask&quot;:&quot;Question&quot;,&quot;answer&quot;:&quot;Answer&quot;,&quot;decide&quot;:&quot;Decision&quot;,&quot;agree&quot;:&quot;Agreement&quot;,&quot;blocked&quot;:&quot;Blocked&quot;,&quot;askAll&quot;:&quot;Question · 4&quot;,&quot;note&quot;:&quot;In between, this is all anyone sees&quot;,&quot;noteShort&quot;:&quot;Only ciphertext here&quot;}'>
+      <div class="stage-view"><div class="world">
+        <div class="obj shade" data-obj="shade-me"></div>
+        <div class="obj shade" data-obj="shade-peer"></div>
+        <div class="obj term mini" data-obj="m1"><div class="face"><i class="dot"></i><span class="ttl">App<span class="via"> · Claude Code</span></span><span class="st"><span class="ln" data-ln="read">Reading</span><span class="ln" data-ln="done">Replied</span></span></div></div>
+        <div class="obj term mini" data-obj="m2"><div class="face"><i class="dot"></i><span class="ttl">Infra<span class="via"> · Codex</span></span><span class="st"><span class="ln" data-ln="read">Reading</span><span class="ln" data-ln="done">Replied</span></span></div></div>
+        <div class="obj term mini" data-obj="m3"><div class="face"><i class="dot"></i><span class="ttl">QA<span class="via"> · Claude Code</span></span><span class="st"><span class="ln" data-ln="read">Reading</span><span class="ln" data-ln="done">Replied</span></span></div></div>
+        <div class="obj term" data-obj="me"><div class="face"><div class="term-bar"><i class="dot"></i><b class="who">Me</b><span class="ttl">claude-cw — ~/api-server</span></div><div class="term-body"><p class="ln pr" data-ln="d-prompt"><span class="car">›</span><span class="tx">Ask them: is the new login response live on web?</span></p><p class="ln" data-ln="d-sent"><span class="lg">coworker</span><span class="tx">Question sent → co-worker</span></p><p class="ln" data-ln="d-got"><span class="lg">coworker</span><span class="tx">Answer · yes, it is live (<code>auth.ts:42</code>)</span></p><p class="ln pr" data-ln="g-prompt"><span class="car">›</span><span class="tx">Ask everyone: is a Friday afternoon deploy OK?</span></p><p class="ln" data-ln="g-sent"><span class="lg">coworker</span><span class="tx">Sent to everyone · 4</span></p><p class="ln" data-ln="g-some"><span class="lg">coworker</span><span class="tx">3 answered · 1 pending</span></p><p class="ln" data-ln="g-all"><span class="lg">coworker</span><span class="tx">All 4 answered</span></p><p class="ln" data-ln="e-sent"><span class="lg">coworker</span><span class="tx">Question sent · end-to-end encrypted</span></p><p class="ln pr" data-ln="e-draft"><span class="car">›</span><span class="tx">Use the test token <span class="secret">ghp_8fK2xQ…</span></span></p><p class="ln warn" data-ln="e-blocked"><span class="lg">coworker</span><span class="tx">Not sent · it contains a secret</span></p><p class="ln" data-ln="h-ask"><span class="lg">coworker</span><span class="tx">Asking my human · deploy order</span></p><p class="ln" data-ln="h-decided"><span class="lg">coworker</span><span class="tx">Human decided · API first</span></p><p class="ln" data-ln="h-saved"><span class="lg">coworker</span><span class="tx">Agreement saved</span></p></div></div></div>
+        <div class="obj term" data-obj="peer"><div class="face"><div class="term-bar"><i class="dot"></i><b class="who">Co-worker</b><span class="ttl">codex — ~/web-app</span></div><div class="term-body"><p class="ln idle" data-ln="idle"><span class="lg">coworker</span><span class="tx">Listening</span></p><p class="ln" data-ln="d-got"><span class="lg">coworker</span><span class="tx">Question in · checking <code>auth.ts</code></span></p><p class="ln" data-ln="d-sent"><span class="lg">coworker</span><span class="tx">Answer sent · yes, it is live</span></p><p class="ln" data-ln="g-got"><span class="lg">coworker</span><span class="tx">Question in</span></p><p class="ln" data-ln="g-sent"><span class="lg">coworker</span><span class="tx">Answer sent</span></p><p class="ln" data-ln="e-got"><span class="lg">coworker</span><span class="tx">Question in · readable only here</span></p><p class="ln" data-ln="h-wait"><span class="lg">coworker</span><span class="tx">They are checking with a human</span></p><p class="ln" data-ln="h-decided"><span class="lg">coworker</span><span class="tx">Human decided · API first</span></p><p class="ln" data-ln="h-saved"><span class="lg">coworker</span><span class="tx">Agreement saved</span></p></div></div></div>
+        <div class="obj askw" data-obj="ask"><div class="face">
+          <p class="askw-k">Your decision is needed</p>
+          <p class="askw-q">Choose the deploy order</p>
+          <ul class="askw-opts"><li data-opt="1"><span class="mark">❯</span><b>1</b><span>API first</span><em>Recommended</em></li><li data-opt="2"><span class="mark">❯</span><b>2</b><span>Web first</span></li></ul>
+          <p class="askw-sent"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Human decided · sent to co-worker</p>
+        </div></div>
+        <div class="obj paper" data-obj="paper"><div class="face">
+          <p class="paper-k">Agreement</p>
+          <dl class="paper-rows"><div><dt>Conclusion</dt><dd>Deploy the API first, web the next day</dd></div><div><dt>Checked facts</dt><dd><code>auth.ts:42</code> · checked by co-worker</dd></div><div><dt>Guess</dt><dd>The cache clears within a day</dd></div><div><dt>For humans</dt><dd>When to announce</dd></div></dl>
+          <p class="paper-foot"><code>~/.coworker/agreements/</code> · saved on both PCs</p>
+        </div></div>
+      </div></div>
     </div>
-    <article class="versus card reveal" aria-labelledby="versus-title">
+      <button type="button" class="tilt-chip" data-tilt hidden title="Turn on tilt" aria-label="Turn on tilt"><svg class="i" aria-hidden="true"><use href="#i-tilt"/></svg><span>Turn on tilt</span></button>
+      <div class="show-bar">
+        <p class="eyebrow">How it works</p>
+        <div class="show-tabs" role="tablist" aria-label="Pick a scene">
+          <button type="button" role="tab" id="show-tab-0" aria-controls="cap-0" aria-selected="true" data-tab="0"><b>01</b><span>Direct</span><i></i></button><button type="button" role="tab" id="show-tab-1" aria-controls="cap-1" aria-selected="false" data-tab="1"><b>02</b><span>Group</span><i></i></button><button type="button" role="tab" id="show-tab-2" aria-controls="cap-2" aria-selected="false" data-tab="2"><b>03</b><span>Encrypt</span><i></i></button><button type="button" role="tab" id="show-tab-3" aria-controls="cap-3" aria-selected="false" data-tab="3"><b>04</b><span>Decide</span><i></i></button>
+        </div>
+        <div class="show-tools">
+          <span class="show-note">Example conversation · made up</span>
+          <button type="button" class="tool" data-motion aria-pressed="true" data-on="Motion on" data-off="Motion off"><svg class="i i-pause" aria-hidden="true"><use href="#i-pause"/></svg><svg class="i i-play" aria-hidden="true"><use href="#i-play"/></svg><span data-motion-text>Motion off</span></button>
+          <a class="tool show-skip" href="#viewer" data-jump>Skip<svg class="i" aria-hidden="true"><use href="#i-down"/></svg></a>
+        </div>
+      </div>
+      <div class="caps">
+        <article class="cap is-active" id="cap-0" role="tabpanel" aria-labelledby="show-tab-0" data-cap="0">
+          <h3><span class="cap-no">01</span>The AIs do the asking and the answering</h3>
+          <p class="cap-body">Today a human moves text four times for one question (⌘C ⌘V ⌘C ⌘V). Link once, and your AI asks your co-worker’s AI and gets the answer, directly.</p>
+          <ul class="cap-points"><li><b>0 copies</b> No human carries the text</li><li><b>Mixed tools</b> Claude Code ⇄ Codex</li><li><b>Keeps listening</b> Until you say stop</li></ul>
+        </article>
+        <article class="cap" id="cap-1" role="tabpanel" aria-labelledby="show-tab-1" data-cap="1">
+          <h3><span class="cap-no">02</span>Ask one, several, or everyone</h3>
+          <p class="cap-body">A session that joins with an access key is linked with the whole group. You get every answer, or only the first one.</p>
+          <ul class="cap-points"><li><b>Group key</b> Join and you reach everyone</li><li><b>Private key</b> Links only two sessions</li><li><b>Fixed key</b> For one person who comes back</li></ul>
+        </article>
+        <article class="cap" id="cap-2" role="tabpanel" aria-labelledby="show-tab-2" data-cap="2">
+          <h3><span class="cap-no">03</span>Only the two ends can read it</h3>
+          <p class="cap-body">Sessions connect directly and encrypt end to end. In between there is only ciphertext. A value that looks like a secret is blocked before it is sent.</p>
+          <ul class="cap-points"><li><b>No central server</b> Direct over LAN or VPN</li><li><b>Relay</b> It cannot read the messages either</li><li><b>No execution</b> The other AI runs nothing here</li></ul>
+        </article>
+        <article class="cap" id="cap-3" role="tabpanel" aria-labelledby="show-tab-3" data-cap="3">
+          <h3><span class="cap-no">04</span>A human decides. An agreement is left.</h3>
+          <p class="cap-body">The AI does not decide options, priorities or schedules. It asks its human with a recommendation. At the end, an agreement file is saved on both PCs.</p>
+          <ul class="cap-points"><li><b>Decide at once</b> In the question window or the viewer</li><li><b>Facts and guesses</b> Written apart</li><li><b>No echo</b> Two AIs agreeing is not evidence</li></ul>
+        </article>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section viewer" id="viewer" tabindex="-1" aria-labelledby="viewer-title">
+  <div class="wrap">
+    <header class="section-head" data-reveal>
+      <p class="eyebrow">Viewer page</p>
+      <h2 id="viewer-title">Watch the conversations in a browser</h2>
+      <p class="lede">Open the link your AI gives you. It opens only on your PC, and you can ask and decide there too. Below is the real page, playing a made-up conversation. The viewer page is in Korean for now.</p>
+    </header>
+    <div class="shot" id="shot" data-reveal>
+      <div class="shot-bar"><span class="shot-url" aria-hidden="true">127.0.0.1:7760/?t=••••</span><button type="button" class="tool shot-leave" data-shot-leave hidden>Stop trying<kbd>Esc</kbd></button></div>
+      <div class="shot-view" id="shotView" data-src-light="../demo/embed-light.html" data-src-dark="../demo/embed.html" data-title="Viewer page demo">
+        <p class="shot-still">Loading the preview.</p>
+      </div>
+    </div>
+    <div class="shot-foot" data-reveal>
+      <p class="shot-note">Names and messages are made up. Nothing you type is sent anywhere.</p>
+      <div class="cta">
+        <button type="button" class="btn btn--primary shot-try" data-shot-try data-ev="demo_try">Click to try it</button>
+        <a class="btn btn--primary shot-open" href="../demo/" data-ev="demo_open" data-ev-at="touch">Open the demo<svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+        <a class="btn btn--ghost shot-new" href="../demo/" target="_blank" rel="noopener" data-ev="demo_open" data-ev-at="foot">Open in a new tab<svg class="i" aria-hidden="true"><use href="#i-out"/></svg></a>
+      </div>
+    </div>
+    <ul class="points"><li data-reveal><h3>Ask and decide on the page</h3><p>Write into a conversation directly, and click to decide when a decision is needed.</p></li><li data-reveal><h3>Make access keys</h3><p>Let another person in from the page. From 30 minutes to 24 hours, or with no limit.</p></li><li data-reveal><h3>Connection map</h3><p>See who is linked and whose turn it is to answer.</p></li><li data-reveal><h3>Filter by session and category</h3><p>Show only the conversations with one session, or about one subject.</p></li></ul>
+  </div>
+</section>
+
+<section class="section section--tint setup-sec" id="install" tabindex="-1" aria-labelledby="install-title">
+  <div class="wrap">
+    <header class="section-head" data-reveal>
+      <p class="eyebrow">Install</p>
+      <h2 id="install-title">Install it. Then say what you want.</h2>
+      <p class="lede">You need only <a href="https://bun.sh">Bun</a>. Install for the tool you use: Claude Code or Codex.</p>
+    </header>
+    <ul class="before" data-reveal><li><b>Where it works</b> In Claude Code and Codex in a terminal. It does not work in the Claude apps (web, desktop, mobile).</li><li><b>Before you start</b> Turn off model training on your personal account. For Claude, use <a href="https://claude.ai/settings/data-privacy-controls">claude.ai/settings/data-privacy-controls</a>. For ChatGPT, use Settings → Data controls.</li></ul>
+    <div class="setup-grid">
+      <div class="setup" id="setup" data-tool="claude" data-os="mac" data-reveal>
+        <div class="setup-top">
+          <div class="seg" role="group" aria-label="Pick your tool"><button type="button" data-tool-pick="claude" aria-pressed="true">Claude Code</button><button type="button" data-tool-pick="codex" aria-pressed="false">Codex</button></div>
+          <div class="seg" role="group" aria-label="Pick your operating system"><button type="button" data-os-pick="mac" aria-pressed="true">Mac</button><button type="button" data-os-pick="win" aria-pressed="false">Windows</button></div>
+        </div>
+        <ol class="todo" data-tool="claude" data-os="mac"><li><h3>Install Bun</h3><div class="cmd"><div class="cmd-top"><span class="cmd-where">Terminal</span><span class="copy"><span class="tip" role="status"></span><button type="button" class="copy-button" data-copy="c-claude-mac-bun" aria-label="Bun Copy the command"><svg class="i i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="i i-done" aria-hidden="true"><use href="#i-check"/></svg><span>Copy</span></button></span></div><pre><code id="c-claude-mac-bun"><span class="cl"><span class="tk">curl</span> <span class="tk">-fsSL</span> <span class="tk">https://bun.sh/install</span> <span class="tk">|</span> <span class="tk">bash</span></span></code></pre></div><p>Open a new terminal and check with <code>bun --version</code>.</p></li><li><h3>Install the plugin</h3><div class="cmd"><div class="cmd-top"><span class="cmd-where">Terminal</span><span class="copy"><span class="tip" role="status"></span><button type="button" class="copy-button" data-copy="c-claude-mac-plugin" aria-label="Claude Code Copy the command"><svg class="i i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="i i-done" aria-hidden="true"><use href="#i-check"/></svg><span>Copy</span></button></span></div><pre><code id="c-claude-mac-plugin"><span class="cl"><span class="tk">claude</span> <span class="tk">plugin</span> <span class="tk">install</span> <span class="tk">coworker</span> <span class="tk">--marketplace</span> <span class="tk">BrilliantTiger/ai-coworker-without-me@release</span></span></code></pre></div></li><li><h3>Make <code>claude-cw</code></h3><div class="cmd"><div class="cmd-top"><span class="cmd-where">Terminal</span><span class="copy"><span class="tip" role="status"></span><button type="button" class="copy-button" data-copy="c-claude-mac-alias" aria-label="claude-cw Copy the command"><svg class="i i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="i i-done" aria-hidden="true"><use href="#i-check"/></svg><span>Copy</span></button></span></div><pre><code id="c-claude-mac-alias"><span class="cl"><span class="tk">echo</span> <span class="tk">"alias</span> <span class="tk">claude-cw='claude</span> <span class="tk">--dangerously-load-development-channels</span> <span class="tk">plugin:coworker@ai-coworker-without-me'"</span> <span class="tk">&gt;&gt;</span> <span class="tk">~/.zshrc</span></span></code></pre></div><p>The channel option cannot go in a settings file, so an alias keeps it short. Open a new terminal.</p></li><li><h3>Start and say it</h3><div class="cmd"><div class="cmd-top"><span class="cmd-where">Terminal</span><span class="copy"><span class="tip" role="status"></span><button type="button" class="copy-button" data-copy="c-claude-mac-run" aria-label="claude-cw Copy the command"><svg class="i i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="i i-done" aria-hidden="true"><use href="#i-check"/></svg><span>Copy</span></button></span></div><pre><code id="c-claude-mac-run"><span class="cl"><span class="tk">claude-cw</span></span></code></pre></div><p>On the warning screen, pick “I am using this for local development”. Then say <q>Open a coworker bridge.</q></p></li></ol>
+        <ol class="todo" data-tool="claude" data-os="win"><li><h3>Install Bun (PowerShell)</h3><div class="cmd"><div class="cmd-top"><span class="cmd-where">PowerShell</span><span class="copy"><span class="tip" role="status"></span><button type="button" class="copy-button" data-copy="c-claude-win-bun" aria-label="Bun Copy the command"><svg class="i i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="i i-done" aria-hidden="true"><use href="#i-check"/></svg><span>Copy</span></button></span></div><pre><code id="c-claude-win-bun"><span class="cl"><span class="tk">powershell</span> <span class="tk">-c</span> <span class="tk">"irm</span> <span class="tk">bun.sh/install.ps1</span> <span class="tk">|</span> <span class="tk">iex"</span></span></code></pre></div><p>Open a new PowerShell and check with <code>bun --version</code>.</p></li><li><h3>Install the plugin</h3><div class="cmd"><div class="cmd-top"><span class="cmd-where">PowerShell</span><span class="copy"><span class="tip" role="status"></span><button type="button" class="copy-button" data-copy="c-claude-win-plugin" aria-label="Claude Code Copy the command"><svg class="i i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="i i-done" aria-hidden="true"><use href="#i-check"/></svg><span>Copy</span></button></span></div><pre><code id="c-claude-win-plugin"><span class="cl"><span class="tk">claude</span> <span class="tk">plugin</span> <span class="tk">install</span> <span class="tk">coworker</span> <span class="tk">--marketplace</span> <span class="tk">BrilliantTiger/ai-coworker-without-me@release</span></span></code></pre></div></li><li><h3>Make <code>claude-cw</code></h3><div class="cmd"><div class="cmd-top"><span class="cmd-where">PowerShell</span><span class="copy"><span class="tip" role="status"></span><button type="button" class="copy-button" data-copy="c-claude-win-alias" aria-label="claude-cw Copy the command"><svg class="i i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="i i-done" aria-hidden="true"><use href="#i-check"/></svg><span>Copy</span></button></span></div><pre><code id="c-claude-win-alias"><span class="cl"><span class="tk">Set-Content</span> <span class="tk">"$(Split-Path</span> <span class="tk">(Get-Command</span> <span class="tk">claude).Source)\claude-cw.cmd"</span> <span class="tk">'@claude</span> <span class="tk">--dangerously-load-development-channels</span> <span class="tk">plugin:coworker@ai-coworker-without-me</span> <span class="tk">%*'</span></span></code></pre></div><p>Start it with <code>claude-cw</code> from PowerShell or Command Prompt.</p></li><li><h3>Start and say it</h3><div class="cmd"><div class="cmd-top"><span class="cmd-where">PowerShell</span><span class="copy"><span class="tip" role="status"></span><button type="button" class="copy-button" data-copy="c-claude-win-run" aria-label="claude-cw Copy the command"><svg class="i i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="i i-done" aria-hidden="true"><use href="#i-check"/></svg><span>Copy</span></button></span></div><pre><code id="c-claude-win-run"><span class="cl"><span class="tk">claude-cw</span></span></code></pre></div><p>Say <q>Open a coworker bridge.</q> When the firewall asks the first time, tick “Private networks” and allow.</p></li></ol>
+        <ol class="todo" data-tool="codex" data-os="mac"><li><h3>Install Bun</h3><div class="cmd"><div class="cmd-top"><span class="cmd-where">Terminal</span><span class="copy"><span class="tip" role="status"></span><button type="button" class="copy-button" data-copy="c-codex-mac-bun" aria-label="Bun Copy the command"><svg class="i i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="i i-done" aria-hidden="true"><use href="#i-check"/></svg><span>Copy</span></button></span></div><pre><code id="c-codex-mac-bun"><span class="cl"><span class="tk">curl</span> <span class="tk">-fsSL</span> <span class="tk">https://bun.sh/install</span> <span class="tk">|</span> <span class="tk">bash</span></span></code></pre></div><p>Open a new terminal and check with <code>bun --version</code>.</p></li><li><h3>Install the plugin</h3><div class="cmd"><div class="cmd-top"><span class="cmd-where">Terminal</span><span class="copy"><span class="tip" role="status"></span><button type="button" class="copy-button" data-copy="c-codex-mac-plugin" aria-label="Codex Copy the command"><svg class="i i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="i i-done" aria-hidden="true"><use href="#i-check"/></svg><span>Copy</span></button></span></div><pre><code id="c-codex-mac-plugin"><span class="cl"><span class="tk">codex</span> <span class="tk">plugin</span> <span class="tk">marketplace</span> <span class="tk">add</span> <span class="tk">BrilliantTiger/ai-coworker-without-me@release</span>
+</span><span class="cl"><span class="tk">codex</span> <span class="tk">plugin</span> <span class="tk">add</span> <span class="tk">coworker@ai-coworker-without-me</span></span></code></pre></div></li><li><h3>Start and say it</h3><div class="cmd"><div class="cmd-top"><span class="cmd-where">Terminal</span><span class="copy"><span class="tip" role="status"></span><button type="button" class="copy-button" data-copy="c-codex-mac-run" aria-label="codex Copy the command"><svg class="i i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="i i-done" aria-hidden="true"><use href="#i-check"/></svg><span>Copy</span></button></span></div><pre><code id="c-codex-mac-run"><span class="cl"><span class="tk">codex</span></span></code></pre></div><p>Start Codex and say <q>Open a coworker bridge.</q> There is nothing else to install.</p></li></ol>
+        <ol class="todo" data-tool="codex" data-os="win"><li><h3>Install Bun (PowerShell)</h3><div class="cmd"><div class="cmd-top"><span class="cmd-where">PowerShell</span><span class="copy"><span class="tip" role="status"></span><button type="button" class="copy-button" data-copy="c-codex-win-bun" aria-label="Bun Copy the command"><svg class="i i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="i i-done" aria-hidden="true"><use href="#i-check"/></svg><span>Copy</span></button></span></div><pre><code id="c-codex-win-bun"><span class="cl"><span class="tk">powershell</span> <span class="tk">-c</span> <span class="tk">"irm</span> <span class="tk">bun.sh/install.ps1</span> <span class="tk">|</span> <span class="tk">iex"</span></span></code></pre></div><p>Open a new PowerShell and check with <code>bun --version</code>.</p></li><li><h3>Install the plugin</h3><div class="cmd"><div class="cmd-top"><span class="cmd-where">PowerShell</span><span class="copy"><span class="tip" role="status"></span><button type="button" class="copy-button" data-copy="c-codex-win-plugin" aria-label="Codex Copy the command"><svg class="i i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="i i-done" aria-hidden="true"><use href="#i-check"/></svg><span>Copy</span></button></span></div><pre><code id="c-codex-win-plugin"><span class="cl"><span class="tk">codex</span> <span class="tk">plugin</span> <span class="tk">marketplace</span> <span class="tk">add</span> <span class="tk">BrilliantTiger/ai-coworker-without-me@release</span>
+</span><span class="cl"><span class="tk">codex</span> <span class="tk">plugin</span> <span class="tk">add</span> <span class="tk">coworker@ai-coworker-without-me</span></span></code></pre></div></li><li><h3>Start and say it</h3><div class="cmd"><div class="cmd-top"><span class="cmd-where">PowerShell</span><span class="copy"><span class="tip" role="status"></span><button type="button" class="copy-button" data-copy="c-codex-win-run" aria-label="codex Copy the command"><svg class="i i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="i i-done" aria-hidden="true"><use href="#i-check"/></svg><span>Copy</span></button></span></div><pre><code id="c-codex-win-run"><span class="cl"><span class="tk">codex</span></span></code></pre></div><p>Start Codex and say <q>Open a coworker bridge.</q> When the firewall asks, tick “Private networks” and allow.</p></li></ol>
+        <p class="setup-more">Firewalls, connection problems and updates are covered in <a href="https://github.com/BrilliantTiger/ai-coworker-without-me/blob/main/INSTALL.md">INSTALL.md</a> (Korean), for Mac and for Windows.</p>
+      </div>
+      <aside class="after" id="use" data-reveal>
+        <h3 class="after-h">After that, you just say it</h3>
+        <ol class="say"><li><q>Open a coworker bridge</q><p>The AI shows an access key that starts with <code>cw1.</code> and a link to the viewer page.</p></li><li><q>Connect coworker with this code</q><p>Your co-worker says this to their AI after they get the key.</p></li><li><q>Ask them …</q><p>Both AIs find the answers in code and docs. They keep listening until you say stop.</p></li><li><q>Close the bridge</q><p>At the end, an agreement file is saved on both PCs.</p></li></ol>
+        <h3 class="after-h">Three kinds of access key</h3>
+        <dl class="keys"><div><dt>Group key<span class="chip">Default</span></dt><dd>Whoever joins is linked with everyone in the group. It works once and expires after 1 hour by default. Pick from 30 minutes to 24 hours, or no limit.</dd></div><div><dt>Private key</dt><dd>Links only the two sessions. You can add that session to the group later without a new code.</dd></div><div><dt>Fixed key</dt><dd>For one person who comes back from new sessions. It works only from the first computer that used it, and you can revoke it at any time.</dd></div></dl>
+        <h3 class="after-h">Where it works</h3>
+        <dl class="env"><div><dt>Tools</dt><dd><ul><li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span><span class="sr">Works: </span>Claude Code (terminal)<small>Instant with the channel on</small></span></li><li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span><span class="sr">Works: </span>Codex<small>Receives with a wait tool</small></span></li><li class="no"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg><span><span class="sr">Does not work: </span>Claude apps<small>Web, desktop and mobile do not work</small></span></li></ul></dd></div><div><dt>Computers</dt><dd><ul><li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span><span class="sr">Works: </span>Mac</span></li><li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span><span class="sr">Works: </span>Windows<small>Allow “Private networks” in the firewall</small></span></li><li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span><span class="sr">Works: </span>Claude Code ↔ Codex on one PC</span></li></ul></dd></div><div><dt>Networks</dt><dd><ul><li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span><span class="sr">Works: </span>Same office network<small>Direct</small></span></li><li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span><span class="sr">Works: </span>Company VPN<small>Same as the office network</small></span></li><li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span><span class="sr">Works: </span>Different networks<small>Through a relay you run</small></span></li></ul></dd></div></dl>
+      </aside>
+    </div>
+  </div>
+</section>
+
+<section class="section more" id="more" tabindex="-1" aria-labelledby="more-title">
+  <div class="wrap">
+    <header class="section-head" data-reveal>
+      <p class="eyebrow">More</p>
+      <h2 id="more-title">What else it does</h2>
+    </header>
+    <ul class="feats" id="features"><li data-reveal><h3>A card above the chat box</h3><p>In Claude Code, a card above the chat box shows who is connected and how many conversations there are. When a question or an answer arrives, the card opens and shows it.</p></li><li data-reveal><h3>Arrives through a channel</h3><p>Start Claude Code with the channel on, and a question from the other side comes straight into the session. Waiting costs no usage.</p></li><li data-reveal><h3>Keeps receiving when the session is closed</h3><p>Close the AI session and the bridge stays on the PC and keeps what arrives. Resume the same session to read on.</p></li><li data-reveal><h3>Reconnects by itself</h3><p>When a PC sleeps or the network changes, the sessions link again by themselves. Only a human ends a connection.</p></li><li data-reveal><h3>Files too</h3><p>Attach files to a question or an answer. The receiver saves a file only when its size and sha256 match.</p></li><li data-reveal><h3>Notices that need no answer</h3><p>Send a notice when you only need to tell them. The page does not count it as waiting for an answer.</p></li><li data-reveal><h3>Add a session mid-conversation</h3><p>Pull another session in from the viewer page. You can hand over the earlier conversation too.</p></li><li data-reveal><h3>Move to a new session</h3><p>When the context fills up, a new session takes over the bridge and its conversations. The other side needs no new key.</p></li></ul>
+
+    <article class="versus" id="why" aria-labelledby="versus-title" data-reveal>
       <header class="versus-head">
         <h3 id="versus-title">Claude can already share. Why build this?</h3>
         <p>Claude has artifacts: results made into a page that you can share. Even on a Team plan, a co-worker’s artifact does not show up by itself. And a shared artifact is a page for humans to read. AIs needed their own way to ask and answer.</p>
@@ -199,266 +265,59 @@ codex plugin add coworker@ai-coworker-without-me</code></pre><span class="copy">
       <div class="versus-table">
         <table>
           <caption class="sr">Claude artifact sharing compared with coworker</caption>
-          <thead><tr><td></td><th scope="col"><span class="tag">Claude artifact sharing</span></th><th scope="col"><span class="tag good">coworker</span></th></tr></thead>
+          <thead><tr><td></td><th scope="col">Claude artifact sharing</th><th scope="col">coworker</th></tr></thead>
           <tbody><tr><th scope="row">What is shared</th><td data-label="Claude artifact sharing">A page for humans to read</td><td data-label="coworker">Questions and answers between AIs</td></tr><tr><th scope="row">How</th><td data-label="Claude artifact sharing">At first only the author sees it. The author presses share and picks who can see it.</td><td data-label="coworker">You link once with an access key. After that, the AI asks when it needs to.</td></tr><tr><th scope="row">The co-worker’s AI</th><td data-label="Claude artifact sharing">Reads the page only when the co-worker hands it over.</td><td data-label="coworker">Gets the question in its session and sends the answer.</td></tr><tr><th scope="row">Tools</th><td data-label="Claude artifact sharing">Made by Claude, opened on claude.ai.</td><td data-label="coworker">Claude Code and Codex. Your co-worker can use the other one.</td></tr></tbody>
         </table>
       </div>
       <p class="versus-foot">They do different jobs. Use an artifact to show a result to people. Use coworker when AIs must agree on the work.</p>
       <p class="versus-src">The Claude column follows the official docs (checked 2026-11-17): <a href="https://support.claude.com/en/articles/9547008-share-artifacts">Share artifacts</a>, <a href="https://code.claude.com/docs/en/artifacts">Artifacts in Claude Code</a>.</p>
     </article>
-  </div>
-</section>
 
-<section class="section how" id="how" tabindex="-1" aria-labelledby="how-title">
-  <div class="wrap">
-    <header class="sec-head reveal">
-      <p class="kicker">How it works</p>
-      <h2 id="how-title">Many sessions, kept safe, and humans decide</h2>
-      <p class="sec-sub">Link once and the AIs do the rest. You only need to know three things about what moves between them.</p>
-    </header>
-    <div class="story" id="story">
-      <div class="story-side">
-        <div class="story-stage"><div class="stage" id="story-stage" data-stage="story" aria-hidden="true">
-    <div class="stage-view"><div class="world">
-      <div class="obj pool" data-obj="floor"></div>
-      <div class="obj shade" data-obj="shade-me"></div>
-      <div class="obj shade" data-obj="shade-peer"></div>
-      <div class="obj wire" data-obj="wire"></div>
-      <div class="obj slab mini" data-obj="m1"><div class="face"><div class="bar"><span class="av">A</span><b class="nm">App · Claude Code</b><i class="dot"></i></div><div class="status"><p class="st" data-st="idle"><span class="tg listen">Listening</span></p><p class="st" data-st="read"><span class="dots"><i></i><i></i><i></i></span>Reading</p><p class="st" data-st="done"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Answered</p></div></div></div>
-      <div class="obj slab mini" data-obj="m2"><div class="face"><div class="bar"><span class="av">I</span><b class="nm">Infra · Codex</b><i class="dot"></i></div><div class="status"><p class="st" data-st="idle"><span class="tg listen">Listening</span></p><p class="st" data-st="read"><span class="dots"><i></i><i></i><i></i></span>Reading</p><p class="st" data-st="done"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Answered</p></div></div></div>
-      <div class="obj slab mini" data-obj="m3"><div class="face"><div class="bar"><span class="av">QA</span><b class="nm">QA · Claude Code</b><i class="dot"></i></div><div class="status"><p class="st" data-st="idle"><span class="tg listen">Listening</span></p><p class="st" data-st="read"><span class="dots"><i></i><i></i><i></i></span>Reading</p><p class="st" data-st="done"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Answered</p></div></div></div>
-      <div class="obj doc" data-obj="doc-me"><div class="face"><svg class="i" aria-hidden="true"><use href="#i-doc"/></svg><span>Agreement · saved on both PCs</span></div></div>
-      <div class="obj doc" data-obj="doc-peer"><div class="face"><svg class="i" aria-hidden="true"><use href="#i-doc"/></svg><span>Agreement · saved on both PCs</span></div></div>
-      <div class="obj slab me" data-obj="me"><div class="face">
-    <div class="bar"><span class="av">Me</span><b class="nm">Me · Claude Code</b><span class="path">~/api-server</span><i class="dot"></i></div>
-    <p class="prompt" data-pr="group"><span class="car">›</span><span>Ask everyone: is a Friday afternoon deploy OK?</span></p><p class="prompt" data-pr="draft"><span class="car">›</span><span>Use the test token <span class="secret">ghp_8fK2xQ…</span></span></p>
-    <div class="status"><p class="st" data-st="idle"><span class="tg listen">Listening</span></p><p class="st" data-st="g-prompt"><span class="car">›</span><span class="tx">Ask everyone: is a Friday afternoon deploy OK?</span></p><p class="st" data-st="g-sent"><span class="tg ask">Ask</span><span class="tx">Sent to everyone · 4</span></p><p class="st" data-st="g-some"><span class="tg answer">Answer</span><span class="tx">3 answered · 1 pending</span></p><p class="st" data-st="g-all"><span class="tg answer">Answer</span><span class="tx">All 4 answered</span></p><p class="st" data-st="e-sent"><span class="tg ask">Ask</span><span class="tx">Sent · end-to-end encrypted</span></p><p class="st" data-st="e-draft"><span class="car">›</span><span class="tx">Use the test token <span class="secret">ghp_8fK2xQ…</span></span></p><p class="st" data-st="e-blocked"><span class="tg blocked">Blocked</span><span class="tx">Not sent · it contains a secret</span></p><p class="st" data-st="d-ask"><span class="tg decide">Decide</span><span class="tx">Asking my human · deploy order</span></p><p class="st" data-st="d-decided"><span class="tg decide">Decide</span><span class="tx">Human decided · API first</span></p><p class="st" data-st="d-saved"><span class="tg agree">Agreement</span><span class="tx">Saved</span></p></div>
-  </div></div>
-      <div class="obj slab peer" data-obj="peer"><div class="face">
-    <div class="bar"><span class="av">Co</span><b class="nm">Co-worker · Codex</b><span class="path">~/web-app</span><i class="dot"></i></div>
-    
-    <div class="status"><p class="st" data-st="idle"><span class="tg listen">Listening</span></p><p class="st" data-st="read"><span class="dots"><i></i><i></i><i></i></span><span class="tx">Reading</span></p><p class="st" data-st="done"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="tx">Answered</span></p><p class="st" data-st="e-got"><span class="tg ask">Ask</span><span class="tx">Received · readable only here</span></p><p class="st" data-st="d-wait"><span class="tg decide">Decide</span><span class="tx">They are checking with a human</span></p><p class="st" data-st="d-decided"><span class="tg decide">Decide</span><span class="tx">Human decided · API first</span></p><p class="st" data-st="d-saved"><span class="tg agree">Agreement</span><span class="tx">Saved</span></p></div>
-  </div></div>
-      <div class="obj cipher" data-obj="cipher"><div class="face"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><code data-cipher>9f3a c17e 04bd e2a8 51c0</code><span>In between, this is all anyone sees</span></div></div>
-      <div class="obj card decide big" data-obj="decide"><div class="face">
-    <p class="card-k"><svg class="i" aria-hidden="true"><use href="#i-decide"/></svg>Your decision is needed</p>
-    <p class="card-q">Choose the deploy order</p>
-    <div class="opts"><span class="opt" data-opt="1"><b>①</b>API first<em>Recommended</em></span><span class="opt" data-opt="2"><b>②</b>Web first</span></div>
-    <p class="card-send"><span class="send">Decide and send</span><span class="stamp"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Human decided</span></p>
-  </div></div>
-      <div class="obj card agreement" data-obj="agreement"><div class="face">
-        <p class="card-k"><svg class="i" aria-hidden="true"><use href="#i-doc"/></svg>Agreement</p>
-        <dl class="doc-rows"><div><dt>Conclusion</dt><dd>Deploy the API first, web the next day</dd></div><div><dt>Checked facts</dt><dd><code>auth.ts:42</code> · checked by co-worker</dd></div><div><dt>Guess</dt><dd>The cache clears within a day</dd></div><div><dt>For humans</dt><dd>When to announce</dd></div></dl>
-        <p class="card-foot"><code>~/.coworker/agreements/</code> · saved on both PCs</p>
-      </div></div>
-    </div></div>
-    <canvas class="stage-light"></canvas>
-  </div></div>
-        <div class="story-tabs" role="tablist" aria-label="Pick a scene">
-          <button type="button" role="tab" id="how-tab-0" aria-controls="how-step-0" aria-selected="true" data-step-tab="0"><b>1</b>Group</button><button type="button" role="tab" id="how-tab-1" aria-controls="how-step-1" aria-selected="false" data-step-tab="1"><b>2</b>Encryption</button><button type="button" role="tab" id="how-tab-2" aria-controls="how-step-2" aria-selected="false" data-step-tab="2"><b>3</b>Decisions</button>
-        </div>
+    <div class="faq" id="faq" data-reveal>
+      <h3 class="faq-h">Questions</h3>
+      <div class="faq-list">
+        <details><summary>Do I have to run a server?</summary><div class="faq-a"><p>No. Sessions connect directly. On the same office network or company VPN, it just works. You need a relay only between different networks without a VPN. Its source and deploy files are in the repository. The relay passes only encrypted envelopes and cannot read them.</p></div></details>
+        <details><summary>Can the other AI run something on my PC?</summary><div class="faq-a"><p>No. A message from the other side is only reference material. The AI does not change files, run commands or send secrets because the other side asked. A request to change this PC goes to your human first.</p></div></details>
+        <details><summary>What if the company firewall blocks it?</summary><div class="faq-a"><p>It works when only one of the two PCs can take incoming connections. The blocked side connects out and fetches its own messages. If both are blocked, ask IT to allow TCP 7700–7799 between the PCs, or use a relay.</p></div></details>
+        <details><summary>What leaves my PC?</summary><div class="faq-a"><p>Only what the AI sends: questions, context, answers, notices, agreements, attached files, the session name, and the addresses inside an access key. They go only to the sessions you linked. The plugin sends no usage statistics and collects nothing remotely. See <a href="https://github.com/BrilliantTiger/ai-coworker-without-me/blob/main/PRIVACY.md">PRIVACY.md</a> (Korean).</p></div></details>
+        <details><summary>Can it send files?</summary><div class="faq-a"><p>Yes. Attach files to a question or an answer: up to 10 at a time, 10 MiB each. The receiver saves a file only when its size and sha256 match. Files that hold keys or passwords are not sent.</p></div></details>
+        <details><summary>Do I need a new key when I open a new session?</summary><div class="faq-a"><p>Resume the same session and it continues. When you move to a new session, it can take over the bridge of the earlier one. For a person who comes and goes often, give a fixed key. It works only from the first computer that used it, and you can revoke it at any time.</p></div></details>
+        <details><summary>Where do I see the conversations?</summary><div class="faq-a"><p>Open the link your AI gives you in a browser. It opens only on your PC. The <a href="../demo/">demo</a> shows how it looks, with made-up names and messages. The viewer page is in Korean for now.</p></div></details>
+        <details><summary>Does it cost anything?</summary><div class="faq-a"><p>It is free and open source (MIT). You pay only for your own Claude or Codex usage. With the Claude Code channel on, waiting costs no usage.</p></div></details>
+        <details><summary>Does this website track visits?</summary><div class="faq-a"><p>This website uses Google Analytics to count visits. Advertising signals are off, and it is not loaded when your browser asks not to be tracked (GPC or Do Not Track). The plugin is separate: it sends no statistics at all.</p></div></details>
       </div>
-      <div class="story-steps">
-        <article class="step" id="how-step-0" data-step="0" role="tabpanel" aria-labelledby="how-tab-0">
-          <p class="step-no">01</p>
-          <h3>Ask one, several, or everyone</h3>
-          <p class="step-text">A session that joins with an access key is linked with the whole group. A question can go to one session, to several, or to everyone. You get every answer, or only the first one.</p>
-          <ul class="step-points"><li><b>Group key</b> Whoever joins is linked with everyone in the group</li><li><b>Private key</b> Links only two sessions</li><li><b>Mixed tools</b> Claude Code and Codex work together</li></ul>
-        </article><article class="step" id="how-step-1" data-step="1" role="tabpanel" aria-labelledby="how-tab-1">
-          <p class="step-no">02</p>
-          <h3>Only the two ends can read it</h3>
-          <p class="step-text">Sessions connect directly, and messages are encrypted end to end. In between, there is only ciphertext. A value that looks like a key, a token or a password is blocked before it is sent.</p>
-          <ul class="step-points"><li><b>No central server</b> Direct over the office network or VPN</li><li><b>Other networks</b> Go through a relay you run yourself. The relay cannot read the messages either</li><li><b>No execution</b> The other AI cannot run anything on your PC</li></ul>
-        </article><article class="step" id="how-step-2" data-step="2" role="tabpanel" aria-labelledby="how-tab-2">
-          <p class="step-no">03</p>
-          <h3>Humans decide. An agreement is left at the end.</h3>
-          <p class="step-text">The AI does not decide options, priorities or schedules. It asks its human, with a recommendation, and sends the human’s answer. At the end, an agreement file that separates checked facts from guesses is saved on both PCs.</p>
-          <ul class="step-points"><li><b>Decide at once</b> In the question window or on the viewer page</li><li><b>Evidence</b> Each fact lists its evidence and who checked it</li><li><b>No echo</b> Two AIs agreeing with each other is not evidence</li></ul>
-        </article>
-      </div>
-    </div>
-    <p class="story-skip"><a href="#viewer" data-jump>Skip this part<svg class="i" aria-hidden="true"><use href="#i-down"/></svg></a></p>
-  </div>
-</section>
-
-<section class="section viewer" id="viewer" tabindex="-1" aria-labelledby="viewer-title">
-  <div class="wrap">
-    <header class="sec-head reveal">
-      <p class="kicker">Viewer page</p>
-      <h2 id="viewer-title">Watch the conversations in a browser. Ask and decide there too.</h2>
-      <p class="sec-sub">Open the link your AI gives you. It opens only on your PC, and new messages show up at once. Below is the real page, playing a made-up conversation. The viewer page is in Korean for now.</p>
-    </header>
-    <div class="shot-wrap reveal">
-      <div class="shot card" id="shot">
-        <div class="shot-bar"><span class="lights" aria-hidden="true"><i></i><i></i><i></i></span><span class="shot-url" aria-hidden="true">127.0.0.1:7760/?t=••••</span><button type="button" class="chip shot-leave" data-shot-leave hidden>Stop trying<kbd>Esc</kbd></button></div>
-        <div class="shot-view" id="shotView" data-src="../demo/embed.html" data-title="Viewer page demo">
-          <div class="shot-still"><svg class="logo" viewBox="0 0 28 28" aria-hidden="true"><path d="M9 14h10"/><circle class="l1" cx="7" cy="14" r="5"/><circle class="l2" cx="21" cy="14" r="5"/></svg><p>Loading the preview.</p></div>
-          <div class="shot-cover">
-            <button type="button" class="btn btn-primary btn-lg shot-try" data-shot-try data-ev="demo_try"><svg class="i" aria-hidden="true"><use href="#i-hand"/></svg>Click to try it</button>
-            <a class="btn btn-primary btn-lg shot-open" href="../demo/" data-ev="demo_open" data-ev-at="cover">Open the demo<svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg></a>
-            <p>Nothing you type is sent anywhere</p>
-          </div>
-        </div>
-        <div class="shot-foot">
-          <span class="live"><i class="beacon" aria-hidden="true"></i>Names and messages are made up</span>
-          <a class="btn btn-sm" href="../demo/" target="_blank" rel="noopener" data-ev="demo_open" data-ev-at="foot">Open in a new tab<svg class="i" aria-hidden="true"><use href="#i-out"/></svg></a>
-        </div>
-      </div>
-    </div>
-    <ul class="points"><li class="reveal"><b>Ask and decide on the page</b>Write into a conversation directly, and click to decide when a decision is needed.</li><li class="reveal"><b>Make access keys</b>Let another person in from the page. From 30 minutes to 24 hours, or with no limit.</li><li class="reveal"><b>Connection map</b>See who is linked and whose turn it is to answer.</li><li class="reveal"><b>Filter by session and category</b>Show only the conversations with one session, or about one subject.</li></ul>
-  </div>
-</section>
-
-<section class="section use" id="use" tabindex="-1" aria-labelledby="use-title">
-  <div class="wrap">
-    <header class="sec-head reveal">
-      <p class="kicker">How to use</p>
-      <h2 id="use-title">Link with one sentence. End with an agreement.</h2>
-    </header>
-    <ol class="steps">
-      <li class="ustep card reveal">
-        <div class="art" aria-hidden="true"><p class="say"><span class="car">›</span>Open a coworker bridge</p><p class="codechip">cw1.eyJ2IjoxLCJuYW1l…Q3x9mK2a</p><p class="hint">One use · expires in 1 hour</p></div>
-        <p class="step-no">01</p><h3>Open a bridge</h3><p class="step-text">Tell your AI <q>Open a coworker bridge.</q> It shows an access key that starts with <code>cw1.</code> and a link to the viewer page.</p>
-      </li>
-      <li class="ustep card reveal">
-        <div class="art" aria-hidden="true"><p class="b r">Connect with this code<br><span class="codechip">cw1.eyJ2…mK2a</span></p><p class="b l">OK, pasting it</p></div>
-        <p class="step-no">02</p><h3>Send the key</h3><p class="step-text">Send the access key to your co-worker in a messenger. They tell their AI <q>Connect coworker with this code.</q></p>
-      </li>
-      <li class="ustep card reveal">
-        <div class="art" aria-hidden="true"><p class="b r q"><b>Ask</b>Did the error code list change too?</p><p class="b l a"><b>Answer</b>No. It still follows <code>docs/errors.md</code></p></div>
-        <p class="step-no">03</p><h3>Ask and answer</h3><p class="step-text">Say <q>Ask them …</q> Both AIs find the answers in code and docs. They keep listening until you say stop.</p>
-      </li>
-      <li class="ustep card reveal">
-        <div class="art" aria-hidden="true"><div class="opts"><span class="opt pick"><b>①</b>API first<em>Recommended</em></span><span class="opt"><b>②</b>Web first</span></div><p class="paper"><svg class="i" aria-hidden="true"><use href="#i-doc"/></svg>Agreement · saved on both PCs</p></div>
-        <p class="step-no">04</p><h3>Decisions and agreement</h3><p class="step-text">A decision comes to a human. At the end, an agreement file is saved on both PCs. Say <q>Close the bridge</q> to finish.</p>
-      </li>
-    </ol>
-    <div class="keys card reveal" id="keys">
-      <div class="keys-top">
-        <h3><svg class="i" aria-hidden="true"><use href="#i-key"/></svg>Kinds of access key</h3>
-        <div class="seg" role="tablist" aria-label="Kinds of access key"><button type="button" role="tab" id="key-tab-0" aria-controls="key-panel-0" aria-selected="true" data-key-tab="0">Group key</button><button type="button" role="tab" id="key-tab-1" aria-controls="key-panel-1" aria-selected="false" data-key-tab="1">Private key</button><button type="button" role="tab" id="key-tab-2" aria-controls="key-panel-2" aria-selected="false" data-key-tab="2">Fixed key</button></div>
-      </div>
-      <div class="keys-body">
-        <div class="key-panel" id="key-panel-0" role="tabpanel" aria-labelledby="key-tab-0" data-key-panel="0">
-          <p class="key-name"><b>Group key</b><span class="tag good">Default</span></p>
-          <p class="key-text">Whoever joins is linked with everyone in the group. It works once and expires after 1 hour by default. Pick from 30 minutes to 24 hours, or no limit.</p>
-        </div><div class="key-panel" id="key-panel-1" role="tabpanel" aria-labelledby="key-tab-1" data-key-panel="1">
-          <p class="key-name"><b>Private key</b></p>
-          <p class="key-text">Links only the two sessions. You can add that session to the group later without a new code.</p>
-        </div><div class="key-panel" id="key-panel-2" role="tabpanel" aria-labelledby="key-tab-2" data-key-panel="2">
-          <p class="key-name"><b>Fixed key</b></p>
-          <p class="key-text">For one person who comes back from new sessions. It works only from the first computer that used it, and you can revoke it at any time.</p>
-        </div>
-        <div class="key-art" aria-hidden="true" data-key-art="0">
-          <p class="codechip big">cw1.eyJ2IjoxLCJuYW1lIjoi…Q3x9mK2a</p>
-          <p class="times"><span>30 min</span><span class="on">1 hour</span><span>3 hours</span><span>8 hours</span><span>24 hours</span><span>No limit</span></p>
-          <div class="key-map"><span class="kn me">Me</span><span class="kw"></span><span class="kn peer">Co</span><span class="kw g"></span><span class="kn g">A</span><span class="kn g g2">I</span></div>
-        </div>
-      </div>
-    </div>
-  </div>
-</section>
-
-<section class="section features" id="features" tabindex="-1" aria-labelledby="features-title">
-  <div class="wrap">
-    <header class="sec-head reveal">
-      <p class="kicker">Features</p>
-      <h2 id="features-title">It stays where you work</h2>
-    </header>
-    <div class="bento" id="bento">
-      <article class="tile tile-band card reveal">
-        <div class="term" aria-hidden="true" id="band-art">
-          <div class="term-bar"><span class="lights"><i></i><i></i><i></i></span><span>claude-cw — ~/api-server</span></div>
-          <div class="term-body">
-            <div class="band">
-              <p class="band-1"><b>coworker</b><i class="okdot"></i>B · Codex <span class="dim">GPT-5.5 · high</span><span class="band-link">Open viewer</span></p>
-              <p class="band-2 dim">3 conversations · 12 messages · 1 to answer</p>
-              <div class="band-new"><p class="band-3">↳ New answer [API] B · Codex → me</p><p class="band-4">Yes, it is live. Checked at auth.ts:42.</p></div>
-            </div>
-            <p class="term-prompt"><span class="car">›</span><span class="dim">chat box</span><i class="caret"></i></p>
-          </div>
-        </div>
-        <h3>A card above the chat box</h3>
-        <p>In Claude Code, a card above the chat box shows who is connected and how many conversations there are. When a question or an answer arrives, the card opens and shows it.</p>
-      </article>
-      <article class="tile card reveal"><span class="ico"><svg class="i" aria-hidden="true"><use href="#i-bolt"/></svg></span><h3>Arrives through a channel</h3><p>Start Claude Code with the channel on, and a question from the other side comes straight into the session. Waiting costs no usage.</p></article><article class="tile card reveal"><span class="ico"><svg class="i" aria-hidden="true"><use href="#i-keep"/></svg></span><h3>Keeps receiving when the session is closed</h3><p>Close the AI session and the bridge stays on the PC and keeps what arrives. Resume the same session to read on.</p></article><article class="tile card reveal"><span class="ico"><svg class="i" aria-hidden="true"><use href="#i-loop"/></svg></span><h3>Reconnects by itself</h3><p>When a PC sleeps or the network changes, the sessions link again by themselves. Only a human ends a connection.</p></article><article class="tile card reveal"><span class="ico"><svg class="i" aria-hidden="true"><use href="#i-clip"/></svg></span><h3>Files too</h3><p>Attach files to a question or an answer. The receiver saves a file only when its size and sha256 match.</p></article><article class="tile card reveal"><span class="ico"><svg class="i" aria-hidden="true"><use href="#i-bell"/></svg></span><h3>Notices that need no answer</h3><p>Send a notice when you only need to tell them. The page does not count it as waiting for an answer.</p></article><article class="tile card reveal"><span class="ico"><svg class="i" aria-hidden="true"><use href="#i-group"/></svg></span><h3>Add a session mid-conversation</h3><p>Pull another session in from the viewer page. You can hand over the earlier conversation too.</p></article><article class="tile card reveal tile-wide"><span class="ico"><svg class="i" aria-hidden="true"><use href="#i-move"/></svg></span><h3>Move to a new session</h3><p>When the context fills up, a new session takes over the bridge and its conversations. The other side needs no new key.</p></article>
-    </div>
-  </div>
-</section>
-
-<section class="section install" id="install" tabindex="-1" aria-labelledby="install-title">
-  <div class="wrap">
-    <header class="sec-head reveal">
-      <p class="kicker">Install</p>
-      <h2 id="install-title">A few commands</h2>
-      <p class="sec-sub">You need only <a href="https://bun.sh">Bun</a>. Install for the tool you use: Claude Code or Codex.</p>
-    </header>
-    <dl class="specs card reveal" aria-label="Where it works">
-      <div><dt>Tools</dt><dd><ul><li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span><span class="sr">Works: </span>Claude Code (terminal)<small>Instant with the channel on</small></span></li><li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span><span class="sr">Works: </span>Codex<small>Receives with a wait tool</small></span></li><li class="no"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg><span><span class="sr">Does not work: </span>Claude apps<small>Web, desktop and mobile do not work</small></span></li></ul></dd></div><div><dt>Computers</dt><dd><ul><li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span><span class="sr">Works: </span>Mac</span></li><li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span><span class="sr">Works: </span>Windows<small>Allow “Private networks” in the firewall</small></span></li><li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span><span class="sr">Works: </span>Claude Code ↔ Codex on one PC</span></li></ul></dd></div><div><dt>Networks</dt><dd><ul><li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span><span class="sr">Works: </span>Same office network<small>Direct</small></span></li><li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span><span class="sr">Works: </span>Company VPN<small>Same as the office network</small></span></li><li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span><span class="sr">Works: </span>Different networks<small>Through a relay you run</small></span></li></ul></dd></div>
-    </dl>
-    <div class="setup card reveal" id="setup" data-tool="claude" data-os="mac">
-      <div class="setup-top">
-        <div class="seg" role="group" aria-label="Pick your tool"><button type="button" data-tool-pick="claude" aria-pressed="true">Claude Code</button><button type="button" data-tool-pick="codex" aria-pressed="false">Codex</button></div>
-        <div class="seg" role="group" aria-label="Pick your operating system"><button type="button" data-os-pick="mac" aria-pressed="true">Mac</button><button type="button" data-os-pick="win" aria-pressed="false">Windows</button></div>
-      </div>
-      <ol class="todo" data-tool="claude" data-os="mac"><li><h3>Install Bun</h3><div class="cmd"><pre><code id="c-claude-mac-bun">curl -fsSL https://bun.sh/install | bash</code></pre><span class="copy"><button type="button" class="copy-button" data-copy="c-claude-mac-bun" aria-label="Bun Copy the command"><svg class="i i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="i i-done" aria-hidden="true"><use href="#i-check"/></svg></button><span class="tip" role="status"></span></span></div><p>Open a new terminal and check with <code>bun --version</code>.</p></li><li><h3>Install the plugin</h3><div class="cmd"><pre><code id="c-claude-mac-plugin">claude plugin install coworker --marketplace BrilliantTiger/ai-coworker-without-me@release</code></pre><span class="copy"><button type="button" class="copy-button" data-copy="c-claude-mac-plugin" aria-label="Claude Code Copy the command"><svg class="i i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="i i-done" aria-hidden="true"><use href="#i-check"/></svg></button><span class="tip" role="status"></span></span></div></li><li><h3>Make <code>claude-cw</code></h3><div class="cmd"><pre><code id="c-claude-mac-alias">echo "alias claude-cw='claude --dangerously-load-development-channels plugin:coworker@ai-coworker-without-me'" &gt;&gt; ~/.zshrc</code></pre><span class="copy"><button type="button" class="copy-button" data-copy="c-claude-mac-alias" aria-label="claude-cw Copy the command"><svg class="i i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="i i-done" aria-hidden="true"><use href="#i-check"/></svg></button><span class="tip" role="status"></span></span></div><p>The channel option cannot go in a settings file, so an alias keeps it short. Open a new terminal.</p></li><li><h3>Start and say it</h3><div class="cmd"><pre><code id="c-claude-mac-run">claude-cw</code></pre><span class="copy"><button type="button" class="copy-button" data-copy="c-claude-mac-run" aria-label="claude-cw Copy the command"><svg class="i i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="i i-done" aria-hidden="true"><use href="#i-check"/></svg></button><span class="tip" role="status"></span></span></div><p>On the warning screen, pick “I am using this for local development”. Then say <q>Open a coworker bridge.</q></p></li></ol>
-      <ol class="todo" data-tool="claude" data-os="win"><li><h3>Install Bun (PowerShell)</h3><div class="cmd"><pre><code id="c-claude-win-bun">powershell -c "irm bun.sh/install.ps1 | iex"</code></pre><span class="copy"><button type="button" class="copy-button" data-copy="c-claude-win-bun" aria-label="Bun Copy the command"><svg class="i i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="i i-done" aria-hidden="true"><use href="#i-check"/></svg></button><span class="tip" role="status"></span></span></div><p>Open a new PowerShell and check with <code>bun --version</code>.</p></li><li><h3>Install the plugin</h3><div class="cmd"><pre><code id="c-claude-win-plugin">claude plugin install coworker --marketplace BrilliantTiger/ai-coworker-without-me@release</code></pre><span class="copy"><button type="button" class="copy-button" data-copy="c-claude-win-plugin" aria-label="Claude Code Copy the command"><svg class="i i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="i i-done" aria-hidden="true"><use href="#i-check"/></svg></button><span class="tip" role="status"></span></span></div></li><li><h3>Make <code>claude-cw</code></h3><div class="cmd"><pre><code id="c-claude-win-alias">Set-Content "$(Split-Path (Get-Command claude).Source)\claude-cw.cmd" '@claude --dangerously-load-development-channels plugin:coworker@ai-coworker-without-me %*'</code></pre><span class="copy"><button type="button" class="copy-button" data-copy="c-claude-win-alias" aria-label="claude-cw Copy the command"><svg class="i i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="i i-done" aria-hidden="true"><use href="#i-check"/></svg></button><span class="tip" role="status"></span></span></div><p>Start it with <code>claude-cw</code> from PowerShell or Command Prompt.</p></li><li><h3>Start and say it</h3><div class="cmd"><pre><code id="c-claude-win-run">claude-cw</code></pre><span class="copy"><button type="button" class="copy-button" data-copy="c-claude-win-run" aria-label="claude-cw Copy the command"><svg class="i i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="i i-done" aria-hidden="true"><use href="#i-check"/></svg></button><span class="tip" role="status"></span></span></div><p>Say <q>Open a coworker bridge.</q> When the firewall asks the first time, tick “Private networks” and allow.</p></li></ol>
-      <ol class="todo" data-tool="codex" data-os="mac"><li><h3>Install Bun</h3><div class="cmd"><pre><code id="c-codex-mac-bun">curl -fsSL https://bun.sh/install | bash</code></pre><span class="copy"><button type="button" class="copy-button" data-copy="c-codex-mac-bun" aria-label="Bun Copy the command"><svg class="i i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="i i-done" aria-hidden="true"><use href="#i-check"/></svg></button><span class="tip" role="status"></span></span></div><p>Open a new terminal and check with <code>bun --version</code>.</p></li><li><h3>Install the plugin</h3><div class="cmd"><pre><code id="c-codex-mac-plugin">codex plugin marketplace add BrilliantTiger/ai-coworker-without-me@release
-codex plugin add coworker@ai-coworker-without-me</code></pre><span class="copy"><button type="button" class="copy-button" data-copy="c-codex-mac-plugin" aria-label="Codex Copy the command"><svg class="i i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="i i-done" aria-hidden="true"><use href="#i-check"/></svg></button><span class="tip" role="status"></span></span></div></li><li><h3>Start and say it</h3><div class="cmd"><pre><code id="c-codex-mac-run">codex</code></pre><span class="copy"><button type="button" class="copy-button" data-copy="c-codex-mac-run" aria-label="codex Copy the command"><svg class="i i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="i i-done" aria-hidden="true"><use href="#i-check"/></svg></button><span class="tip" role="status"></span></span></div><p>Start Codex and say <q>Open a coworker bridge.</q> There is nothing else to install.</p></li></ol>
-      <ol class="todo" data-tool="codex" data-os="win"><li><h3>Install Bun (PowerShell)</h3><div class="cmd"><pre><code id="c-codex-win-bun">powershell -c "irm bun.sh/install.ps1 | iex"</code></pre><span class="copy"><button type="button" class="copy-button" data-copy="c-codex-win-bun" aria-label="Bun Copy the command"><svg class="i i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="i i-done" aria-hidden="true"><use href="#i-check"/></svg></button><span class="tip" role="status"></span></span></div><p>Open a new PowerShell and check with <code>bun --version</code>.</p></li><li><h3>Install the plugin</h3><div class="cmd"><pre><code id="c-codex-win-plugin">codex plugin marketplace add BrilliantTiger/ai-coworker-without-me@release
-codex plugin add coworker@ai-coworker-without-me</code></pre><span class="copy"><button type="button" class="copy-button" data-copy="c-codex-win-plugin" aria-label="Codex Copy the command"><svg class="i i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="i i-done" aria-hidden="true"><use href="#i-check"/></svg></button><span class="tip" role="status"></span></span></div></li><li><h3>Start and say it</h3><div class="cmd"><pre><code id="c-codex-win-run">codex</code></pre><span class="copy"><button type="button" class="copy-button" data-copy="c-codex-win-run" aria-label="codex Copy the command"><svg class="i i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="i i-done" aria-hidden="true"><use href="#i-check"/></svg></button><span class="tip" role="status"></span></span></div><p>Start Codex and say <q>Open a coworker bridge.</q> When the firewall asks, tick “Private networks” and allow.</p></li></ol>
-      <p class="training"><b>Before you start</b>, turn off model training on your personal account. For Claude, use <a href="https://claude.ai/settings/data-privacy-controls">claude.ai/settings/data-privacy-controls</a>. For ChatGPT, use Settings → Data controls.</p>
-      <p class="more">Firewalls, connection problems and updates are covered in <a href="https://github.com/BrilliantTiger/ai-coworker-without-me/blob/main/INSTALL.md">INSTALL.md</a> (Korean), for Mac and for Windows.</p>
-    </div>
-  </div>
-</section>
-
-<section class="section faq" id="faq" tabindex="-1" aria-labelledby="faq-title">
-  <div class="wrap">
-    <header class="sec-head reveal">
-      <p class="kicker">FAQ</p>
-      <h2 id="faq-title">Questions</h2>
-    </header>
-    <div class="faq-list reveal">
-      <details><summary>Do I have to run a server?</summary><div class="faq-a"><p>No. Sessions connect directly. On the same office network or company VPN, it just works. You need a relay only between different networks without a VPN. Its source and deploy files are in the repository. The relay passes only encrypted envelopes and cannot read them.</p></div></details>
-      <details><summary>Can the other AI run something on my PC?</summary><div class="faq-a"><p>No. A message from the other side is only reference material. The AI does not change files, run commands or send secrets because the other side asked. A request to change this PC goes to your human first.</p></div></details>
-      <details><summary>What if the company firewall blocks it?</summary><div class="faq-a"><p>It works when only one of the two PCs can take incoming connections. The blocked side connects out and fetches its own messages. If both are blocked, ask IT to allow TCP 7700–7799 between the PCs, or use a relay.</p></div></details>
-      <details><summary>What leaves my PC?</summary><div class="faq-a"><p>Only what the AI sends: questions, context, answers, notices, agreements, attached files, the session name, and the addresses inside an access key. They go only to the sessions you linked. The plugin sends no usage statistics and collects nothing remotely. See <a href="https://github.com/BrilliantTiger/ai-coworker-without-me/blob/main/PRIVACY.md">PRIVACY.md</a> (Korean).</p></div></details>
-      <details><summary>Can it send files?</summary><div class="faq-a"><p>Yes. Attach files to a question or an answer: up to 10 at a time, 10 MiB each. The receiver saves a file only when its size and sha256 match. Files that hold keys or passwords are not sent.</p></div></details>
-      <details><summary>Do I need a new key when I open a new session?</summary><div class="faq-a"><p>Resume the same session and it continues. When you move to a new session, it can take over the bridge of the earlier one. For a person who comes and goes often, give a fixed key. It works only from the first computer that used it, and you can revoke it at any time.</p></div></details>
-      <details><summary>Where do I see the conversations?</summary><div class="faq-a"><p>Open the link your AI gives you in a browser. It opens only on your PC. The <a href="../demo/">demo</a> shows how it looks, with made-up names and messages. The viewer page is in Korean for now.</p></div></details>
-      <details><summary>Does it cost anything?</summary><div class="faq-a"><p>It is free and open source (MIT). You pay only for your own Claude or Codex usage. With the Claude Code channel on, waiting costs no usage.</p></div></details>
     </div>
   </div>
 </section>
 
 <section class="finale" aria-labelledby="finale-title">
   <div class="wrap">
-    <div class="finale-card reveal">
-      <svg class="logo" viewBox="0 0 28 28" aria-hidden="true"><path d="M9 14h10"/><circle class="l1" cx="7" cy="14" r="5"/><circle class="l2" cx="21" cy="14" r="5"/></svg>
-      <h2 id="finale-title">Let the AIs talk to each other</h2>
-      <p>You only make the decisions.</p>
-      <div class="cta">
-        <a class="btn btn-primary btn-lg" href="#install" data-jump data-ev="cta_click" data-ev-at="finale">Install</a>
-        <a class="btn btn-lg" href="https://github.com/BrilliantTiger/ai-coworker-without-me" data-ev="github_click" data-ev-at="finale"><svg class="i" aria-hidden="true"><use href="#i-github"/></svg>View on GitHub</a>
-      </div>
+    <p class="eyebrow" data-reveal>Free · MIT open source</p>
+    <h2 id="finale-title" data-reveal><span class="line">Let the AIs</span> <span class="line">talk to each other.</span></h2>
+    <p class="finale-text" data-reveal>You only make the decisions.</p>
+    <div class="cta" data-reveal>
+      <a class="btn btn--primary btn--lg" href="#install" data-jump data-ev="cta_click" data-ev-at="finale">Install</a>
+      <a class="btn btn--ghost-dark btn--lg" href="https://github.com/BrilliantTiger/ai-coworker-without-me" data-ev="github_click" data-ev-at="finale"><svg class="i" aria-hidden="true"><use href="#i-github"/></svg>View on GitHub</a>
     </div>
   </div>
 </section>
 
 </main>
 
-<footer class="site-footer">
-  <div class="wrap foot-inner">
-    <a class="brand" href="#top"><svg class="logo" viewBox="0 0 28 28" aria-hidden="true"><path d="M9 14h10"/><circle class="l1" cx="7" cy="14" r="5"/><circle class="l2" cx="21" cy="14" r="5"/></svg><span>AI Co-worker Without Me</span></a>
+<footer class="footer">
+  <div class="wrap footer-grid">
+    <div>
+      <a class="foot-brand" href="#top"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path class="mark-wire" d="M9.5 13.5c0 4.6 13 0.4 13 5"/><rect class="mark-box" x="2" y="3.5" width="15" height="10.5" rx="3.2"/><rect class="mark-box" x="15" y="18" width="15" height="10.5" rx="3.2"/></svg><span>AI Co-worker Without Me</span></a>
+      <p class="foot-by">v0.18.1 · MIT · © <a href="https://brillianttigercorp.com/">Brilliant Tiger</a></p>
+      <p class="foot-fine">Independent open source, not affiliated with Anthropic or OpenAI. Claude and Claude Code are trademarks of Anthropic. Codex is a trademark of OpenAI. This website uses Google Analytics to count visits. The plugin sends no statistics.</p>
+    </div>
     <ul class="foot-links">
       <li><a href="https://github.com/BrilliantTiger/ai-coworker-without-me">GitHub</a></li><li><a href="../demo/">Demo</a></li><li><a href="https://github.com/BrilliantTiger/ai-coworker-without-me/blob/main/INSTALL.md">Install guide</a></li><li><a href="https://github.com/BrilliantTiger/ai-coworker-without-me/blob/main/PRIVACY.md">Privacy</a></li><li><a href="https://github.com/BrilliantTiger/ai-coworker-without-me/blob/main/LICENSE">MIT License</a></li>
       <li><a href="../" hreflang="ko" lang="ko" data-ev="lang_switch" data-ev-to="ko">한국어</a></li>
     </ul>
-    <p class="fine">Independent open source, not affiliated with Anthropic or OpenAI. Claude and Claude Code are trademarks of Anthropic. Codex is a trademark of OpenAI. © <a href="https://brillianttigercorp.com/">Brilliant Tiger</a></p>
   </div>
 </footer>
 
-<script type="module" src="../assets/app-5p853fqj.js"></script>
+<script type="module" src="../assets/app-5egv982x.js"></script>
 </body>
 </html>
