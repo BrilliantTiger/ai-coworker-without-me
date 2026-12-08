@@ -88,7 +88,9 @@ export class Stage {
         'pointermove',
         event => {
           const box = el.getBoundingClientRect()
-          this.pointer = [((event.clientX - box.left) / Math.max(box.width, 1)) * 2 - 1, ((event.clientY - box.top) / Math.max(box.height, 1)) * 2 - 1]
+          // 무대 밖의 포인터는 가장자리로 친다. 그러지 않으면 포인터가 멀리 있을 때 카메라가 크게 기운다.
+          const edge = (value: number) => Math.max(-1, Math.min(1, value))
+          this.pointer = [edge(((event.clientX - box.left) / Math.max(box.width, 1)) * 2 - 1), edge(((event.clientY - box.top) / Math.max(box.height, 1)) * 2 - 1)]
         },
         { passive: true },
       )
