@@ -549,13 +549,25 @@ GitHub판으로 설치되는 것은 `plugin/` 폴더뿐이다. 매니페스트(`
 
 ## 소개 페이지
 
-https://brillianttigercorp.com/ai-coworker-without-me/ 는 `gh-pages` 브랜치에 있다. 플러그인 폴더에 웹사이트 파일이 섞이지 않게 main과 따로 둔다. 고칠 때는 `git worktree add ../coworker-pages gh-pages`로 꺼내 고치고 그 브랜치에 push하면 GitHub Pages가 바로 다시 올린다.
+https://brillianttigercorp.com/ai-coworker-without-me/ (한국어)와 `/en/`(영어)은 `gh-pages` 브랜치에 있다. 플러그인 폴더에 웹사이트 파일이 섞이지 않게 main과 따로 둔다. 고칠 때는 `git worktree add ../coworker-pages gh-pages`로 꺼내 고치고 그 브랜치에 push하면 GitHub Pages가 바로 다시 올린다.
 
-사이트는 `index.html`, `assets/style.css`, `assets/main.js`와 데모 `demo/index.html`이다. 색, 카드, 움직임 값은 대화 화면(`src/page.ts`)과 같게 둔다. 밖에서 불러오는 글꼴이나 스크립트는 없다. 움직임은 화면의 모션 단추로 끄고 켜고, 처음에는 운영체제의 「동작 줄이기」를 따른다. 화면 크기는 좁은 휴대폰부터 모니터까지, 그리고 iPhone Duo의 접은 화면(382×580)과 펼친 화면(951×585)에 맞췄다. 공유할 때 보이는 그림은 `assets/og.png`(1200×630)이다.
+2026-12-08에 새로 만들었다(사람이 정함: 「사이트 개선좀 팍팍 해봐 모션이랑 3d 너가 뽑을 수 잇는 최대치로 뽑아서 적용해서 소개페이지 잘 만들어봐」). 그 브랜치에는 소스(`src/`)와 만든 결과가 함께 있다.
 
-사이트의 대화 화면 데모(`demo/`)는 진짜 대화 화면에 꾸민 대화를 넣어 만든 파일 하나다. 서버 없이 브라우저 안에서만 돌고, 아무것도 밖으로 보내지 않는다. 화면(`src/page.ts`)이나 꾸민 대화(`scripts/demo-scenario.ts`)를 고쳤으면 `bun scripts/demo-static.ts ../coworker-pages/demo/index.html`로 다시 만들어 올린다. 꾸민 대화의 이름은 익명(A, B, C)이고, 미리보기 서버(`bun scripts/viewer-demo.ts`)도 같은 대화를 쓴다.
+- 고치는 곳은 `src/`다. 문구는 `src/i18n/ko.ts`와 `en.ts`, 페이지 틀은 `src/page.ts`, 스타일은 `src/app.css`, 단추와 탭은 `src/app.ts`, 3D 무대는 `src/stage/`다. 판 번호와 GA 측정 ID는 `src/config.ts` 한 곳에 있다.
+- `bun install`을 한 번 하고 `bun build.ts`를 돌린다. `index.html`, `en/index.html`, `assets/app-*.js`, `assets/app-*.css`, `assets/stage-*.js`, `demo/embed.html`이 다시 나온다. 소스와 함께 커밋한다.
+- 어두운 한 가지 테마다. 강조색은 로고의 두 색이고, 질문 · 답 · 사람 결정 · 합의문의 색은 대화 화면(`src/page.ts`)과 같다.
+- 3D 무대는 둘이다(첫 화면, 「원리」). 세션 창과 카드는 CSS 3D로 세운 진짜 DOM이고, 그 위에 광선과 빛 패킷을 그리는 WebGL2 캔버스가 겹친다. 카메라는 하나가 계산해 둘에 같이 준다. 라이브러리는 쓰지 않는다. WebGL2가 안 되면 빛만 빠지고, 처음 몇 초의 프레임이 느리면 빛을 끈다.
+- 첫 화면의 무대는 질문 → 답 → 사람 결정 → 합의문을 12.5초에 한 번 돈다. 아래 박자 단추를 누르면 그 장면에 멈춘다. 「원리」는 넓은 화면(가로 900 · 세로 540 이상)에서는 무대가 붙어 있고 글이 흐르며 장이 바뀌고, 그보다 좁거나 낮으면 탭으로 장을 고른다.
+- 움직임은 헤더의 모션 단추로 끄고 켠다. 처음에는 운영체제의 「동작 줄이기」를 따른다. 꺼도 레이아웃은 바뀌지 않고, 무대는 정지 화면이 된다.
+- 글꼴은 Pretendard(OFL)를 `assets/fonts/`에 직접 둔다. 페이지에 실제로 나오는 글자가 든 조각만 선언한다.
+- 밖에서 불러오는 것은 방문 통계(Google Analytics 4) 하나다. `src/config.ts`의 `gaId`가 비어 있으면 붙지 않는다. 광고 신호는 끄고, 브라우저가 추적 거부(GPC, Do Not Track)를 알리면 불러오지 않는다. 플러그인과 데모는 아무 통계도 보내지 않는다.
+- 공유할 때 보이는 그림은 `assets/og.png`와 `assets/og-en.png`(1200×630)이다.
 
-사이트의 「대화 화면」 구역은 이 데모를 누를 수 없는 미리보기로 줄여서 보여 준다. 데모는 그렇게 다른 페이지 안에 들어가 있을 때는 바깥 페이지의 스크롤을 끌어당기지 않고, 「소개로 돌아가기」도 달지 않는다(`scripts/demo-player.js`).
+사이트의 대화 화면 데모(`demo/`)는 진짜 대화 화면에 꾸민 대화를 넣어 만든 파일 하나다. 서버 없이 브라우저 안에서만 돌고, 아무것도 밖으로 보내지 않는다. 화면(`src/page.ts`)이나 꾸민 대화(`scripts/demo-scenario.ts`)를 고쳤으면 `bun scripts/demo-static.ts ../coworker-pages/demo/index.html`로 다시 만들고, 그 폴더에서 `bun build.ts`를 돌려 어두운 사본(`demo/embed.html`)도 다시 만든다. 꾸민 대화의 이름은 익명(A, B, C)이고, 미리보기 서버(`bun scripts/viewer-demo.ts`)도 같은 대화를 쓴다.
+
+데모에서 쓴 글과 정한 것은 어디로도 가지 않는다(`scripts/demo-player.js`). 열어 둔 대화에 쓰면 그 대화에 「사람이 직접 물음」으로 붙고 조금 뒤 꾸민 답이 온다. 결정 상자에서 고르면 「사람이 정함」으로 붙는다. 비밀값처럼 보이는 글자는 진짜 화면처럼 막는다. 새 대화, 고정 접근키, 그룹에 넣기는 데모에서 하지 않는다고 알린다.
+
+사이트의 「대화 화면」 구역은 이 데모의 어두운 사본을 넣어 보여 준다. 처음에는 누를 수 없는 미리보기다. 「눌러서 직접 만져 보기」를 누르면 그 자리에서 눌리고 써진다. 그때 데모는 사람의 결정을 기다리는 장면에 멈추고 그 대화를 연다. Esc나 「만지기 끝내기」로 미리보기로 돌아간다. 손가락으로 누르는 화면에서는 데모를 따로 연다. 데모는 다른 페이지 안에 들어가 있을 때 바깥 페이지의 스크롤을 끌어당기지 않고, 「소개로 돌아가기」도 달지 않는다.
 
 ## 시험
 

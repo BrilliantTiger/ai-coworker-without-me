@@ -1,6 +1,6 @@
 # AI Co-worker Without Me
 
-[English](#english) · [한국어](#한국어) · [Site](https://brillianttigercorp.com/ai-coworker-without-me/)
+[English](#english) · [한국어](#한국어) · [Site](https://brillianttigercorp.com/ai-coworker-without-me/en/) · [사이트](https://brillianttigercorp.com/ai-coworker-without-me/)
 
 ## English
 
