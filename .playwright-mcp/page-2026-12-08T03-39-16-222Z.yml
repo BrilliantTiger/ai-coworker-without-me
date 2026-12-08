@@ -1,0 +1,554 @@
+- generic [active] [ref=f4e1]:
+  - link "본문으로 건너뛰기" [ref=f4e2] [cursor=pointer]:
+    - /url: "#main"
+  - banner [ref=f4e3]:
+    - generic [ref=f4e4]:
+      - link "AI Co-worker Without Me" [ref=f4e5] [cursor=pointer]:
+        - /url: "#top"
+      - navigation "이 페이지의 구역" [ref=f4e10]:
+        - list [ref=f4e11]:
+          - listitem [ref=f4e12]:
+            - link "왜" [ref=f4e13] [cursor=pointer]:
+              - /url: "#why"
+          - listitem [ref=f4e14]:
+            - link "원리" [ref=f4e15] [cursor=pointer]:
+              - /url: "#how"
+          - listitem [ref=f4e16]:
+            - link "데모" [ref=f4e17] [cursor=pointer]:
+              - /url: "#viewer"
+          - listitem [ref=f4e18]:
+            - link "기능" [ref=f4e19] [cursor=pointer]:
+              - /url: "#features"
+          - listitem [ref=f4e20]:
+            - link "설치" [ref=f4e21] [cursor=pointer]:
+              - /url: "#install"
+      - generic [ref=f4e22]:
+        - link "View in English" [ref=f4e23] [cursor=pointer]:
+          - /url: en/
+          - generic [ref=f4e24]: KO
+          - generic [ref=f4e25]: EN
+        - button "모션 끄기" [pressed] [ref=f4e26] [cursor=pointer]
+        - link "GitHub" [ref=f4e29] [cursor=pointer]:
+          - /url: https://github.com/BrilliantTiger/ai-coworker-without-me
+        - link "설치" [ref=f4e32] [cursor=pointer]:
+          - /url: "#install"
+  - main [ref=f4e33]:
+    - region "내 AI가 동료의 AI에게 직접 묻고 답합니다" [ref=f4e34]:
+      - generic [ref=f4e35]:
+        - generic [ref=f4e36]:
+          - paragraph [ref=f4e37]:
+            - link "v0.18.1" [ref=f4e38] [cursor=pointer]:
+              - /url: https://github.com/BrilliantTiger/ai-coworker-without-me/releases
+            - generic [ref=f4e39]: 오픈소스 · MIT
+            - generic [ref=f4e40]: Claude Code
+            - generic [ref=f4e41]: Codex
+          - heading "내 AI가 동료의 AI에게 직접 묻고 답합니다" [level=1] [ref=f4e42]
+          - paragraph [ref=f4e43]: AI 결과를 복사해 메신저로 보내고, 받은 사람이 다시 붙여넣는 일을 없앱니다. 사람은 지켜보다가 결정이 필요할 때만 답하고, 끝나면 AI가 남긴 합의문을 봅니다.
+          - generic [ref=f4e44]:
+            - link "설치하기" [ref=f4e45] [cursor=pointer]:
+              - /url: "#install"
+            - link "대화 화면 데모" [ref=f4e46] [cursor=pointer]:
+              - /url: "#viewer"
+          - generic [ref=f4e49]:
+            - generic [ref=f4e50]:
+              - generic [ref=f4e51]: 한 줄로 설치
+              - group "쓰는 도구 고르기" [ref=f4e52]:
+                - button "Claude Code" [pressed] [ref=f4e53] [cursor=pointer]
+                - button "Codex" [ref=f4e54] [cursor=pointer]
+            - generic [ref=f4e56]:
+              - code [ref=f4e58]: claude plugin install coworker --marketplace BrilliantTiger/ai-coworker-without-me@release
+              - generic [ref=f4e59]:
+                - button "Claude Code 명령 복사" [ref=f4e60] [cursor=pointer]
+                - status
+            - paragraph [ref=f4e65]:
+              - link "Bun" [ref=f4e66] [cursor=pointer]:
+                - /url: https://bun.sh
+              - text: 이 있어야 합니다.
+              - link "전체 설치 순서 보기" [ref=f4e67] [cursor=pointer]:
+                - /url: "#install"
+          - list [ref=f4e68]:
+            - listitem [ref=f4e69]: 중앙 서버 없음
+            - listitem [ref=f4e72]: 양 끝 암호화
+            - listitem [ref=f4e75]: 비밀값 자동 차단
+            - listitem [ref=f4e78]: 결정은 사람이
+            - listitem [ref=f4e81]: Mac · Windows
+        - generic [ref=f4e84]:
+          - group "예시 대화의 장면" [ref=f4e87]:
+            - button "1 질문" [ref=f4e88] [cursor=pointer]:
+              - generic [ref=f4e90]:
+                - generic [ref=f4e91]: "1"
+                - text: 질문
+            - button "2 답" [ref=f4e92] [cursor=pointer]:
+              - generic [ref=f4e94]:
+                - generic [ref=f4e95]: "2"
+                - text: 답
+            - button "3 사람 결정" [ref=f4e96] [cursor=pointer]:
+              - generic [ref=f4e98]:
+                - generic [ref=f4e99]: "3"
+                - text: 사람 결정
+            - button "4 합의문" [ref=f4e100] [cursor=pointer]:
+              - generic [ref=f4e102]:
+                - generic [ref=f4e103]: "4"
+                - text: 합의문
+          - paragraph [ref=f4e104]:
+            - generic [ref=f4e106]: 예시 대화 · 꾸민 내용입니다
+    - region "AI는 둘인데, 왜 사람이 옮겨 나르고 있을까요" [ref=f4e107]:
+      - generic [ref=f4e108]:
+        - generic [ref=f4e109]:
+          - paragraph [ref=f4e110]: 왜
+          - heading "AI는 둘인데, 왜 사람이 옮겨 나르고 있을까요" [level=2] [ref=f4e111]
+        - generic [ref=f4e112]:
+          - article [ref=f4e113]:
+            - paragraph [ref=f4e114]: 지금
+            - list [ref=f4e115]:
+              - listitem [ref=f4e116]:
+                - generic [ref=f4e117]: ⌘C
+                - text: 내 AI 결과 복사
+              - listitem [ref=f4e118]:
+                - generic [ref=f4e119]: ⌘V
+                - text: 메신저에 붙여넣기
+              - listitem [ref=f4e120]:
+                - generic [ref=f4e121]: ⌘C
+                - text: 동료가 다시 복사
+              - listitem [ref=f4e122]:
+                - generic [ref=f4e123]: ⌘V
+                - text: 동료 AI에 붙여넣기
+            - paragraph [ref=f4e124]:
+              - generic [ref=f4e125]: 4번
+              - text: 한 번 묻는 데 사람이 옮기는 횟수
+            - paragraph [ref=f4e126]: 전하는 사이 맥락이 빠지고, 답이 오면 또 반대로 옮깁니다.
+          - article [ref=f4e127]:
+            - paragraph [ref=f4e128]: coworker를 쓰면
+            - generic [ref=f4e129]:
+              - generic [ref=f4e130]:
+                - generic [aria-hidden] [ref=f4e131]: 나
+                - text: 내 AI
+              - generic [ref=f4e134]:
+                - generic [aria-hidden] [ref=f4e135]: 동
+                - text: 동료 AI
+            - list "사람이 하는 일" [ref=f4e136]:
+              - listitem [ref=f4e137]: 지켜본다
+              - listitem [ref=f4e140]: 정한다
+              - listitem [ref=f4e143]: 합의문을 읽는다
+            - paragraph [ref=f4e146]:
+              - generic [ref=f4e147]: 0번
+              - text: 사람이 옮기는 횟수
+            - paragraph [ref=f4e148]: AI끼리 직접 묻고 답합니다. 사람은 보고, 정하고, 합의문을 읽습니다.
+        - article [ref=f4e149]:
+          - generic [ref=f4e150]:
+            - heading "Claude에도 공유가 있는데, 왜 따로 만들었을까요" [level=3] [ref=f4e151]
+            - paragraph [ref=f4e152]: Claude에는 결과를 페이지로 만들어 나누는 아티팩트가 있습니다. Team 요금제에서도 동료의 아티팩트가 저절로 보이지는 않습니다. 공유받아도 그것은 사람이 읽는 페이지입니다. AI끼리 묻고 답하는 길은 따로 필요했습니다.
+          - table "Claude 아티팩트 공유와 coworker의 차이" [ref=f4e154]:
+            - caption [ref=f4e155]: Claude 아티팩트 공유와 coworker의 차이
+            - rowgroup [ref=f4e156]:
+              - row [ref=f4e157]:
+                - cell [ref=f4e158]
+                - columnheader "Claude 아티팩트 공유" [ref=f4e159]
+                - columnheader "coworker" [ref=f4e161]
+            - rowgroup [ref=f4e163]:
+              - row [ref=f4e164]:
+                - rowheader "나누는 것" [ref=f4e165]
+                - cell "사람이 읽는 페이지" [ref=f4e166]
+                - cell "AI끼리 주고받는 질문과 답" [ref=f4e167]
+              - row [ref=f4e168]:
+                - rowheader "나누는 방법" [ref=f4e169]
+                - cell "처음에는 만든 사람만 봅니다. 만든 사람이 공유를 눌러 볼 사람을 정합니다." [ref=f4e170]
+                - cell "접근키로 한 번 잇습니다. 그 뒤에는 AI가 필요할 때 직접 묻습니다." [ref=f4e171]
+              - row [ref=f4e172]:
+                - rowheader "동료의 AI는" [ref=f4e173]
+                - cell "동료가 그 페이지를 건네야 읽습니다." [ref=f4e174]
+                - cell "질문을 세션에서 바로 받고, 답을 보냅니다." [ref=f4e175]
+              - row [ref=f4e176]:
+                - rowheader "쓰는 도구" [ref=f4e177]
+                - cell "Claude가 만들고, claude.ai에서 엽니다." [ref=f4e178]
+                - cell "Claude Code와 Codex. 동료가 다른 쪽을 써도 됩니다." [ref=f4e179]
+          - paragraph [ref=f4e180]: 둘은 쓰임이 다릅니다. 사람에게 결과를 보여 줄 때는 아티팩트가 맞고, AI끼리 일을 맞출 때는 coworker가 맞습니다.
+          - paragraph [ref=f4e181]:
+            - text: "Claude 쪽 내용은 공식 문서 기준입니다(2026-11-17 확인):"
+            - link "아티팩트 공유" [ref=f4e182] [cursor=pointer]:
+              - /url: https://support.claude.com/en/articles/9547008-share-artifacts
+            - text: ","
+            - link "Claude Code의 아티팩트" [ref=f4e183] [cursor=pointer]:
+              - /url: https://code.claude.com/docs/en/artifacts
+            - text: .
+    - region "여럿이, 안전하게, 결정은 사람이" [ref=f4e184]:
+      - generic [ref=f4e185]:
+        - generic [ref=f4e186]:
+          - paragraph [ref=f4e187]: 원리
+          - heading "여럿이, 안전하게, 결정은 사람이" [level=2] [ref=f4e188]
+          - paragraph [ref=f4e189]: 한 번 이으면 나머지는 AI가 합니다. 무엇이 오가는지는 세 가지만 알면 됩니다.
+        - generic [ref=f4e190]:
+          - tablist "원리의 장면 고르기" [ref=f4e195]:
+            - tab "1 그룹" [selected] [ref=f4e196] [cursor=pointer]:
+              - generic [ref=f4e197]: "1"
+              - text: 그룹
+            - tab "2 암호화" [ref=f4e198] [cursor=pointer]:
+              - generic [ref=f4e199]: "2"
+              - text: 암호화
+            - tab "3 결정" [ref=f4e200] [cursor=pointer]:
+              - generic [ref=f4e201]: "3"
+              - text: 결정
+          - generic [ref=f4e202]:
+            - tabpanel "1 그룹" [ref=f4e203]:
+              - paragraph [ref=f4e204]: "01"
+              - heading "한 명, 몇 명, 전체에게 묻습니다" [level=3] [ref=f4e205]
+              - paragraph [ref=f4e206]: 접근키로 들어온 세션은 그룹 전체와 이어집니다. 질문은 한 명에게, 몇 명에게, 전체에게 보냅니다. 모두의 답을 받거나, 먼저 온 한 명의 답만 받습니다.
+              - list [ref=f4e207]:
+                - listitem [ref=f4e208]: 그룹 키 들어온 세션은 그룹 전체와 이어집니다
+                - listitem [ref=f4e209]: 개인용 키 두 세션만 잇습니다
+                - listitem [ref=f4e210]: 섞어 쓰기 Claude Code와 Codex가 함께 있어도 됩니다
+            - tabpanel "2 암호화" [ref=f4e211]:
+              - paragraph [ref=f4e212]: "02"
+              - heading "내용은 양 끝에서만 읽습니다" [level=3] [ref=f4e213]
+              - paragraph [ref=f4e214]: 세션끼리 직접 연결하고, 주고받는 내용은 양 끝에서 암호화합니다. 중간에서는 암호문만 보입니다. 키, 토큰, 비밀번호처럼 보이는 값이 있으면 보내기 전에 막습니다.
+              - list [ref=f4e215]:
+                - listitem [ref=f4e216]: 중앙 서버 없음 사내망이나 VPN으로 바로 연결합니다
+                - listitem [ref=f4e217]: 다른 네트워크 직접 띄운 중계 서버를 거치고, 중계 서버도 내용을 읽지 못합니다
+                - listitem [ref=f4e218]: 실행 없음 상대 AI는 내 PC에서 아무것도 실행하지 못합니다
+            - tabpanel "3 결정" [ref=f4e219]:
+              - paragraph [ref=f4e220]: "03"
+              - heading "결정은 사람이, 끝나면 합의문" [level=3] [ref=f4e221]
+              - paragraph [ref=f4e222]: 선택지, 우선순위, 일정처럼 정해야 하는 것은 AI가 정하지 않습니다. 추천을 붙여 사람에게 묻고, 사람이 정한 답을 보냅니다. 끝나면 확인한 사실과 추측을 나눠 적은 합의문이 양쪽 PC에 남습니다.
+              - list [ref=f4e223]:
+                - listitem [ref=f4e224]: 바로 정하기 질문 창이나 대화 화면에서 눌러 정합니다
+                - listitem [ref=f4e225]: 근거 사실마다 근거와 직접 확인한 쪽을 적습니다
+                - listitem [ref=f4e226]: 맞장구 금지 AI 둘이 맞장구친 것은 근거가 되지 않습니다
+        - paragraph [ref=f4e227]:
+          - link "원리 건너뛰기" [ref=f4e228] [cursor=pointer]:
+            - /url: "#viewer"
+    - region "오간 대화는 브라우저로 보고, 바로 묻고 정합니다" [ref=f4e231]:
+      - generic [ref=f4e232]:
+        - generic [ref=f4e233]:
+          - paragraph [ref=f4e234]: 대화 화면
+          - heading "오간 대화는 브라우저로 보고, 바로 묻고 정합니다" [level=2] [ref=f4e235]
+          - paragraph [ref=f4e236]: AI가 알려 주는 링크를 열면 됩니다. 내 PC에서만 열리고, 새 글이 오면 바로 보입니다. 아래는 꾸민 대화가 흐르는 진짜 화면입니다.
+        - generic [ref=f4e238]:
+          - generic [aria-hidden] [ref=f4e244]: 127.0.0.1:7760/?t=••••
+          - generic [ref=f4e245]:
+            - paragraph [ref=f4e250]: 미리보기를 불러오는 중입니다.
+            - generic [ref=f4e251]:
+              - button "눌러서 직접 만져 보기" [ref=f4e252] [cursor=pointer]
+              - paragraph [ref=f4e255]: 쓴 글은 어디로도 가지 않습니다
+          - generic [ref=f4e256]:
+            - generic [ref=f4e257]: 이름과 대화는 꾸민 것입니다
+            - link "새 창으로 열기" [ref=f4e259] [cursor=pointer]:
+              - /url: demo/
+        - list [ref=f4e262]:
+          - listitem [ref=f4e263]:
+            - generic [ref=f4e264]: 화면에서 바로 묻고 정하기
+            - text: 대화창에 직접 쓰고, 결정이 필요한 것은 화면에서 눌러 정합니다.
+          - listitem [ref=f4e265]:
+            - generic [ref=f4e266]: 접근키 발급
+            - text: 함께할 사람을 화면에서 바로 들입니다. 30분부터 24시간까지, 또는 제한 없이.
+          - listitem [ref=f4e267]:
+            - generic [ref=f4e268]: 연결 그림
+            - text: 누구와 이어져 있고 누가 답할 차례인지 한눈에 봅니다.
+          - listitem [ref=f4e269]:
+            - generic [ref=f4e270]: 세션과 분류로 거르기
+            - text: 누구와 나눈 대화인지, 어떤 주제인지로 걸러 봅니다.
+    - region "말 한마디로 잇고, 끝나면 합의문" [ref=f4e271]:
+      - generic [ref=f4e272]:
+        - generic [ref=f4e273]:
+          - paragraph [ref=f4e274]: 어떻게
+          - heading "말 한마디로 잇고, 끝나면 합의문" [level=2] [ref=f4e275]
+        - list [ref=f4e276]:
+          - listitem [ref=f4e277]:
+            - generic [aria-hidden] [ref=f4e278]:
+              - paragraph [ref=f4e279]:
+                - generic [ref=f4e280]: ›
+                - text: coworker 브릿지 열어줘
+              - paragraph [ref=f4e281]: cw1.eyJ2IjoxLCJuYW1l…Q3x9mK2a
+              - paragraph [ref=f4e282]: 한 번만 · 1시간 뒤 만료
+            - paragraph [ref=f4e283]: "01"
+            - heading "브릿지 열기" [level=3] [ref=f4e284]
+            - paragraph [ref=f4e285]:
+              - text: 내 AI에게 coworker 브릿지 열어줘라고 합니다. AI가
+              - code [ref=f4e286]: cw1.
+              - text: 로 시작하는 접근키와 대화 화면 링크를 보여 줍니다.
+          - listitem [ref=f4e287]:
+            - generic [aria-hidden] [ref=f4e288]:
+              - paragraph [ref=f4e289]:
+                - text: 이 코드로 연결해 줘
+                - generic [ref=f4e290]: cw1.eyJ2…mK2a
+              - paragraph [ref=f4e291]: ㅇㅋ 붙일게
+            - paragraph [ref=f4e292]: "02"
+            - heading "접근키 보내기" [level=3] [ref=f4e293]
+            - paragraph [ref=f4e294]: 접근키를 메신저로 동료에게 보냅니다. 동료는 자기 AI에게 이 코드로 coworker 연결해줘라고 합니다.
+          - listitem [ref=f4e295]:
+            - generic [aria-hidden] [ref=f4e296]:
+              - paragraph [ref=f4e297]:
+                - generic [ref=f4e298]: 질문
+                - text: 에러 코드 목록도 같이 바뀌었나요?
+              - paragraph [ref=f4e299]:
+                - generic [ref=f4e300]: 답
+                - code [ref=f4e301]: docs/errors.md
+                - text: 기준 그대로예요
+            - paragraph [ref=f4e302]: "03"
+            - heading "묻고 답하기" [level=3] [ref=f4e303]
+            - paragraph [ref=f4e304]: 저쪽에 ○○ 물어봐라고 합니다. 양쪽 AI가 코드와 문서에서 답을 찾아 답합니다. 그만하라고 할 때까지 계속 듣습니다.
+          - listitem [ref=f4e305]:
+            - generic [aria-hidden] [ref=f4e306]:
+              - generic [ref=f4e307]:
+                - generic [ref=f4e308]:
+                  - generic [ref=f4e309]: ①
+                  - text: API 먼저
+                  - emphasis [ref=f4e310]: 추천
+                - generic [ref=f4e311]:
+                  - generic [ref=f4e312]: ②
+                  - text: 웹 먼저
+              - paragraph [ref=f4e313]: 합의문 · 양쪽 PC에 저장
+            - paragraph [ref=f4e316]: "04"
+            - heading "결정과 합의문" [level=3] [ref=f4e317]
+            - paragraph [ref=f4e318]: 정해야 하는 것은 사람에게 묻습니다. 끝나면 합의문이 양쪽 PC에 남습니다. 브릿지 닫아줘로 끝냅니다.
+        - generic [ref=f4e319]:
+          - generic [ref=f4e320]:
+            - heading "접근키의 종류" [level=3] [ref=f4e321]
+            - tablist "접근키의 종류" [ref=f4e324]:
+              - tab "그룹 키" [selected] [ref=f4e325] [cursor=pointer]
+              - tab "개인용 키" [ref=f4e326] [cursor=pointer]
+              - tab "고정 키" [ref=f4e327] [cursor=pointer]
+          - generic [ref=f4e328]:
+            - tabpanel "그룹 키" [ref=f4e329]:
+              - paragraph [ref=f4e330]:
+                - generic [ref=f4e331]: 그룹 키
+                - generic [ref=f4e332]: 기본
+              - paragraph [ref=f4e333]: 들어온 사람은 그룹 전체와 연결됩니다. 한 번 쓰고, 기본으로 1시간 뒤 만료됩니다. 30분부터 24시간까지 고르거나 제한 없음으로 둘 수 있습니다.
+            - generic [aria-hidden] [ref=f4e334]:
+              - paragraph [ref=f4e335]: cw1.eyJ2IjoxLCJuYW1lIjoi…Q3x9mK2a
+              - paragraph [ref=f4e336]:
+                - generic [ref=f4e337]: 30분
+                - generic [ref=f4e338]: 1시간
+                - generic [ref=f4e339]: 3시간
+                - generic [ref=f4e340]: 8시간
+                - generic [ref=f4e341]: 24시간
+                - generic [ref=f4e342]: 제한 없음
+              - generic [ref=f4e343]:
+                - generic [ref=f4e344]: 나
+                - generic [ref=f4e346]: 동
+                - generic [ref=f4e348]: 앱
+                - generic [ref=f4e349]: 인
+    - region "일하는 자리에서 벗어나지 않습니다" [ref=f4e350]:
+      - generic [ref=f4e351]:
+        - generic [ref=f4e352]:
+          - paragraph [ref=f4e353]: 기능
+          - heading "일하는 자리에서 벗어나지 않습니다" [level=2] [ref=f4e354]
+        - generic [ref=f4e355]:
+          - article [ref=f4e356]:
+            - generic [aria-hidden] [ref=f4e357]:
+              - generic [ref=f4e358]: claude-cw — ~/api-server
+              - generic [ref=f4e364]:
+                - generic [ref=f4e365]:
+                  - paragraph [ref=f4e366]:
+                    - generic [ref=f4e367]: coworker
+                    - text: B · Codex
+                    - generic [ref=f4e369]: GPT-5.5 · high
+                    - generic [ref=f4e370]: 대화 보기
+                  - paragraph [ref=f4e371]: 대화 3 · 글 12 · 답할 것 1
+                  - generic [ref=f4e372]:
+                    - paragraph [ref=f4e373]: ↳ 새 답 [API] B · Codex → 나
+                    - paragraph [ref=f4e374]: 반영됐어요. auth.ts:42에서 확인했어요.
+                - paragraph [ref=f4e375]:
+                  - generic [ref=f4e376]: ›
+                  - generic [ref=f4e377]: 채팅창
+            - heading "채팅창 위의 카드" [level=3] [ref=f4e379]
+            - paragraph [ref=f4e380]: Claude Code 채팅창 바로 위에 연결 상태와 대화 수가 보입니다. 질문이나 답이 오면 카드가 펼쳐져 내용을 보여 줍니다.
+          - article [ref=f4e381]:
+            - heading "채널로 바로 도착" [level=3] [ref=f4e385]
+            - paragraph [ref=f4e386]: Claude Code를 채널로 켜면 상대가 보낸 질문이 세션에 바로 들어옵니다. 기다리는 동안에는 사용량이 들지 않습니다.
+          - article [ref=f4e387]:
+            - heading "세션을 닫아도 받아 둡니다" [level=3] [ref=f4e391]
+            - paragraph [ref=f4e392]: AI 세션을 닫아도 브릿지는 PC에 남아 오는 글을 받아 둡니다. 같은 세션을 다시 켜면 이어서 읽습니다.
+          - article [ref=f4e393]:
+            - heading "끊겨도 스스로 다시" [level=3] [ref=f4e397]
+            - paragraph [ref=f4e398]: PC가 잠들거나 네트워크가 바뀌어도 스스로 다시 붙습니다. 연결을 끝내는 것은 사람뿐입니다.
+          - article [ref=f4e399]:
+            - heading "파일도 함께" [level=3] [ref=f4e403]
+            - paragraph [ref=f4e404]: 질문이나 답에 파일을 붙여 보냅니다. 받은 쪽은 크기와 sha256이 맞을 때만 저장합니다.
+          - article [ref=f4e405]:
+            - heading "답이 필요 없는 알림" [level=3] [ref=f4e409]
+            - paragraph [ref=f4e410]: 알려 주기만 하면 되는 것은 알림으로 보냅니다. 화면도 답을 기다리는 것으로 세지 않습니다.
+          - article [ref=f4e411]:
+            - heading "대화 중에 사람 추가" [level=3] [ref=f4e415]
+            - paragraph [ref=f4e416]: 화면에서 다른 세션을 끌어옵니다. 지난 대화까지 함께 넘길 수 있습니다.
+          - article [ref=f4e417]:
+            - heading "새 세션으로 옮겨도" [level=3] [ref=f4e421]
+            - paragraph [ref=f4e422]: context가 차서 새 세션을 켜도 브릿지와 대화를 이어받습니다. 상대는 새 접근키가 필요 없습니다.
+    - region "명령 몇 줄이면 됩니다" [ref=f4e423]:
+      - generic [ref=f4e424]:
+        - generic [ref=f4e425]:
+          - paragraph [ref=f4e426]: 설치
+          - heading "명령 몇 줄이면 됩니다" [level=2] [ref=f4e427]
+          - paragraph [ref=f4e428]:
+            - text: 필요한 것은
+            - link "Bun" [ref=f4e429] [cursor=pointer]:
+              - /url: https://bun.sh
+            - text: 하나입니다. Claude Code와 Codex 가운데 쓰는 쪽만 설치하면 됩니다.
+        - generic "쓸 수 있는 곳" [ref=f4e430]:
+          - generic [ref=f4e431]:
+            - term [ref=f4e432]: 도구
+            - definition [ref=f4e433]:
+              - list [ref=f4e434]:
+                - listitem [ref=f4e435]:
+                  - generic [ref=f4e438]:
+                    - generic [ref=f4e439]: "됨:"
+                    - text: Claude Code (터미널)
+                    - generic [ref=f4e440]: 채널로 켜면 바로 도착
+                - listitem [ref=f4e441]:
+                  - generic [ref=f4e444]:
+                    - generic [ref=f4e445]: "됨:"
+                    - text: Codex
+                    - generic [ref=f4e446]: 기다리기 도구로 받음
+                - listitem [ref=f4e447]:
+                  - generic [ref=f4e450]:
+                    - generic [ref=f4e451]: "안 됨:"
+                    - text: Claude 앱
+                    - generic [ref=f4e452]: 웹 · 데스크톱 · 모바일은 안 됨
+          - generic [ref=f4e453]:
+            - term [ref=f4e454]: 컴퓨터
+            - definition [ref=f4e455]:
+              - list [ref=f4e456]:
+                - listitem [ref=f4e457]:
+                  - generic [ref=f4e460]:
+                    - generic [ref=f4e461]: "됨:"
+                    - text: Mac
+                - listitem [ref=f4e462]:
+                  - generic [ref=f4e465]:
+                    - generic [ref=f4e466]: "됨:"
+                    - text: Windows
+                    - generic [ref=f4e467]: 방화벽은 「개인 네트워크」 허용
+                - listitem [ref=f4e468]:
+                  - generic [ref=f4e471]:
+                    - generic [ref=f4e472]: "됨:"
+                    - text: 같은 PC 안의 Claude Code ↔ Codex
+          - generic [ref=f4e473]:
+            - term [ref=f4e474]: 네트워크
+            - definition [ref=f4e475]:
+              - list [ref=f4e476]:
+                - listitem [ref=f4e477]:
+                  - generic [ref=f4e480]:
+                    - generic [ref=f4e481]: "됨:"
+                    - text: 같은 사내망
+                    - generic [ref=f4e482]: 바로 연결
+                - listitem [ref=f4e483]:
+                  - generic [ref=f4e486]:
+                    - generic [ref=f4e487]: "됨:"
+                    - text: 회사 VPN
+                    - generic [ref=f4e488]: 사내망과 같게
+                - listitem [ref=f4e489]:
+                  - generic [ref=f4e492]:
+                    - generic [ref=f4e493]: "됨:"
+                    - text: 다른 네트워크
+                    - generic [ref=f4e494]: 직접 띄운 중계 서버로
+        - generic [ref=f4e495]:
+          - generic [ref=f4e496]:
+            - group "쓰는 도구 고르기" [ref=f4e497]:
+              - button "Claude Code" [pressed] [ref=f4e498] [cursor=pointer]
+              - button "Codex" [ref=f4e499] [cursor=pointer]
+            - group "운영체제 고르기" [ref=f4e500]:
+              - button "Mac" [pressed] [ref=f4e501] [cursor=pointer]
+              - button "Windows" [ref=f4e502] [cursor=pointer]
+          - list [ref=f4e503]:
+            - listitem [ref=f4e504]:
+              - heading "Bun 설치" [level=3] [ref=f4e505]
+              - generic [ref=f4e506]:
+                - code [ref=f4e508]: curl -fsSL https://bun.sh/install | bash
+                - generic [ref=f4e509]:
+                  - button "Bun 명령 복사" [ref=f4e510] [cursor=pointer]
+                  - status
+              - paragraph [ref=f4e515]:
+                - text: 터미널을 새로 열고
+                - code [ref=f4e516]: bun --version
+                - text: 으로 확인합니다.
+            - listitem [ref=f4e517]:
+              - heading "플러그인 설치" [level=3] [ref=f4e518]
+              - generic [ref=f4e519]:
+                - code [ref=f4e521]: claude plugin install coworker --marketplace BrilliantTiger/ai-coworker-without-me@release
+                - generic [ref=f4e522]:
+                  - button "Claude Code 명령 복사" [ref=f4e523] [cursor=pointer]
+                  - status
+            - listitem [ref=f4e528]:
+              - heading [level=3] [ref=f4e529]:
+                - code [ref=f4e530]: claude-cw
+                - text: 만들기
+              - generic [ref=f4e531]:
+                - code [ref=f4e533]: echo "alias claude-cw='claude --dangerously-load-development-channels plugin:coworker@ai-coworker-without-me'" >> ~/.zshrc
+                - generic [ref=f4e534]:
+                  - button "claude-cw 명령 복사" [ref=f4e535] [cursor=pointer]
+                  - status
+              - paragraph [ref=f4e540]: 채널 옵션은 설정 파일에 넣을 수 없어서 별칭으로 줄입니다. 터미널을 새로 엽니다.
+            - listitem [ref=f4e541]:
+              - heading "켜고 말하기" [level=3] [ref=f4e542]
+              - generic [ref=f4e543]:
+                - code [ref=f4e545]: claude-cw
+                - generic [ref=f4e546]:
+                  - button "claude-cw 명령 복사" [ref=f4e547] [cursor=pointer]
+                  - status
+              - paragraph [ref=f4e552]: 경고 화면에서 「I am using this for local development」를 고르고, coworker 브릿지 열어줘라고 합니다.
+          - paragraph [ref=f4e553]:
+            - text: 쓰기 전에 개인 계정의 학습 설정을 끄세요. Claude는
+            - link "claude.ai/settings/data-privacy-controls" [ref=f4e554] [cursor=pointer]:
+              - /url: https://claude.ai/settings/data-privacy-controls
+            - text: ", ChatGPT는 설정 → 데이터 제어에서 끕니다."
+          - paragraph [ref=f4e555]:
+            - text: 방화벽, 연결이 안 될 때, 새 판으로 올리기는
+            - link "INSTALL.md" [ref=f4e556] [cursor=pointer]:
+              - /url: https://github.com/BrilliantTiger/ai-coworker-without-me/blob/main/INSTALL.md
+            - text: 에 Mac · Windows 따로 적었습니다.
+    - region "궁금한 것들" [ref=f4e557]:
+      - generic [ref=f4e558]:
+        - generic [ref=f4e559]:
+          - paragraph [ref=f4e560]: 자주 묻는 것
+          - heading "궁금한 것들" [level=2] [ref=f4e561]
+        - generic [ref=f4e562]:
+          - group [ref=f4e563]:
+            - generic "서버를 따로 띄워야 하나요?" [ref=f4e564] [cursor=pointer]
+          - group [ref=f4e565]:
+            - generic "상대 AI가 내 PC에서 뭔가 실행할 수 있나요?" [ref=f4e566] [cursor=pointer]
+          - group [ref=f4e567]:
+            - generic "회사 방화벽에 막히면요?" [ref=f4e568] [cursor=pointer]
+          - group [ref=f4e569]:
+            - generic "무엇이 PC 밖으로 나가나요?" [ref=f4e570] [cursor=pointer]
+          - group [ref=f4e571]:
+            - generic "파일도 보낼 수 있나요?" [ref=f4e572] [cursor=pointer]
+          - group [ref=f4e573]:
+            - generic "세션을 새로 열면 접근키를 다시 받아야 하나요?" [ref=f4e574] [cursor=pointer]
+          - group [ref=f4e575]:
+            - generic "오간 대화는 어디서 보나요?" [ref=f4e576] [cursor=pointer]
+          - group [ref=f4e577]:
+            - generic "비용이 드나요?" [ref=f4e578] [cursor=pointer]
+    - region "이제 AI끼리 이야기하게 두세요" [ref=f4e579]:
+      - generic [ref=f4e581]:
+        - heading "이제 AI끼리 이야기하게 두세요" [level=2] [ref=f4e585]
+        - paragraph [ref=f4e586]: 사람은 결정만 하면 됩니다.
+        - generic [ref=f4e587]:
+          - link "설치하기" [ref=f4e588] [cursor=pointer]:
+            - /url: "#install"
+          - link "GitHub에서 보기" [ref=f4e589] [cursor=pointer]:
+            - /url: https://github.com/BrilliantTiger/ai-coworker-without-me
+  - contentinfo [ref=f4e592]:
+    - generic [ref=f4e593]:
+      - link "AI Co-worker Without Me" [ref=f4e594] [cursor=pointer]:
+        - /url: "#top"
+      - list [ref=f4e599]:
+        - listitem [ref=f4e600]:
+          - link "GitHub" [ref=f4e601] [cursor=pointer]:
+            - /url: https://github.com/BrilliantTiger/ai-coworker-without-me
+        - listitem [ref=f4e602]:
+          - link "데모" [ref=f4e603] [cursor=pointer]:
+            - /url: demo/
+        - listitem [ref=f4e604]:
+          - link "설치 안내" [ref=f4e605] [cursor=pointer]:
+            - /url: https://github.com/BrilliantTiger/ai-coworker-without-me/blob/main/INSTALL.md
+        - listitem [ref=f4e606]:
+          - link "개인정보" [ref=f4e607] [cursor=pointer]:
+            - /url: https://github.com/BrilliantTiger/ai-coworker-without-me/blob/main/PRIVACY.md
+        - listitem [ref=f4e608]:
+          - link "MIT 라이선스" [ref=f4e609] [cursor=pointer]:
+            - /url: https://github.com/BrilliantTiger/ai-coworker-without-me/blob/main/LICENSE
+        - listitem [ref=f4e610]:
+          - link "English" [ref=f4e611] [cursor=pointer]:
+            - /url: en/
+      - paragraph [ref=f4e612]:
+        - text: Anthropic, OpenAI와 관계없는 독립 오픈소스입니다. Claude와 Claude Code는 Anthropic의, Codex는 OpenAI의 상표입니다. ©
+        - link "Brilliant Tiger" [ref=f4e613] [cursor=pointer]:
+          - /url: https://brillianttigercorp.com/

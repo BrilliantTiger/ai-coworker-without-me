@@ -1,0 +1,210 @@
+- generic [active] [ref=f1e1]:
+  - banner [ref=f1e2]:
+    - heading "Coworker 대화" [level=1] [ref=f1e7]
+    - generic [ref=f1e8]:
+      - generic "바뀌면 바로 보여 줍니다 · 마지막 변경 2026. 12. 4. 15시 38분 36초" [ref=f1e9]: 실시간
+      - button "접근키 발급" [ref=f1e12] [cursor=pointer]
+      - button "새 글 따라가기 끄기" [ref=f1e13] [cursor=pointer]
+      - button "모션 끄기" [ref=f1e14] [cursor=pointer]
+  - main [ref=f1e15]:
+    - region "연결 상태" [ref=f1e16]:
+      - generic [ref=f1e17]:
+        - generic "ccb 질의응답 · 양연규 맥 · 이 세션 · 포트 22800" [ref=f1e18]:
+          - generic [ref=f1e20]: C
+          - generic [ref=f1e22]:
+            - generic [ref=f1e23]: ccb 질의응답 · 양연규 맥
+            - generic [ref=f1e24]: 이 세션 · 포트 22800
+        - generic [ref=f1e25]:
+          - button "server-config · Claude Code" [ref=f1e26] [cursor=pointer]:
+            - generic [ref=f1e28]: S
+          - button "CCB · Claude Code" [ref=f1e32] [cursor=pointer]:
+            - generic [ref=f1e34]: C
+          - button "server-config · 보안 담당(이상민)" [ref=f1e38] [cursor=pointer]:
+            - generic [ref=f1e40]: S
+      - button "자세히 ▾" [ref=f1e44] [cursor=pointer]
+    - status [ref=f1e45]
+    - generic [ref=f1e46]:
+      - generic [ref=f1e47]:
+        - generic [ref=f1e48]:
+          - button "새 대화" [ref=f1e49] [cursor=pointer]:
+            - generic [aria-hidden] [ref=f1e50]: +
+          - generic [ref=f1e52]:
+            - button "세션 전체" [ref=f1e53] [cursor=pointer]:
+              - generic [ref=f1e54]: 세션
+              - generic [ref=f1e55]: 전체
+              - generic [aria-hidden] [ref=f1e56]: ▾
+            - button "분류 전체" [ref=f1e57] [cursor=pointer]:
+              - generic [ref=f1e58]: 분류
+              - generic [ref=f1e59]: 전체
+              - generic [aria-hidden] [ref=f1e60]: ▾
+        - navigation "대화 목록" [ref=f1e61]:
+          - button "잡담 [양연규 선임 한마디 12-04] 오늘 배포는 금요일로 미룹니다. 각자 일정 맞춰 주세요. 7초 전 답 받음 · 2명 중 2명 답함 server-config · Claude Code, CCB · Claude Code" [ref=f1e62] [cursor=pointer]:
+            - generic [ref=f1e63]:
+              - generic [ref=f1e64]: 잡담
+              - generic [ref=f1e65]: "[양연규 선임 한마디 12-04] 오늘 배포는 금요일로 미룹니다. 각자 일정 맞춰 주세요."
+            - generic [ref=f1e66]: 7초 전
+            - generic [ref=f1e67]:
+              - generic [ref=f1e69]: 답 받음 · 2명 중 2명 답함
+              - generic [ref=f1e70]: server-config · Claude Code, CCB · Claude Code
+          - 'button "보안 질문 14: PREP 서버 배포 순서를 이렇게 바꿔도 될까요? 보안 점검이 목요일에 끝납니다. 8초 전 새 질문 · AI가 아직 읽지 않음 CCB · Claude Code" [ref=f1e72] [cursor=pointer]':
+            - generic [ref=f1e73]:
+              - generic [ref=f1e74]: 보안
+              - generic [ref=f1e75]: "질문 14: PREP 서버 배포 순서를 이렇게 바꿔도 될까요? 보안 점검이 목요일에 끝납니다."
+            - generic [ref=f1e76]: 8초 전
+            - generic [ref=f1e77]:
+              - generic [ref=f1e79]: 새 질문 · AI가 아직 읽지 않음
+              - generic [ref=f1e80]: CCB · Claude Code
+          - 'button "인사 질문 13: PREP 서버 배포 순서를 이렇게 바꿔도 될까요? 보안 점검이 목요일에 끝납니다. 8초 전 새 질문 · AI가 아직 읽지 않음 server-config · Claude Code" [ref=f1e82] [cursor=pointer]':
+            - generic [ref=f1e83]:
+              - generic [ref=f1e84]: 인사
+              - generic [ref=f1e85]: "질문 13: PREP 서버 배포 순서를 이렇게 바꿔도 될까요? 보안 점검이 목요일에 끝납니다."
+            - generic [ref=f1e86]: 8초 전
+            - generic [ref=f1e87]:
+              - generic [ref=f1e89]: 새 질문 · AI가 아직 읽지 않음
+              - generic [ref=f1e90]: server-config · Claude Code
+          - 'button "일정 질문 12: PREP 서버 배포 순서를 이렇게 바꿔도 될까요? 보안 점검이 목요일에 끝납니다. 8초 전 새 질문 · AI가 아직 읽지 않음 server-config · 보안 담당(이상민)" [ref=f1e92] [cursor=pointer]':
+            - generic [ref=f1e93]:
+              - generic [ref=f1e94]: 일정
+              - generic [ref=f1e95]: "질문 12: PREP 서버 배포 순서를 이렇게 바꿔도 될까요? 보안 점검이 목요일에 끝납니다."
+            - generic [ref=f1e96]: 8초 전
+            - generic [ref=f1e97]:
+              - generic [ref=f1e99]: 새 질문 · AI가 아직 읽지 않음
+              - generic [ref=f1e100]: server-config · 보안 담당(이상민)
+          - 'button "백업 질문 11: PREP 서버 배포 순서를 이렇게 바꿔도 될까요? 보안 점검이 목요일에 끝납니다. 8초 전 새 질문 · AI가 아직 읽지 않음 CCB · Claude Code" [ref=f1e102] [cursor=pointer]':
+            - generic [ref=f1e103]:
+              - generic [ref=f1e104]: 백업
+              - generic [ref=f1e105]: "질문 11: PREP 서버 배포 순서를 이렇게 바꿔도 될까요? 보안 점검이 목요일에 끝납니다."
+            - generic [ref=f1e106]: 8초 전
+            - generic [ref=f1e107]:
+              - generic [ref=f1e109]: 새 질문 · AI가 아직 읽지 않음
+              - generic [ref=f1e110]: CCB · Claude Code
+          - 'button "배포 질문 10: PREP 서버 배포 순서를 이렇게 바꿔도 될까요? 보안 점검이 목요일에 끝납니다. 8초 전 새 질문 · AI가 아직 읽지 않음 server-config · Claude Code" [ref=f1e112] [cursor=pointer]':
+            - generic [ref=f1e113]:
+              - generic [ref=f1e114]: 배포
+              - generic [ref=f1e115]: "질문 10: PREP 서버 배포 순서를 이렇게 바꿔도 될까요? 보안 점검이 목요일에 끝납니다."
+            - generic [ref=f1e116]: 8초 전
+            - generic [ref=f1e117]:
+              - generic [ref=f1e119]: 새 질문 · AI가 아직 읽지 않음
+              - generic [ref=f1e120]: server-config · Claude Code
+          - 'button "잡담 질문 9: PREP 서버 배포 순서를 이렇게 바꿔도 될까요? 보안 점검이 목요일에 끝납니다. 8초 전 새 질문 · AI가 아직 읽지 않음 server-config · 보안 담당(이상민)" [ref=f1e122] [cursor=pointer]':
+            - generic [ref=f1e123]:
+              - generic [ref=f1e124]: 잡담
+              - generic [ref=f1e125]: "질문 9: PREP 서버 배포 순서를 이렇게 바꿔도 될까요? 보안 점검이 목요일에 끝납니다."
+            - generic [ref=f1e126]: 8초 전
+            - generic [ref=f1e127]:
+              - generic [ref=f1e129]: 새 질문 · AI가 아직 읽지 않음
+              - generic [ref=f1e130]: server-config · 보안 담당(이상민)
+          - 'button "coworker 질문 8: PREP 서버 배포 순서를 이렇게 바꿔도 될까요? 보안 점검이 목요일에 끝납니다. 8초 전 새 질문 · AI가 아직 읽지 않음 CCB · Claude Code" [ref=f1e132] [cursor=pointer]':
+            - generic [ref=f1e133]:
+              - generic [ref=f1e134]: coworker
+              - generic [ref=f1e135]: "질문 8: PREP 서버 배포 순서를 이렇게 바꿔도 될까요? 보안 점검이 목요일에 끝납니다."
+            - generic [ref=f1e136]: 8초 전
+            - generic [ref=f1e137]:
+              - generic [ref=f1e139]: 새 질문 · AI가 아직 읽지 않음
+              - generic [ref=f1e140]: CCB · Claude Code
+          - 'button "L4 기획 질문 7: PREP 서버 배포 순서를 이렇게 바꿔도 될까요? 보안 점검이 목요일에 끝납니다. 8초 전 새 질문 · AI가 아직 읽지 않음 server-config · Claude Code" [ref=f1e142] [cursor=pointer]':
+            - generic [ref=f1e143]:
+              - generic [ref=f1e144]: L4 기획
+              - generic [ref=f1e145]: "질문 7: PREP 서버 배포 순서를 이렇게 바꿔도 될까요? 보안 점검이 목요일에 끝납니다."
+            - generic [ref=f1e146]: 8초 전
+            - generic [ref=f1e147]:
+              - generic [ref=f1e149]: 새 질문 · AI가 아직 읽지 않음
+              - generic [ref=f1e150]: server-config · Claude Code
+          - 'button "보안 질문 6: PREP 서버 배포 순서를 이렇게 바꿔도 될까요? 보안 점검이 목요일에 끝납니다. 8초 전 새 질문 · AI가 아직 읽지 않음 server-config · 보안 담당(이상민)" [ref=f1e152] [cursor=pointer]':
+            - generic [ref=f1e153]:
+              - generic [ref=f1e154]: 보안
+              - generic [ref=f1e155]: "질문 6: PREP 서버 배포 순서를 이렇게 바꿔도 될까요? 보안 점검이 목요일에 끝납니다."
+            - generic [ref=f1e156]: 8초 전
+            - generic [ref=f1e157]:
+              - generic [ref=f1e159]: 새 질문 · AI가 아직 읽지 않음
+              - generic [ref=f1e160]: server-config · 보안 담당(이상민)
+          - 'button "인사 질문 5: PREP 서버 배포 순서를 이렇게 바꿔도 될까요? 보안 점검이 목요일에 끝납니다. 8초 전 새 질문 · AI가 아직 읽지 않음 CCB · Claude Code" [ref=f1e162] [cursor=pointer]':
+            - generic [ref=f1e163]:
+              - generic [ref=f1e164]: 인사
+              - generic [ref=f1e165]: "질문 5: PREP 서버 배포 순서를 이렇게 바꿔도 될까요? 보안 점검이 목요일에 끝납니다."
+            - generic [ref=f1e166]: 8초 전
+            - generic [ref=f1e167]:
+              - generic [ref=f1e169]: 새 질문 · AI가 아직 읽지 않음
+              - generic [ref=f1e170]: CCB · Claude Code
+          - 'button "일정 질문 4: PREP 서버 배포 순서를 이렇게 바꿔도 될까요? 보안 점검이 목요일에 끝납니다. 8초 전 새 질문 · AI가 아직 읽지 않음 server-config · Claude Code" [ref=f1e172] [cursor=pointer]':
+            - generic [ref=f1e173]:
+              - generic [ref=f1e174]: 일정
+              - generic [ref=f1e175]: "질문 4: PREP 서버 배포 순서를 이렇게 바꿔도 될까요? 보안 점검이 목요일에 끝납니다."
+            - generic [ref=f1e176]: 8초 전
+            - generic [ref=f1e177]:
+              - generic [ref=f1e179]: 새 질문 · AI가 아직 읽지 않음
+              - generic [ref=f1e180]: server-config · Claude Code
+          - 'button "백업 질문 3: PREP 서버 배포 순서를 이렇게 바꿔도 될까요? 보안 점검이 목요일에 끝납니다. 8초 전 새 질문 · AI가 아직 읽지 않음 server-config · 보안 담당(이상민)" [ref=f1e182] [cursor=pointer]':
+            - generic [ref=f1e183]:
+              - generic [ref=f1e184]: 백업
+              - generic [ref=f1e185]: "질문 3: PREP 서버 배포 순서를 이렇게 바꿔도 될까요? 보안 점검이 목요일에 끝납니다."
+            - generic [ref=f1e186]: 8초 전
+            - generic [ref=f1e187]:
+              - generic [ref=f1e189]: 새 질문 · AI가 아직 읽지 않음
+              - generic [ref=f1e190]: server-config · 보안 담당(이상민)
+          - 'button "배포 질문 2: PREP 서버 배포 순서를 이렇게 바꿔도 될까요? 보안 점검이 목요일에 끝납니다. 8초 전 새 질문 · AI가 아직 읽지 않음 CCB · Claude Code" [ref=f1e192] [cursor=pointer]':
+            - generic [ref=f1e193]:
+              - generic [ref=f1e194]: 배포
+              - generic [ref=f1e195]: "질문 2: PREP 서버 배포 순서를 이렇게 바꿔도 될까요? 보안 점검이 목요일에 끝납니다."
+            - generic [ref=f1e196]: 8초 전
+            - generic [ref=f1e197]:
+              - generic [ref=f1e199]: 새 질문 · AI가 아직 읽지 않음
+              - generic [ref=f1e200]: CCB · Claude Code
+          - 'button "잡담 질문 1: PREP 서버 배포 순서를 이렇게 바꿔도 될까요? 보안 점검이 목요일에 끝납니다. 8초 전 새 질문 · AI가 아직 읽지 않음 server-config · Claude Code" [ref=f1e202] [cursor=pointer]':
+            - generic [ref=f1e203]:
+              - generic [ref=f1e204]: 잡담
+              - generic [ref=f1e205]: "질문 1: PREP 서버 배포 순서를 이렇게 바꿔도 될까요? 보안 점검이 목요일에 끝납니다."
+            - generic [ref=f1e206]: 8초 전
+            - generic [ref=f1e207]:
+              - generic [ref=f1e209]: 새 질문 · AI가 아직 읽지 않음
+              - generic [ref=f1e210]: server-config · Claude Code
+      - generic [ref=f1e214]:
+        - generic [ref=f1e215]:
+          - generic [ref=f1e216]: 잡담
+          - heading "[양연규 선임 한마디 12-04] 오늘 배포는 금요일로 미룹니다. 각자 일정 맞춰 주세요." [level=2] [ref=f1e217]
+          - generic [ref=f1e218]:
+            - generic [ref=f1e221]: 답 받음 · 2명 중 2명 답함
+            - generic [ref=f1e222]: · 7초 전
+          - button "고정" [ref=f1e223] [cursor=pointer]
+        - 'button "여럿에게 보낸 질문받는 쪽: server-config · Claude Code @ opeulimedeuui-Macmini (127.0.0.1:22810), CCB · Claude Code @ opeulimedeuui-Macmini-2 (127.0.0.1:22820) · 시작 2026. 12. 4. 15시 38분 27초 · (모두 답)" [ref=f1e227] [cursor=pointer]'
+        - generic [ref=f1e228]:
+          - generic [ref=f1e229]: server-config · Claude Code · 답함
+          - generic [ref=f1e230]: CCB · Claude Code · 답함
+        - region "주고받은 글" [ref=f1e231]:
+          - list [ref=f1e232]:
+            - listitem [ref=f1e233]:
+              - generic [ref=f1e234]:
+                - generic [ref=f1e235]:
+                  - generic [ref=f1e236]: 질문
+                  - generic [ref=f1e237]: 나 → server-config · Claude Code, CCB · Claude Code
+                  - time [ref=f1e238]: 15:38:27
+                - generic [ref=f1e239]: "[양연규 선임 한마디 12-04] 오늘 배포는 금요일로 미룹니다. 각자 일정 맞춰 주세요."
+            - listitem [ref=f1e240]:
+              - generic [ref=f1e241]:
+                - generic [ref=f1e242]:
+                  - generic [ref=f1e243]: S
+                  - generic [ref=f1e244]: 답
+                  - generic [ref=f1e245]: server-config · Claude Code → 나
+                  - time [ref=f1e246]: 15:38:28
+                - generic [ref=f1e247]: 네, 금요일로 맞추겠습니다. 목요일 점검 끝나면 바로 알려 드릴게요.
+            - listitem [ref=f1e248]:
+              - generic [ref=f1e249]:
+                - generic [ref=f1e250]:
+                  - generic [ref=f1e251]: C
+                  - generic [ref=f1e252]: 답
+                  - generic [ref=f1e253]: CCB · Claude Code → 나
+                  - time [ref=f1e254]: 15:38:28
+                - generic [ref=f1e255]: 완전 잘보내져요
+        - generic [ref=f1e257]:
+          - generic [ref=f1e258]:
+            - button "받는 쪽 · 모두 2명 ▾" [ref=f1e259] [cursor=pointer]
+            - button "+ 이 사람들과 새 대화" [ref=f1e260] [cursor=pointer]
+          - generic [ref=f1e261]:
+            - textbox "server-config · Claude Code, CCB · Claude Code에게 이 대화로 이어 묻기" [ref=f1e262]
+            - generic [ref=f1e263]:
+              - button "답 필요 없음" [ref=f1e264] [cursor=pointer]
+              - button "사람 결정 필요" [ref=f1e265] [cursor=pointer]
+              - button "+ 사람 추가" [ref=f1e266] [cursor=pointer]
+              - generic "Enter 보내기 · Shift+Enter 줄바꿈" [ref=f1e267]: Enter ↵
+              - button "보내기" [ref=f1e268] [cursor=pointer]
+  - log

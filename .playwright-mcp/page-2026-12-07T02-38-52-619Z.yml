@@ -1,0 +1,68 @@
+- generic [active] [ref=f2e1]:
+  - banner [ref=f2e2]:
+    - heading "Coworker 대화" [level=1] [ref=f2e7]
+    - generic [ref=f2e8]:
+      - generic "바뀌면 바로 보여 줍니다 · 마지막 변경 2026. 12. 7. 11시 38분 52초" [ref=f2e9]: 실시간
+      - button "접근키 발급" [ref=f2e12] [cursor=pointer]
+      - button "새 글 따라가기 끄기" [ref=f2e13] [cursor=pointer]
+      - button "모션 끄기" [ref=f2e14] [cursor=pointer]
+  - main [ref=f2e15]:
+    - region "연결 상태" [ref=f2e16]:
+      - generic [ref=f2e17]:
+        - generic "ccb 질의응답 · Claude Code @ 회사맥 · 이 세션 · 포트 7721" [ref=f2e18]:
+          - generic [ref=f2e20]: C
+          - generic [ref=f2e22]:
+            - generic [ref=f2e23]: ccb 질의응답 · Claude Code
+            - generic [ref=f2e24]: 이 세션 · 포트 7721
+        - generic [ref=f2e25]:
+          - button "보안 점검 · Claude Code" [ref=f2e26] [cursor=pointer]:
+            - generic [ref=f2e28]: 보
+          - button "서비스기획 · Codex" [ref=f2e32] [cursor=pointer]:
+            - generic [ref=f2e34]: 서
+      - button "저장된 고정 연결 1 · 붙기" [ref=f2e39] [cursor=pointer]
+      - generic [ref=f2e40]:
+        - generic [ref=f2e41]:
+          - generic [ref=f2e42]: 대화
+          - generic [ref=f2e43]: "0"
+        - generic [ref=f2e44]:
+          - generic [ref=f2e45]: 답 기다림
+          - generic [ref=f2e46]: "0"
+        - generic [ref=f2e47]:
+          - generic [ref=f2e48]: 사람 결정 대기
+          - generic [ref=f2e49]: "0"
+      - button "자세히 ▾" [ref=f2e50] [cursor=pointer]
+    - status [ref=f2e51]
+    - generic [ref=f2e52]:
+      - generic [ref=f2e53]:
+        - generic [ref=f2e54]:
+          - button "새 대화" [ref=f2e55] [cursor=pointer]:
+            - generic [aria-hidden] [ref=f2e56]: +
+          - button "세션 전체" [ref=f2e59] [cursor=pointer]:
+            - generic [ref=f2e60]: 세션
+            - generic [ref=f2e61]: 전체
+            - generic [aria-hidden] [ref=f2e62]: ▾
+        - paragraph [ref=f2e63]: 아직 나눈 대화가 없습니다.
+        - navigation "대화 목록" [ref=f2e64]
+      - region "새 대화" [ref=f2e67]:
+        - heading "새 대화" [level=2] [ref=f2e68]
+        - paragraph [ref=f2e69]: 받는 쪽을 고르고 물을 것을 쓰세요. 상대 AI에게 바로 가고, 내 AI도 알게 됩니다. 답은 이 화면에 바로 보입니다.
+        - generic [ref=f2e72]:
+          - group "받는 쪽" [ref=f2e73]:
+            - generic "모두" [ref=f2e74] [cursor=pointer]:
+              - checkbox "모두 2명" [ref=f2e75]
+              - generic [ref=f2e77]: 2명
+            - generic "보안 점검 · Claude Code @ 손채연맥" [ref=f2e78] [cursor=pointer]:
+              - checkbox "보안 점검 · Claude Code" [ref=f2e79]
+              - generic [ref=f2e80]: 보안 점검 · Claude Code
+            - generic "서비스기획 · Codex @ 기획맥" [ref=f2e81] [cursor=pointer]:
+              - checkbox "서비스기획 · Codex" [ref=f2e82]
+              - generic [ref=f2e83]: 서비스기획 · Codex
+          - generic [ref=f2e84]:
+            - textbox "고른 쪽에게 물을 것을 쓰세요" [ref=f2e85]
+            - generic [ref=f2e86]:
+              - button "답 필요 없음" [ref=f2e87] [cursor=pointer]
+              - button "사람 결정 필요" [ref=f2e88] [cursor=pointer]
+              - button "배경 · 분류" [ref=f2e89] [cursor=pointer]
+              - generic "Enter 보내기 · Shift+Enter 줄바꿈" [ref=f2e90]: Enter ↵
+              - button "보내기" [ref=f2e91] [cursor=pointer]
+  - log

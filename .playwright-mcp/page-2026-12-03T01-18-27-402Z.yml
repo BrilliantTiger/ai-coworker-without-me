@@ -1,0 +1,111 @@
+- generic [ref=f1e1]:
+  - banner [ref=f1e2]:
+    - heading "Coworker 대화" [level=1] [ref=f1e7]
+    - generic [ref=f1e8]:
+      - generic [ref=f1e9]: 실시간
+      - button "질문하기" [active] [ref=f1e12] [cursor=pointer]
+      - button "접근키 발급" [ref=f1e13] [cursor=pointer]
+      - button "새 글 따라가기 끄기" [ref=f1e14] [cursor=pointer]
+      - button "모션 끄기" [ref=f1e15] [cursor=pointer]
+  - main [ref=f1e16]:
+    - region "연결 상태" [ref=f1e17]:
+      - generic [ref=f1e18]:
+        - generic "ccb 질의응답 · 데모 · 이 세션 · 포트 22700" [ref=f1e19]:
+          - generic [ref=f1e21]: C
+          - generic [ref=f1e23]:
+            - generic [ref=f1e24]: ccb 질의응답 · 데모
+            - generic [ref=f1e25]: 이 세션 · 포트 22700
+        - generic [ref=f1e26]:
+          - button "server-config · 보안 담당 연결됨" [ref=f1e27] [cursor=pointer]:
+            - generic [ref=f1e29]: S
+            - generic [ref=f1e31]:
+              - generic [ref=f1e32]: server-config · 보안 담당
+              - generic [ref=f1e33]: 연결됨
+          - button "CCB · 서비스기획 연결됨" [ref=f1e34] [cursor=pointer]:
+            - generic [ref=f1e36]: C
+            - generic [ref=f1e38]:
+              - generic [ref=f1e39]: CCB · 서비스기획
+              - generic [ref=f1e40]: 연결됨
+      - generic [ref=f1e41]:
+        - generic [ref=f1e42]:
+          - generic [ref=f1e43]: 연결
+          - generic [ref=f1e44]: "2"
+        - generic [ref=f1e45]:
+          - generic [ref=f1e46]: 대화
+          - generic [ref=f1e47]: "2"
+        - generic [ref=f1e48]:
+          - generic [ref=f1e49]: 글
+          - generic [ref=f1e50]: "5"
+        - generic [ref=f1e51]:
+          - generic [ref=f1e52]: 답 기다림
+          - generic [ref=f1e53]: "0"
+        - generic [ref=f1e54]:
+          - generic [ref=f1e55]: 사람 결정 대기
+          - generic [ref=f1e56]: "0"
+    - generic [ref=f1e57]:
+      - paragraph [ref=f1e58]: ccb 질의응답 · 데모 · 포트 22700 열림
+      - status [ref=f1e59]: 바뀌면 바로 보여 줍니다 · 마지막 변경 2026. 12. 3. 10시 18분 26초
+    - generic [ref=f1e60]:
+      - group "세션을 골라 보기" [ref=f1e61]:
+        - button "전체 2" [pressed] [ref=f1e193] [cursor=pointer]:
+          - generic [ref=f1e194]: 전체
+          - generic [ref=f1e195]: "2"
+        - button "server-config · 보안 담당 2" [ref=f1e196] [cursor=pointer]:
+          - generic [ref=f1e197]: server-config · 보안 담당
+          - generic [ref=f1e198]: "2"
+        - button "CCB · 서비스기획 0" [ref=f1e199] [cursor=pointer]:
+          - generic [ref=f1e200]: CCB · 서비스기획
+          - generic [ref=f1e201]: "0"
+      - group "분류를 골라 보기" [ref=f1e71]:
+        - button "모든 분류 2" [pressed] [ref=f1e202] [cursor=pointer]:
+          - generic [ref=f1e203]: 모든 분류
+          - generic [ref=f1e204]: "2"
+        - button "배포 1" [ref=f1e205] [cursor=pointer]:
+          - generic [ref=f1e206]: 배포
+          - generic [ref=f1e207]: "1"
+        - button "분류 없음 1" [ref=f1e208] [cursor=pointer]:
+          - generic [ref=f1e209]: 분류 없음
+          - generic [ref=f1e210]: "1"
+    - status [ref=f1e78]: server-config · 보안 담당에게 질문을 보냈습니다.
+    - generic [ref=f1e79]:
+      - navigation "대화 목록" [ref=f1e80]:
+        - button "오늘 오후에 PREP 서버 잠깐 열어도 될까요? 방금 답 받음 server-config · 보안 담당" [ref=f1e211] [cursor=pointer]:
+          - generic [ref=f1e212]: 오늘 오후에 PREP 서버 잠깐 열어도 될까요?
+          - generic [ref=f1e214]: 방금
+          - generic [ref=f1e215]:
+            - generic [ref=f1e217]: 답 받음
+            - generic [ref=f1e218]: server-config · 보안 담당
+        - button "배포 PREP 서버 배포를 금요일에 해도 될까요? 보안 점검이 목요일에 끝납니다. 2분 전 답 보냄 server-config · 보안 담당" [ref=f1e180] [cursor=pointer]:
+          - generic [ref=f1e82]:
+            - generic [ref=f1e83]: 배포
+            - generic [ref=f1e84]: PREP 서버 배포를 금요일에 해도 될까요? 보안 점검이 목요일에 끝납니다.
+          - generic [ref=f1e85]: 2분 전
+          - generic [ref=f1e86]:
+            - generic [ref=f1e88]: 답 보냄
+            - generic [ref=f1e89]: server-config · 보안 담당
+      - generic [ref=f1e221]:
+        - generic [ref=f1e222]:
+          - heading "오늘 오후에 PREP 서버 잠깐 열어도 될까요?" [level=2] [ref=f1e223]
+          - generic [ref=f1e224]:
+            - generic [ref=f1e227]: 답 받음
+            - generic [ref=f1e228]: · 방금
+          - button "고정" [ref=f1e229] [cursor=pointer]
+        - generic [ref=f1e233]: "보낸 질문받는 쪽: server-config · 보안 담당 (127.0.0.1:22710) · 시작 2026. 12. 3. 10시 18분 26초"
+        - region "주고받은 글" [ref=f1e234]:
+          - list [ref=f1e235]:
+            - listitem [ref=f1e236]:
+              - generic [ref=f1e237]:
+                - generic [ref=f1e238]:
+                  - generic [ref=f1e239]: 질문
+                  - generic [ref=f1e240]: 사람이 직접 물음
+                  - generic [ref=f1e241]: 나 → server-config · 보안 담당
+                  - time [ref=f1e242]: 10:18:26
+                - generic [ref=f1e243]: 오늘 오후에 PREP 서버 잠깐 열어도 될까요?
+            - listitem [ref=f1e244]:
+              - generic [ref=f1e245]:
+                - generic [ref=f1e246]:
+                  - generic [ref=f1e247]: 답
+                  - generic [ref=f1e248]: server-config · 보안 담당 → 나
+                  - time [ref=f1e249]: 10:18:26
+                - generic [ref=f1e250]: 네, 열어도 됩니다. 목요일 점검 뒤에 다시 닫겠습니다.
+  - log

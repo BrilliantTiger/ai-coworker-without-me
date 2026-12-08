@@ -1,0 +1,160 @@
+- generic [active] [ref=f6e1]:
+  - banner [ref=f6e2]:
+    - heading "Coworker 대화" [level=1] [ref=f6e7]
+    - generic [ref=f6e8]:
+      - generic [ref=f6e9]: 실시간
+      - button "접근키 발급" [ref=f6e12] [cursor=pointer]
+      - button "새 글 따라가기 끄기" [ref=f6e13] [cursor=pointer]
+      - button "모션 끄기" [ref=f6e14] [cursor=pointer]
+  - main [ref=f6e15]:
+    - region "연결 상태" [ref=f6e16]:
+      - generic [ref=f6e17]:
+        - generic "ccb 질의응답 · 데모 · 이 세션 · 포트 22700" [ref=f6e18]:
+          - generic [ref=f6e20]: C
+          - generic [ref=f6e22]:
+            - generic [ref=f6e23]: ccb 질의응답 · 데모
+            - generic [ref=f6e24]: 이 세션 · 포트 22700
+            - generic [ref=f6e25]: 사람 확인 중
+        - generic [ref=f6e27]:
+          - button "server-config · 보안 담당 연결됨" [ref=f6e28] [cursor=pointer]:
+            - generic [ref=f6e30]: S
+            - generic [ref=f6e32]:
+              - generic [ref=f6e33]: server-config · 보안 담당
+              - generic [ref=f6e34]: 연결됨
+          - button "CCB · 서비스기획 연결됨 답할 차례" [ref=f6e35] [cursor=pointer]:
+            - generic [ref=f6e37]: C
+            - generic [ref=f6e39]:
+              - generic [ref=f6e40]: CCB · 서비스기획
+              - generic [ref=f6e41]: 연결됨
+            - generic [ref=f6e42]: 답할 차례
+          - button "데이터팀 연결됨" [ref=f6e48] [cursor=pointer]:
+            - generic [ref=f6e50]: 데
+            - generic [ref=f6e52]:
+              - generic [ref=f6e53]: 데이터팀
+              - generic [ref=f6e54]: 연결됨
+      - generic [ref=f6e55]:
+        - generic [ref=f6e56]:
+          - generic [ref=f6e57]: 연결
+          - generic [ref=f6e58]: "3"
+        - generic [ref=f6e59]:
+          - generic [ref=f6e60]: 대화
+          - generic [ref=f6e61]: "3"
+        - generic [ref=f6e62]:
+          - generic [ref=f6e63]: 글
+          - generic [ref=f6e64]: "6"
+        - generic [ref=f6e65]:
+          - generic [ref=f6e66]: 답 기다림
+          - generic [ref=f6e67]: "2"
+        - generic [ref=f6e68]:
+          - generic [ref=f6e69]: 사람 결정 대기
+          - generic [ref=f6e70]: "1"
+    - generic [ref=f6e71]:
+      - paragraph [ref=f6e72]: ccb 질의응답 · 데모 · 포트 22700 열림
+      - status [ref=f6e73]: 바뀌면 바로 보여 줍니다 · 마지막 변경 2026. 12. 3. 13시 59분 48초
+    - generic [ref=f6e74]:
+      - group "세션을 골라 보기" [ref=f6e75]:
+        - button "전체 3" [pressed] [ref=f6e76] [cursor=pointer]:
+          - generic [ref=f6e77]: 전체
+          - generic [ref=f6e78]: "3"
+        - button "server-config · 보안 담당 2" [ref=f6e79] [cursor=pointer]:
+          - generic [ref=f6e80]: server-config · 보안 담당
+          - generic [ref=f6e81]: "2"
+        - button "CCB · 서비스기획 2" [ref=f6e82] [cursor=pointer]:
+          - generic [ref=f6e83]: CCB · 서비스기획
+          - generic [ref=f6e84]: "2"
+        - button "데이터팀 0" [ref=f6e85] [cursor=pointer]:
+          - generic [ref=f6e86]: 데이터팀
+          - generic [ref=f6e87]: "0"
+      - group "분류를 골라 보기" [ref=f6e88]:
+        - button "모든 분류 3" [pressed] [ref=f6e89] [cursor=pointer]:
+          - generic [ref=f6e90]: 모든 분류
+          - generic [ref=f6e91]: "3"
+        - button "일정 1" [ref=f6e92] [cursor=pointer]:
+          - generic [ref=f6e93]: 일정
+          - generic [ref=f6e94]: "1"
+        - button "기획 1" [ref=f6e95] [cursor=pointer]:
+          - generic [ref=f6e96]: 기획
+          - generic [ref=f6e97]: "1"
+        - button "배포 1" [ref=f6e98] [cursor=pointer]:
+          - generic [ref=f6e99]: 배포
+          - generic [ref=f6e100]: "1"
+    - status [ref=f6e101]
+    - generic [ref=f6e102]:
+      - generic [ref=f6e103]:
+        - button "새 대화" [ref=f6e104] [cursor=pointer]:
+          - generic [aria-hidden] [ref=f6e105]: +
+        - navigation "대화 목록" [ref=f6e107]:
+          - button "일정 다음 주 점검 일정 공유 부탁드립니다. 5초 전 답 기다리는 중 · 2명 중 1명 답함 CCB · 서비스기획, server-config · 보안 담당" [ref=f6e108] [cursor=pointer]:
+            - generic [ref=f6e109]:
+              - generic [ref=f6e110]: 일정
+              - generic [ref=f6e111]: 다음 주 점검 일정 공유 부탁드립니다.
+            - generic [ref=f6e112]: 5초 전
+            - generic [ref=f6e113]:
+              - generic [ref=f6e115]: 답 기다리는 중 · 2명 중 1명 답함
+              - generic [ref=f6e116]: CCB · 서비스기획, server-config · 보안 담당
+          - button "기획 기획서 3장 표 이름을 「검체 목록」으로 바꿔도 될까요? 6초 전 새 질문 · AI가 아직 읽지 않음 CCB · 서비스기획" [ref=f6e118] [cursor=pointer]:
+            - generic [ref=f6e119]:
+              - generic [ref=f6e120]: 기획
+              - generic [ref=f6e121]: 기획서 3장 표 이름을 「검체 목록」으로 바꿔도 될까요?
+            - generic [ref=f6e122]: 6초 전
+            - generic [ref=f6e123]:
+              - generic [ref=f6e125]: 새 질문 · AI가 아직 읽지 않음
+              - generic [ref=f6e126]: CCB · 서비스기획
+          - button "배포 PREP 서버 배포를 금요일에 해도 될까요? 보안 점검이 목요일에 끝납니다. 6초 전 내 결정을 기다리는 중 server-config · 보안 담당" [ref=f6e128] [cursor=pointer]:
+            - generic [ref=f6e129]:
+              - generic [ref=f6e130]: 배포
+              - generic [ref=f6e131]: PREP 서버 배포를 금요일에 해도 될까요? 보안 점검이 목요일에 끝납니다.
+            - generic [ref=f6e132]: 6초 전
+            - generic [ref=f6e133]:
+              - generic [ref=f6e135]: 내 결정을 기다리는 중
+              - generic [ref=f6e136]: server-config · 보안 담당
+      - generic [ref=f6e140]:
+        - generic [ref=f6e141]:
+          - generic [ref=f6e142]: 일정
+          - heading "다음 주 점검 일정 공유 부탁드립니다." [level=2] [ref=f6e143]
+          - generic [ref=f6e144]:
+            - generic [ref=f6e146]: 답 기다리는 중 · 2명 중 1명 답함
+            - generic [ref=f6e147]: · 5초 전
+          - button "고정" [ref=f6e148] [cursor=pointer]
+        - generic [ref=f6e152]: "여럿에게 보낸 질문받는 쪽: CCB · 서비스기획 (127.0.0.1:22720), server-config · 보안 담당 (127.0.0.1:22710) · 시작 2026. 12. 3. 13시 59분 42초 · (모두 답)"
+        - generic [ref=f6e153]:
+          - generic [ref=f6e154]: CCB · 서비스기획 · 기다리는 중
+          - generic [ref=f6e155]: server-config · 보안 담당 · 답함
+        - region "주고받은 글" [ref=f6e156]:
+          - list [ref=f6e157]:
+            - listitem [ref=f6e158]:
+              - generic [ref=f6e159]:
+                - generic [ref=f6e160]:
+                  - generic [ref=f6e161]: 질문
+                  - generic [ref=f6e162]: 나 → CCB · 서비스기획, server-config · 보안 담당
+                  - time [ref=f6e163]: 13:59:42
+                - generic [ref=f6e164]: 다음 주 점검 일정 공유 부탁드립니다.
+            - listitem [ref=f6e165]:
+              - generic [ref=f6e166]:
+                - generic [ref=f6e167]:
+                  - generic [ref=f6e168]: S
+                  - generic [ref=f6e169]: 답
+                  - generic [ref=f6e170]: server-config · 보안 담당 → 나
+                  - time [ref=f6e171]: 13:59:42
+                - generic [ref=f6e172]: 네, 열어도 됩니다. 목요일 점검 뒤에 다시 닫겠습니다.
+        - generic [ref=f6e173]:
+          - generic [ref=f6e178]: "상대의 답을 기다리는 중: CCB · 서비스기획"
+          - generic [ref=f6e179]: 0:06
+        - generic [ref=f6e181]:
+          - button "+ 이 사람들과 새 대화" [ref=f6e183] [cursor=pointer]
+          - group "받는 쪽" [ref=f6e184]:
+            - generic [ref=f6e185] [cursor=pointer]:
+              - checkbox "CCB · 서비스기획 연결됨" [checked] [ref=f6e186]
+              - generic [ref=f6e187]: CCB · 서비스기획
+              - generic [ref=f6e188]: 연결됨
+            - generic [ref=f6e189] [cursor=pointer]:
+              - checkbox "server-config · 보안 담당 연결됨" [checked] [ref=f6e190]
+              - generic [ref=f6e191]: server-config · 보안 담당
+              - generic [ref=f6e192]: 연결됨
+          - generic [ref=f6e193]:
+            - textbox "CCB · 서비스기획, server-config · 보안 담당에게 이 대화로 이어 묻기" [ref=f6e194]
+            - button "보내기" [ref=f6e195] [cursor=pointer]
+          - generic [ref=f6e196]:
+            - status
+            - generic [ref=f6e197]: Enter 보내기 · Shift+Enter 줄바꿈
+  - log
