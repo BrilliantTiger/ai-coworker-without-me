@@ -1,0 +1,13 @@
+{
+  "name": "coworker-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun build.ts",
+    "dev": "bun build.ts --watch",
+    "fonts": "bun build.ts --fonts"
+  },
+  "devDependencies": {
+    "pretendard": "1.3.9"
+  }
+}
