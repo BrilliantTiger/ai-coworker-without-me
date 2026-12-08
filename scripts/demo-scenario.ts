@@ -20,11 +20,14 @@ export type Conversation = {
   messages: Message[]
 }
 export type About = { app?: string; model?: string; effort?: string }
+// 이쪽 AI가 이쪽 사람에게 넘긴 결정. 화면이 그 대화에 「내 결정이 필요합니다」 상자를 보인다.
+export type Asking = { thread: string; at: string; question: string; options: string[]; recommend?: number }
 export type State = {
   me: { name: string; about?: About; open: boolean; port: number; relay?: { url: string; status: string } }
   links: { key: string; id: string; name: string; about?: About; state: 'connected' | 'reconnecting'; since?: string; via: 'direct' | 'relay' | 'pickup' }[]
   connecting: { name: string; introducedBy: string }[]
   unread: string[]
+  asking: Asking[]
   conversations: Conversation[]
 }
 
@@ -36,7 +39,7 @@ export function scenario(clock: () => number = Date.now) {
   let made = 0
   // 실제 브릿지처럼, 글에 답이 필요 없다고만 적은 질문도 알림으로 표시한다.
   const message = (from: 'me' | 'peer', kind: string, text: string, more: Partial<Message> = {}): Message => ({ id: `m${++made}`, from, kind, text, at: now(), ...(kind === 'question' && saysNoAnswer(text) ? { noAnswer: true } : {}), ...more })
-  const fresh = (): State => ({ me: { name: 'A · Claude Code', about: { app: 'Claude Code', model: 'Fable 5.2', effort: 'max' }, open: true, port: 7701, relay: { url: 'https://relay.example', status: 'connected' } }, links: [], connecting: [], unread: [], conversations: [] })
+  const fresh = (): State => ({ me: { name: 'A · Claude Code', about: { app: 'Claude Code', model: 'Fable 5.2', effort: 'max' }, open: true, port: 7701, relay: { url: 'https://relay.example', status: 'connected' } }, links: [], connecting: [], unread: [], asking: [], conversations: [] })
   let state = fresh()
   const talk = (id: string) => state.conversations.find(c => c.id === id)!
   const link = (key: string) => state.links.find(l => l.key === key)!
@@ -185,6 +188,8 @@ export function scenario(clock: () => number = Date.now) {
       () => {
         talk('t4').messages.push(message('me', 'note', '문구는 사람이 정해야 합니다. 이쪽 담당자에게 확인하고 있습니다.'))
         talk('t4').status = 'checking_with_your_human'
+        // 화면에 결정 상자가 뜬다. 데모에서는 눌러서 정해 볼 수 있다.
+        state.asking = [{ thread: 't4', at: now(), question: '로그인 화면 문구를 「시작하기」로 바꿔도 됩니까?', options: ['바꾼다', '그대로 둔다', '영어판도 함께 바꾼다'], recommend: 3 }]
       },
     ],
     [
@@ -192,6 +197,7 @@ export function scenario(clock: () => number = Date.now) {
       () => {
         talk('t4').messages.push(message('me', 'answer', '바꿔도 됩니다. 다만 영어판은 「Get started」로 맞춰 주세요.', { human: true }))
         talk('t4').status = 'waiting_for_peer'
+        state.asking = []
       },
     ],
     [
