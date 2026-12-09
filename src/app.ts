@@ -1,6 +1,5 @@
 // AI Co-worker Without Me · 소개 페이지의 움직임과 단추.
-// 이 브라우저에 기억하는 것: 모션을 켰는지(cw-motion), 밝게 볼지 어둡게 볼지(bt-theme, 빛나는 범 홈과 같은 자리),
-// 고른 도구(cw-tool).
+// 이 브라우저에 기억하는 것: 모션을 켰는지(cw-motion), 밝게 볼지 어둡게 볼지(cw-theme), 고른 도구(cw-tool).
 // 방문 통계(GA4)는 index.html의 머리에서 붙이고, 여기서는 누른 것만 이름을 붙여 알린다. 통계가 없으면 아무 일도 없다.
 // 3D 무대(src/stage)는 첫 화면이 그려진 뒤에 따로 받아 온다.
 
@@ -59,7 +58,7 @@ document.addEventListener('click', event => {
   if (!(event.target as Element).closest('[data-theme-toggle]')) return
   const next = theme.now === 'dark' ? 'light' : 'dark'
   root.dataset.theme = next
-  store.set('bt-theme', next)
+  store.set('cw-theme', next)
   labelTheme()
   for (const tell of themeWatchers) tell()
   track('theme_toggle', { theme: next })
@@ -70,7 +69,7 @@ darkScheme.addEventListener('change', () => {
 })
 
 // ── 모션 켬/끔 ──
-// <html class="on">이면 켠 것이다. 무대 아래의 단추가 바꾼다. 꺼도 배치는 그대로다.
+// <html class="on">이면 켠 것이다. 무대 윗줄의 단추가 바꾼다. 꺼도 배치는 그대로다.
 const watchers = new Set<() => void>()
 const motion = {
   get on() {
@@ -88,9 +87,9 @@ function labelMotion() {
     const text = motion.on ? button.dataset.off! : button.dataset.on!
     button.setAttribute('aria-pressed', String(motion.on))
     button.title = text
+    button.setAttribute('aria-label', text)
     const word = $('[data-motion-text]', button)
     if (word) word.textContent = text
-    else button.setAttribute('aria-label', text)
   }
 }
 labelMotion()
@@ -156,7 +155,7 @@ if ('IntersectionObserver' in window) {
   for (const el of $$('[data-reveal]')) el.classList.add('is-in')
 }
 
-// ── 도구(Claude Code / Codex)와 운영체제 고르기 ──
+// ── 도구(Claude Code / Codex / 다른 AI)와 운영체제 고르기 ──
 const setup = $('#setup')
 function pickTool(tool: string, keep = true) {
   if (setup) setup.dataset.tool = tool
@@ -167,7 +166,8 @@ function pickOs(os: string) {
   if (setup) setup.dataset.os = os
   for (const button of $$('[data-os-pick]')) button.setAttribute('aria-pressed', String(button.dataset.osPick === os))
 }
-pickTool(store.get('cw-tool') === 'codex' ? 'codex' : 'claude', false)
+const kept = store.get('cw-tool')
+pickTool(kept === 'codex' || kept === 'other' ? kept : 'claude', false)
 const platform = ((navigator as any).userAgentData && (navigator as any).userAgentData.platform) || navigator.platform || ''
 pickOs(/win/i.test(platform) ? 'win' : 'mac')
 document.addEventListener('click', event => {

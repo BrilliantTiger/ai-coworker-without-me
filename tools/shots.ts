@@ -11,7 +11,8 @@ const base = (process.argv[3] ?? 'http://127.0.0.1:8787/').replace(/\/?$/, '/')
 const only = process.argv[4] ?? ''
 mkdirSync(out, { recursive: true })
 
-type Shot = { name: string; path?: string; w: number; h: number; dark?: boolean; scene?: number; at?: number; part?: string; show: number }
+/** tilt: 기기를 좌우로 기울인 채 찍는다(도). lean: 앞뒤로 기울인다(도, 기준은 40). ask: 기울기 허락이 필요한 기기(iOS)처럼 군다. */
+type Shot = { name: string; path?: string; w: number; h: number; dark?: boolean; scene?: number; at?: number; part?: string; show: number; tilt?: number; lean?: number; ask?: boolean }
 const desk = { w: 1440, h: 900, show: 600 }
 const fold = { w: 382, h: 580, show: 240 }
 const sheets: Record<string, Shot[]> = {
@@ -64,6 +65,17 @@ const sheets: Record<string, Shot[]> = {
     { name: '382 · 더', ...fold, part: '#more', show: 200 },
     { name: '382 · 대화 화면', ...fold, part: '#viewer', show: 200 },
   ],
+  // 기울기(자이로): 허락 전의 단추, 좌우로 기울였을 때, 앞뒤로 기울였을 때. 가상 센서에 자세를 넣어 브라우저가 보내는 값으로 찍는다.
+  'h-tilt': [
+    { name: '허락 전(iOS): 「기울여 보기」', ...fold, ask: true, scene: 0, at: 4.9 },
+    { name: '왼쪽으로 24도', ...fold, tilt: -24 },
+    { name: '가운데(기울이지 않음)', ...fold, tilt: 0 },
+    { name: '오른쪽으로 24도', ...fold, tilt: 24 },
+    { name: '오른쪽 24도 · 2 여럿', ...fold, tilt: 24, scene: 1 },
+    { name: '앞으로 20도(윗변이 멀어짐)', ...fold, tilt: 0, lean: 20 },
+    { name: 'iPhone 390×664 · 왼쪽 24도', w: 390, h: 664, show: 240, tilt: -24 },
+    { name: 'iPhone 390×664 · 오른쪽 24도 · 4', w: 390, h: 664, show: 240, tilt: 24, scene: 3 },
+  ],
   // 눕힌 휴대폰과 진짜 iPhone Safari의 화면(주소 줄이 보일 때)
   'g-landscape-and-iphone': [
     { name: '눕힘 594×368 · 첫 화면', w: 594, h: 368, show: 400, scene: 0, at: 4.9 },
@@ -81,9 +93,34 @@ async function take(browser: Browser, shot: Shot, file: string) {
   const touch = shot.w < 1000
   const context = await browser.newContext({ viewport: { width: shot.w, height: shot.h }, deviceScaleFactor: touch ? 2 : 1, hasTouch: touch, isMobile: touch, colorScheme: shot.dark ? 'dark' : 'light', locale: shot.path ? 'en-US' : 'ko-KR' })
   const page = await context.newPage()
+  // 이 도구의 evaluate는 브라우저에게 사람의 손짓처럼 보인다. 페이지는 손짓 직후에는 허락을 알아보지 않으므로, 손짓이 없는 것으로 해 둔다.
+  if (shot.ask)
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'userActivation', { configurable: true, get: () => ({ isActive: false, hasBeenActive: true }) })
+      ;(DeviceOrientationEvent as any).requestPermission = () => Promise.reject(new DOMException('needs a user gesture', 'NotAllowedError'))
+    })
+  /** 가상 센서에 자세를 넣는다. 브라우저가 스스로 deviceorientation을 보낸다. */
+  let turn = async (_gamma: number, _beta: number) => {}
+  if (shot.tilt !== undefined) {
+    // 센서 권한과 가상 센서는 페이지를 열기 전에 켠다. 페이지가 센서를 듣기 시작한 뒤에 켜면 값이 오기도 하고 안 오기도 한다.
+    await page.addInitScript(() => void delete (DeviceOrientationEvent as any).requestPermission)
+    await context.grantPermissions(['accelerometer', 'gyroscope', 'magnetometer'] as any, { origin: new URL(base).origin })
+    const cdp = await context.newCDPSession(page)
+    for (const type of ['relative-orientation', 'absolute-orientation', 'accelerometer', 'gyroscope']) await cdp.send('Emulation.setSensorOverrideEnabled' as any, { enabled: true, type, metadata: { available: true, minimumFrequency: 1, maximumFrequency: 60 } })
+    turn = async (gamma, beta) => {
+      const b = (beta * Math.PI) / 360, g = (gamma * Math.PI) / 360
+      const quaternion = { x: Math.sin(b) * Math.cos(g), y: Math.cos(b) * Math.sin(g), z: Math.sin(b) * Math.sin(g), w: Math.cos(b) * Math.cos(g) }
+      for (const type of ['relative-orientation', 'absolute-orientation']) await cdp.send('Emulation.setSensorOverrideReadings' as any, { type, reading: { quaternion } })
+    }
+    await turn(0, 40)
+  }
   await page.goto(base + (shot.path ?? ''), { waitUntil: 'load' })
   await page.waitForFunction(() => document.getElementById('stage')?.classList.contains('is-ready'), undefined, { timeout: 15000 })
   await page.evaluate(() => document.fonts.ready)
+  if (shot.tilt !== undefined) {
+    await turn(0.2, 40)
+    await page.waitForTimeout(500)
+  }
   if (shot.part) {
     // 구역 하나를 통째로 찍는다. 떠오르는 움직임이 끝난 모습으로.
     await page.evaluate(() => document.documentElement.classList.remove('on'))
@@ -107,8 +144,17 @@ async function take(browser: Browser, shot: Shot, file: string) {
       await page.evaluate(() => document.getElementById('stage')!.scrollIntoView({ block: 'start', behavior: 'instant' as ScrollBehavior }))
     }
     await page.waitForTimeout(900)
-    await page.evaluate(at => void (document.getElementById('stage')!.dataset.still = String(at)), shot.at ?? 5)
-    await page.waitForTimeout(500)
+    if (shot.tilt !== undefined) {
+      // 기울인 채로 찍는다. 정지 화면(data-still)에서는 카메라가 돌지 않으므로 움직이는 채로 찍는다.
+      // 값이 바뀔 때만 이벤트가 오므로 조금씩 흔들며 1.6초 들고 있는다.
+      for (let i = 0; i < 16; i++) {
+        await turn(shot.tilt + (i % 2) * 0.2, 40 - (shot.lean ?? 0))
+        await page.waitForTimeout(100)
+      }
+    } else {
+      await page.evaluate(at => void (document.getElementById('stage')!.dataset.still = String(at)), shot.at ?? 5)
+      await page.waitForTimeout(500)
+    }
     await page.screenshot({ path: file })
   }
   await context.close()

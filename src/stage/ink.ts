@@ -1,20 +1,22 @@
 // 선을 그리는 층. 3D 곡선(2차 베지어)을 같은 카메라로 화면에 투영해 SVG 선으로 그린다.
-// 케이블과 그 그림자는 DOM 세계 아래의 SVG에 그린다. 그래서 판 뒤로 들어가는 것처럼 보인다.
-// 케이블을 타고 가는 캡슐은 DOM 세계 위의 SVG에, 꼬리표는 그 위의 DOM 층에 그린다.
-// SVG라서 어느 배율에서도 선명하고, 색은 CSS 값(밝음/어두움)을 그대로 따른다.
+// 두 세션을 잇는 선은 DOM 세계 아래의 SVG에 그린다. 그래서 창 뒤로 들어가는 것처럼 보인다.
+// 선을 타고 가는 점은 DOM 세계 위의 SVG에, 말풍선은 그 위의 DOM 층에 그린다.
+// SVG라서 어느 배율에서도 선명하고, 색은 CSS 값을 그대로 따른다.
 import { bezier, type M4, type V3 } from './math'
 
 const NS = 'http://www.w3.org/2000/svg'
 const STEPS = 26
 
 export type Curve = { p0: V3; p1: V3; p2: V3 }
-/** 케이블. castY를 주면 그 높이의 바닥에 그림자를 떨군다. zone은 곡선 위의 한 구간(0..1)을 점선으로 바꾼다. */
-export type Cable = Curve & { kind?: 'main' | 'faint'; alpha?: number; width?: number; castY?: number; zone?: [number, number]; zoneAlpha?: number; /** 곡선의 어디까지 그릴지(0..1). 처음 나타날 때 선이 자라는 데 쓴다. */ to?: number }
-/** 케이블을 타고 가는 캡슐. head는 머리의 자리(0..1), tail은 길이. */
-export type Capsule = Curve & { head: number; tail: number; alpha?: number; kind?: 'plain' | 'cipher' | 'warn' }
-/** 꼬리표. 세계의 한 점 위에 화면 크기 그대로(12px) 놓는다. dx, dy는 화면에서 옮기는 px.
-    side를 주면 점의 위가 아니라 옆에(같은 높이에) 놓는다. 그때 dx는 점에서 꼬리표의 가까운 끝까지다. */
-export type Tag = { at: V3; text: string; alpha?: number; kind?: 'plain' | 'cipher' | 'warn' | 'note'; dx?: number; dy?: number; side?: 'left' | 'right' }
+/** 선. zone은 곡선 위의 한 구간(0..1)을 점선으로 바꾼다(암호문만 지나가는 구간). */
+export type Cable = Curve & { kind?: 'main' | 'faint'; alpha?: number; width?: number; zone?: [number, number]; zoneAlpha?: number; /** 곡선의 어디까지 그릴지(0..1). 처음 나타날 때 선이 자라는 데 쓴다. */ to?: number }
+/** 선을 타고 가는 글의 자리. head는 지금 자리(0..1). 떠난 곳부터 head까지의 선이 밝아지고, head에 점이 찍힌다.
+    skip은 밝히지 않을 구간이다(점선 구간을 덮지 않는다). kind는 누구의 글인지다: plain은 내 것(흰색), peer는 상대의 것(산호색). */
+export type Capsule = Curve & { head: number; alpha?: number; kind?: 'plain' | 'peer' | 'cipher' | 'warn'; skip?: [number, number] }
+/** 말풍선. 세계의 한 점에 화면 크기 그대로 놓는다. dx, dy는 화면에서 옮기는 px.
+    side를 주면 점의 위가 아니라 옆에(같은 높이에) 놓는다. 그때 dx는 점에서 풍선의 가까운 끝까지다.
+    kind: plain 내 글(흰 풍선), peer 상대의 글(산호색 풍선), cipher 암호문, warn 막힌 글, note 풍선 없는 설명 한 줄, typing 쓰는 중(점 셋). */
+export type Tag = { at: V3; text: string; alpha?: number; kind?: 'plain' | 'peer' | 'cipher' | 'warn' | 'note' | 'typing'; dx?: number; dy?: number; side?: 'left' | 'right' }
 
 /** 쓰는 만큼만 만들어 두고 돌려 쓰는 path 묶음. */
 class Paths {
@@ -37,7 +39,6 @@ class Paths {
     el.setAttribute('stroke-width', width.toFixed(2))
     el.setAttribute('opacity', alpha.toFixed(3))
     if ((el.getAttribute('stroke-dasharray') ?? '') !== dash) el.setAttribute('stroke-dasharray', dash)
-    if (el.hasAttribute('transform')) el.removeAttribute('transform')
     // 끝 모양은 CSS(.ink path)가 둥글게 정한다. 속성으로는 못 이긴다. 바꿀 때는 style로 바꾼다(flat).
     if (el.style.strokeLinecap) el.style.strokeLinecap = ''
     if (el.style.display === 'none') el.style.display = ''
@@ -110,14 +111,12 @@ export class Ink {
       return [((x / w) * 0.5 + 0.5) * W, (0.5 - (y / w) * 0.5) * H, w]
     }
     let scale = 1
-    /** 곡선의 a..b 구간을 path 글자로 만든다. flatY를 주면 그 높이에 눌러 그린다(바닥 그림자). */
-    const trace = (c: Curve, a = 0, b = 1, flatY?: number) => {
+    /** 곡선의 a..b 구간을 path 글자로 만든다. */
+    const trace = (c: Curve, a = 0, b = 1) => {
       let d = ''
       const n = Math.max(2, Math.ceil(STEPS * (b - a)))
       for (let i = 0; i <= n; i++) {
-        const p = bezier(c.p0, c.p1, c.p2, a + ((b - a) * i) / n)
-        if (flatY !== undefined) p[1] = flatY
-        const [x, y, w] = project(p)
+        const [x, y, w] = project(bezier(c.p0, c.p1, c.p2, a + ((b - a) * i) / n))
         if (i === n >> 1) scale = focal / w
         d += (i ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1)
       }
@@ -125,43 +124,47 @@ export class Ink {
     }
 
     this.backPaths.begin()
-    // 그림자를 먼저 모두 그린다. 그래야 케이블이 다른 케이블의 그림자에 덮이지 않는다.
-    for (const c of this.cables) {
-      const alpha = c.alpha ?? 1
-      if (c.kind === 'faint' || c.castY === undefined || alpha < 0.01 || (c.to ?? 1) < 0.02) continue
-      const d = trace(c, 0, c.to ?? 1, c.castY)
-      this.backPaths.next('c-cast', d, 7 * scale, alpha)
-    }
     for (const c of this.cables) {
       const alpha = c.alpha ?? 1
       if (alpha < 0.01 || (c.to ?? 1) < 0.02) continue
       const d = trace(c, 0, c.to ?? 1)
       if (c.kind === 'faint') {
-        this.backPaths.next('c-faint', d, Math.max(1, 1.3 * scale), alpha)
+        this.backPaths.next('c-faint', d, Math.max(1, 1.2 * scale), alpha)
         continue
       }
-      const width = (c.width ?? 4.6) * scale
+      const width = Math.max(1.5, (c.width ?? 2.2) * scale)
       this.backPaths.next('c-core', d, width, alpha)
-      // 위쪽 가장자리의 밝은 줄: 무광 케이블의 둥근 느낌
-      this.backPaths.next('c-hi', d, Math.max(0.8, width * 0.26), alpha * 0.75).setAttribute('transform', `translate(0 ${(-width * 0.24).toFixed(2)})`)
       const zoneAlpha = c.zoneAlpha ?? 1
       if (c.zone && zoneAlpha > 0.01) {
+        // 점선 구간: 아래의 선을 판의 색으로 지우고 그 위에 점선을 긋는다
         const zone = trace(c, c.zone[0], c.zone[1])
         this.backPaths.next('c-gap', zone, width + 2.5, alpha * zoneAlpha).style.strokeLinecap = 'butt'
-        this.backPaths.next('c-zone', zone, Math.max(1.2, width * 0.34), alpha * zoneAlpha, `${(2.2 * scale).toFixed(1)} ${(5.5 * scale).toFixed(1)}`)
+        this.backPaths.next('c-zone', zone, Math.max(1.4, width * 0.8), alpha * zoneAlpha, `${(1.6 * scale).toFixed(1)} ${(6 * scale).toFixed(1)}`)
+      }
+    }
+    // 글이 지나간 구간은 밝아진다. 같은 층에 그려서 창 뒤로 들어간다.
+    for (const k of this.capsules) {
+      const alpha = k.alpha ?? 1
+      if (alpha < 0.01 || k.kind === 'warn') continue
+      const cls = k.kind === 'peer' ? 'c-trail is-peer' : 'c-trail'
+      const width = Math.max(1.8, 2.6 * scale)
+      const head = Math.max(0.002, k.head)
+      if (!k.skip || head <= k.skip[0]) this.backPaths.next(cls, trace(k, 0, head), width, alpha * 0.92)
+      else {
+        this.backPaths.next(cls, trace(k, 0, k.skip[0]), width, alpha * 0.92)
+        if (head > k.skip[1]) this.backPaths.next(cls, trace(k, k.skip[1], head), width, alpha * 0.92)
       }
     }
     this.backPaths.end()
 
+    // 글이 지금 있는 자리의 점
     this.frontPaths.begin()
     for (const k of this.capsules) {
       const alpha = k.alpha ?? 1
       if (alpha < 0.01) continue
-      const d = trace(k, Math.max(0, k.head - k.tail), Math.max(0.002, k.head))
-      this.frontPaths.next('k-rim', d, 14 * scale, alpha)
-      // 암호문: 글자를 가린 막대처럼 잘게 끊는다(점 셋은 「불러오는 중」으로 읽힌다)
-      if (k.kind === 'cipher') this.frontPaths.next('k-core', d, 8.5 * scale, alpha, `${(3.4 * scale).toFixed(1)} ${(2.4 * scale).toFixed(1)}`).style.strokeLinecap = 'butt'
-      else this.frontPaths.next(k.kind === 'warn' ? 'k-warn' : 'k-core', d, 9.5 * scale, alpha)
+      const [x, y, w] = project(bezier(k.p0, k.p1, k.p2, Math.max(0.002, k.head)))
+      const size = Math.max(4.5, (6 * focal) / w)
+      this.frontPaths.next('k-dot' + (k.kind && k.kind !== 'plain' ? ' is-' + k.kind : ''), `M${x.toFixed(1)} ${y.toFixed(1)}l0.01 0`, size, alpha)
     }
     this.frontPaths.end()
 
@@ -192,8 +195,22 @@ export class Ink {
         slot.kind = kind
       }
       const [x, y] = project(tag.at)
-      const anchor = tag.side === 'right' ? 'translate(0, -50%)' : tag.side === 'left' ? 'translate(-100%, -50%)' : 'translate(-50%, -100%)'
-      slot.el.style.transform = `translate(${(x + (tag.dx ?? 0)).toFixed(1)}px, ${(y + (tag.dy ?? (tag.side ? 0 : -15))).toFixed(1)}px) ${anchor}`
+      // 풍선의 각진 모서리가 선 위의 점을 가리킨다. 내 글은 점의 오른쪽 위에, 상대의 글은 왼쪽 위에 놓는다.
+      let anchor: string
+      let dx = tag.dx ?? 0
+      let dy = tag.dy
+      if (tag.side === 'right') anchor = 'translate(0, -50%)'
+      else if (tag.side === 'left') anchor = 'translate(-100%, -50%)'
+      else if (kind === 'note') anchor = 'translate(-50%, -100%)'
+      else if (kind === 'peer' || kind === 'typing') {
+        anchor = 'translate(-100%, -100%)'
+        dx += 6
+      } else {
+        anchor = 'translate(0, -100%)'
+        dx -= 6
+      }
+      dy ??= tag.side ? 0 : kind === 'note' ? -15 : -9
+      slot.el.style.transform = `translate(${(x + dx).toFixed(1)}px, ${(y + dy).toFixed(1)}px) ${anchor}`
       const alpha = Math.round((tag.alpha ?? 1) * 100) / 100
       if (slot.alpha !== alpha) {
         slot.el.style.opacity = String(alpha)

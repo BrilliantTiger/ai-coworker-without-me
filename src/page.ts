@@ -1,5 +1,6 @@
 // 소개 페이지의 HTML을 만든다. 한국어(/)와 영어(/en/)가 같은 틀을 쓰고 문구만 다르다(src/i18n).
-// 모습은 빛나는 범 홈(brillianttigercorp.com)을 따른다: 크림색 종이, 먹색 글자, 호랑이 주황 하나, 어두운 판.
+// 모습은 제품에서 가져온다: 제품 아이콘의 남색 · 흰색 · 산호색과, 제품 대화 화면의 차가운 회백 바탕 · 흰 카드 · 둥근 네모 단추.
+// 회사(빛나는 범)의 색과 줄무늬는 쓰지 않는다. 이 페이지는 제품의 것이다.
 // 무대(3D) 안의 글도 여기서 진짜 DOM으로 만든다. 그래서 번역되고, 스크립트가 없어도 본문은 다 읽힌다.
 import { INSTALL, SITE } from './config'
 import type { Dict } from './i18n/ko'
@@ -26,9 +27,13 @@ const SPRITE = `<svg class="sprite" aria-hidden="true" focusable="false">
   <symbol id="i-github" viewBox="0 0 24 24"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></symbol>
 </svg>`
 
-/** 제품의 표식: 엇갈려 놓인 터미널 둘과 그 사이를 잇는 주황 선. 좁은 무대의 그림을 줄인 것이다.
-    두 판을 나란히 두고 선을 아래로 늘어뜨리면 웃는 얼굴로 읽힌다. 그래서 엇갈려 둔다. */
-export const MARK = `<svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path class="mark-wire" d="M9.5 13.5c0 4.6 13 0.4 13 5"/><rect class="mark-box" x="2" y="3.5" width="15" height="10.5" rx="3.2"/><rect class="mark-box" x="15" y="18" width="15" height="10.5" rx="3.2"/></svg>`
+/** 제품의 표식: 제품 아이콘(plugin/.claude-plugin/icon.png)을 선으로 다시 그린 것이다.
+    남색 바탕에 흰 말풍선(남색 점 셋)과 산호색 말풍선(흰 점 셋). 색은 테마와 상관없이 같다. */
+// 자리는 아이콘(1024px)의 픽셀을 재서 64로 줄인 값이다: 말풍선의 몸, 꼬리의 뿌리와 끝, 점의 가운데와 반지름.
+// 산호색 말풍선의 둘레에는 남색 띠(0.75)가 있다. 그래서 같은 모양을 남색 선으로 먼저 그리고 그 위에 산호색을 채운다.
+const MARK_CORAL = 'M28.625 30H48.19A6.75 6.75 0 0 1 54.94 36.75V45.69A6.75 6.75 0 0 1 50.95 51.85L53 58.6L45.44 52.44H28.625A6.75 6.75 0 0 1 21.875 45.69V36.75A6.75 6.75 0 0 1 28.625 30Z'
+export const MARK_ART = `<rect width="64" height="64" rx="14" fill="#24295c"/><path fill="#fff" d="M16.125 11.875H36.31A6.75 6.75 0 0 1 43.06 18.625V27.31A6.75 6.75 0 0 1 36.31 34.06H20.5L12.56 40.5L14.31 33.81A6.75 6.75 0 0 1 9.375 27.31V18.625A6.75 6.75 0 0 1 16.125 11.875Z"/><path fill="#24295c" stroke="#24295c" stroke-width="1.5" stroke-linejoin="round" d="${MARK_CORAL}"/><path fill="#f2845c" d="${MARK_CORAL}"/><g fill="#24295c"><circle cx="19.06" cy="23.13" r="2.19"/><circle cx="26.25" cy="23.13" r="2.19"/><circle cx="33.44" cy="23.13" r="2.19"/></g><g fill="#fff"><circle cx="31.25" cy="41.06" r="2.19"/><circle cx="38.44" cy="41.06" r="2.19"/><circle cx="45.63" cy="41.06" r="2.19"/></g>`
+export const MARK = `<svg class="mark" viewBox="0 0 64 64" aria-hidden="true">${MARK_ART}</svg>`
 
 /** 명령의 글. 줄마다 한 덩이(.cl), 낱말마다 한 덩이(.tk)로 싼다. 그래서 낱말 사이에서만 줄이 바뀌고(「--marketplace」가 「--」 뒤에서 갈라지지 않는다),
     이어진 줄은 들여 써서 새 명령과 가려진다. 글자는 그대로라 복사한 글은 달라지지 않는다. */
@@ -38,24 +43,29 @@ const codeHtml = (code: string) => {
   return lines.map((line, index) => `<span class="cl">${line.split(' ').map(word => (word ? `<span class="tk">${escape(word)}</span>` : '')).join(' ')}${index < lines.length - 1 ? '\n' : ''}</span>`).join('')
 }
 /** 명령 한 칸. 위 줄에 어디에 치는지와 복사 단추가 있고, 그 아래에 명령이 있다(단추가 명령을 가리지 않는다). */
-const cmd = (t: Dict, id: string, code: string, where: string, label: string) =>
-  `<div class="cmd"><div class="cmd-top"><span class="cmd-where">${where}</span><span class="copy"><span class="tip" role="status"></span><button type="button" class="copy-button" data-copy="${id}" aria-label="${label} ${t.setup.copyOf}">${icon('copy', 'i-copy')}${icon('check', 'i-done')}<span>${t.setup.copy}</span></button></span></div><pre><code id="${id}">${codeHtml(code)}</code></pre></div>`
+const cmd = (t: Dict, id: string, code: string, where: string, label: string, file = false) =>
+  `<div class="cmd${file ? ' cmd--file' : ''}"><div class="cmd-top"><span class="cmd-where">${where}</span><span class="copy"><span class="tip" role="status"></span><button type="button" class="copy-button" data-copy="${id}" aria-label="${label} ${t.setup.copyOf}">${icon('copy', 'i-copy')}${icon('check', 'i-done')}<span>${t.setup.copy}</span></button></span></div><pre><code id="${id}">${codeHtml(code)}</code></pre></div>`
 
 // ── 무대 ──
-// 터미널 판 하나. 머리줄(상태 점, 누구인지, 창 제목)과 쌓이는 줄. 줄은 장면이 하나씩 켠다(data-ln).
+// 세션 창 하나. 머리줄(상태 점, 누구인지, AI의 이름, 폴더)과 쌓이는 줄. 줄은 장면이 하나씩 켠다(data-ln).
+// 터미널 흉내(명령 제목, 프롬프트 기호)는 내지 않는다: MCP를 쓰는 AI는 터미널만이 아니다.
 const ln = (key: string, html: string, cls = '') => `<p class="ln${cls ? ' ' + cls : ''}" data-ln="${key}">${html}</p>`
-const said = (key: string, html: string) => ln(key, `<span class="car">›</span><span class="tx">${html}</span>`, 'pr')
+const said = (key: string, html: string) => ln(key, `<span class="tx">${html}</span>`, 'pr')
 
 function stage(t: Dict) {
   const s = t.stage
   const log = (key: string, html: string, cls = '') => ln(key, `<span class="lg">${s.log}</span><span class="tx">${html}</span>`, cls)
-  const term = (name: string, who: { who: string; title: string }, lines: string[]) =>
-    `<div class="obj term" data-obj="${name}"><div class="face"><div class="term-bar"><i class="dot"></i><b class="who">${who.who}</b><span class="ttl">${who.title}</span></div><div class="term-body">${lines.join('')}</div></div></div>`
-  // 작은 판의 이름은 "앱 · Claude Code" 꼴이다. 좁은 무대에서는 앞의 이름만 보인다.
+  // 좁은 무대에서는 사람이 한 말 줄을 보이지 않는다. 그 줄 대신 무엇을 물었는지를 적은 짧은 글을 쓴다.
+  const both = (wide: string, small: string) => `<span class="w-wide">${wide}</span><span class="w-small">${small}</span>`
+  const term = (name: string, who: { who: string; app: string; title: string }, lines: string[]) =>
+    `<div class="obj term" data-obj="${name}"><div class="face"><div class="term-bar"><i class="dot"></i><b class="who">${who.who}</b><span class="app">${who.app}</span><span class="ttl">${who.title}</span></div><div class="term-body">${lines.join('')}</div></div></div>`
+  // 작은 창의 이름은 "앱 · Claude Code" 꼴이다. 좁은 무대에서는 앞의 이름만 보인다.
   const mini = (name: string, title: string) =>
     `<div class="obj term mini" data-obj="${name}"><div class="face"><i class="dot"></i><span class="ttl">${title.replace(/ · (.*)$/, '<span class="via"> · $1</span>')}</span><span class="st"><span class="ln" data-ln="read">${s.reading}</span><span class="ln" data-ln="done">${s.answered}</span></span></div></div>`
   return `<div class="stage" id="stage" aria-hidden="true" data-words='${attr(JSON.stringify(s.words))}'>
       <div class="stage-view"><div class="world">
+        <div class="obj ghost ghost-a" data-obj="ghost-a"></div>
+        <div class="obj ghost ghost-b" data-obj="ghost-b"></div>
         <div class="obj shade" data-obj="shade-me"></div>
         <div class="obj shade" data-obj="shade-peer"></div>
         ${mini('m1', s.members[0])}
@@ -63,10 +73,10 @@ function stage(t: Dict) {
         ${mini('m3', s.members[2])}
         ${term('me', s.me, [
           said('d-prompt', s.prompt),
-          log('d-sent', s.meSent),
+          log('d-sent', both(s.meSent, s.meSentShort)),
           log('d-got', s.meGot),
           said('g-prompt', s.groupPrompt),
-          log('g-sent', s.groupSent),
+          log('g-sent', both(s.groupSent, s.groupSentShort)),
           log('g-some', s.groupSome),
           log('g-all', s.groupAll),
           log('e-sent', s.e2eSent),
@@ -90,7 +100,7 @@ function stage(t: Dict) {
         <div class="obj askw" data-obj="ask"><div class="face">
           <p class="askw-k">${s.decideTitle}</p>
           <p class="askw-q">${s.decideAsk}</p>
-          <ul class="askw-opts"><li data-opt="1"><span class="mark">❯</span><b>1</b><span>${s.opt1}</span><em>${s.recommend}</em></li><li data-opt="2"><span class="mark">❯</span><b>2</b><span>${s.opt2}</span></li></ul>
+          <ul class="askw-opts"><li data-opt="1"><b>1</b><span>${s.opt1}</span><em>${s.recommend}</em></li><li data-opt="2"><b>2</b><span>${s.opt2}</span></li></ul>
           <p class="askw-sent">${icon('check')}${s.decideSent}</p>
         </div></div>
         <div class="obj paper" data-obj="paper"><div class="face">
@@ -122,18 +132,27 @@ export function render(t: Dict, assets: Assets): string {
     publisher: { '@type': 'Organization', name: 'Brilliant Tiger', url: SITE.company },
   }
   const faqItems = t.faq.items.filter((_, index) => ga || index !== t.faq.items.length - 1)
+  // 플러그인이 있는 둘(Claude Code, Codex)과, MCP 서버로 직접 등록하는 그 밖의 AI
   const tools = [
     ['claude', 'Claude Code'],
     ['codex', 'Codex'],
+    ['other', t.setup.otherTab],
   ]
   const two = (n: number) => String(n).padStart(2, '0')
 
-  const installSteps = (tool: 'claude' | 'codex', os: 'mac' | 'win') => {
+  const installSteps = (tool: 'claude' | 'codex' | 'other', os: 'mac' | 'win') => {
     const st = t.setup.steps
     const id = (name: string) => `c-${tool}-${os}-${name}`
     const where = os === 'mac' ? 'Terminal' : 'PowerShell'
     const steps: string[] = []
     steps.push(`<li><h3>${os === 'mac' ? st.bun : st.bunWin}</h3>${cmd(t, id('bun'), os === 'mac' ? INSTALL.bunMac : INSTALL.bunWin, where, 'Bun')}<p>${os === 'mac' ? st.bunNoteMac : st.bunNoteWin}</p></li>`)
+    if (tool === 'other') {
+      // 플러그인이 없는 AI: 파일 하나를 받고, 그 AI의 MCP 설정에 실행 명령을 넣는다
+      steps.push(`<li><h3>${st.otherGet}</h3>${cmd(t, id('get'), os === 'mac' ? INSTALL.otherGetMac : INSTALL.otherGetWin, where, 'coworker.js')}<p>${st.otherGetNote}</p></li>`)
+      steps.push(`<li><h3>${st.otherAdd}</h3>${cmd(t, id('json'), os === 'mac' ? INSTALL.otherJsonMac : INSTALL.otherJsonWin, st.otherWhere, st.otherWhere, true)}${(os === 'mac' ? st.otherAddNoteMac : st.otherAddNoteWin).map(text => `<p>${text}</p>`).join('')}</li>`)
+      steps.push(`<li><h3>${st.run}</h3><p>${st.otherRun}</p><p>${st.otherHttp}</p></li>`)
+      return `<ol class="todo" data-tool="${tool}" data-os="${os}">${steps.join('')}</ol>`
+    }
     steps.push(`<li><h3>${st.plugin}</h3>${cmd(t, id('plugin'), tool === 'claude' ? INSTALL.claude : INSTALL.codex, where, tool === 'claude' ? 'Claude Code' : 'Codex')}</li>`)
     if (tool === 'claude') {
       steps.push(`<li><h3>${st.alias}</h3>${cmd(t, id('alias'), os === 'mac' ? INSTALL.aliasMac : INSTALL.aliasWin, where, 'claude-cw')}<p>${os === 'mac' ? st.aliasNoteMac : st.aliasNoteWin}</p></li>`)
@@ -152,8 +171,8 @@ export function render(t: Dict, assets: Assets): string {
 <meta name="color-scheme" content="light dark">
 <title>${t.meta.title}</title>
 <meta name="description" content="${t.meta.description}">
-<meta name="theme-color" content="#FBF8F2" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0E0B08" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#F4F4F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0D0E13" media="(prefers-color-scheme: dark)">
 <link rel="canonical" href="${url}">
 <link rel="alternate" hreflang="ko" href="${SITE.origin + SITE.path}">
 <link rel="alternate" hreflang="en" href="${SITE.origin + SITE.path}en/">
@@ -178,12 +197,12 @@ export function render(t: Dict, assets: Assets): string {
 <link rel="stylesheet" href="${base}${assets.css}">
 <script>
 // 그리기 전에 정한다: 스크립트가 도는지(js), 움직임을 켤지(on), 밝게 볼지 어둡게 볼지(data-theme).
-// 테마는 빛나는 범 홈과 같은 자리(bt-theme)에 기억한다. 그래서 홈에서 고른 것이 여기서도 그대로다.
+// 테마는 이 페이지의 자리(cw-theme)에 기억한다.
 // 움직임은 이 브라우저에 기억해 둔 선택이 있으면 그것을, 없으면 운영체제의 「동작 줄이기」를 따른다.
 (function () {
   var root = document.documentElement, motion = null, theme = null
   root.classList.add('js')
-  try { motion = localStorage.getItem('cw-motion'); theme = localStorage.getItem('bt-theme') } catch (e) {}
+  try { motion = localStorage.getItem('cw-motion'); theme = localStorage.getItem('cw-theme') } catch (e) {}
   if (theme === 'light' || theme === 'dark') root.setAttribute('data-theme', theme)
   if (motion ? motion === 'on' : !matchMedia('(prefers-reduced-motion: reduce)').matches) root.classList.add('on')
   // 나머지 스크립트를 받지 못하면 숨겨 둔 것을 그대로 보여 준다
@@ -243,7 +262,6 @@ ${SPRITE}
 <main id="main" tabindex="-1">
 
 <section class="hero" id="hero" aria-labelledby="hero-title">
-  <div class="hero-bg" aria-hidden="true"><i></i><i></i><i></i></div>
   <div class="wrap hero-grid">
     <div class="hero-head">
       <p class="eyebrow rise" style="--i:0">${t.hero.eyebrow}</p>
@@ -252,6 +270,7 @@ ${SPRITE}
     <div class="hero-side rise" style="--i:2">
       <p class="lede lede-long">${t.hero.lede}</p>
       <p class="lede lede-short">${t.hero.ledeShort}</p>
+      <p class="lede lede-tiny">${t.hero.ledeTiny}</p>
       <div class="cta">
         <a class="btn btn--primary btn--lg" href="#install" data-jump data-ev="cta_click" data-ev-at="hero">${t.hero.install}${icon('down')}</a>
         <a class="btn btn--ghost btn--lg" href="#viewer" data-jump data-ev="demo_click" data-ev-at="hero">${t.hero.demo}</a>
@@ -266,15 +285,21 @@ ${SPRITE}
     <div class="wrap show-inner">
       <h2 class="sr" id="show-title">${t.show.kicker}: ${t.show.title}</h2>
       ${stage(t)}
-      <button type="button" class="tilt-chip" data-tilt hidden title="${t.nav.tilt}" aria-label="${t.nav.tilt}">${icon('tilt')}<span>${t.nav.tilt}</span></button>
+      <div class="stage-bar">
+        <div class="stage-left">
+          <button type="button" class="sbtn sbtn-icon" data-motion aria-pressed="true" data-on="${t.nav.motionOn}" data-off="${t.nav.motionOff}">${icon('pause', 'i-pause')}${icon('play', 'i-play')}</button>
+          <span class="stage-note">${t.show.note}</span>
+        </div>
+        <div class="stage-tools">
+          <button type="button" class="sbtn" data-tilt hidden data-state="ask" aria-pressed="false" data-ask="${t.tilt.ask}" data-hello="${t.tilt.hello}" data-on="${t.tilt.on}" data-off="${t.tilt.off}" data-denied="${t.tilt.denied}">${icon('tilt')}<i class="led"></i><span data-tilt-text>${t.tilt.ask}</span></button>
+        </div>
+      </div>
       <div class="show-bar">
         <p class="eyebrow">${t.show.kicker}</p>
         <div class="show-tabs" role="tablist" aria-label="${t.show.tabsLabel}">
           ${t.show.steps.map((step, index) => `<button type="button" role="tab" id="show-tab-${index}" aria-controls="cap-${index}" aria-selected="${index === 0}" data-tab="${index}"><b>${two(index + 1)}</b><span>${step.tab}</span><i></i></button>`).join('')}
         </div>
         <div class="show-tools">
-          <span class="show-note">${t.show.note}</span>
-          <button type="button" class="tool" data-motion aria-pressed="true" data-on="${t.nav.motionOn}" data-off="${t.nav.motionOff}">${icon('pause', 'i-pause')}${icon('play', 'i-play')}<span data-motion-text>${t.nav.motionOff}</span></button>
           <a class="tool show-skip" href="#viewer" data-jump>${t.show.skip}${icon('down')}</a>
         </div>
       </div>
@@ -336,6 +361,8 @@ ${SPRITE}
         ${installSteps('claude', 'win')}
         ${installSteps('codex', 'mac')}
         ${installSteps('codex', 'win')}
+        ${installSteps('other', 'mac')}
+        ${installSteps('other', 'win')}
         <p class="setup-more">${t.setup.more}</p>
       </div>
       <aside class="after" id="use" data-reveal>
@@ -391,12 +418,16 @@ ${SPRITE}
 
 <section class="finale" aria-labelledby="finale-title">
   <div class="wrap">
-    <p class="eyebrow" data-reveal>${t.finale.eyebrow}</p>
-    <h2 id="finale-title" data-reveal>${t.finale.title.map(line => `<span class="line">${line}</span>`).join(' ')}</h2>
-    <p class="finale-text" data-reveal>${t.finale.text}</p>
-    <div class="cta" data-reveal>
-      <a class="btn btn--primary btn--lg" href="#install" data-jump data-ev="cta_click" data-ev-at="finale">${t.finale.install}</a>
-      <a class="btn btn--ghost-dark btn--lg" href="${SITE.repo}" data-ev="github_click" data-ev-at="finale">${icon('github')}${t.finale.github}</a>
+    <div class="finale-card" data-reveal>
+      ${MARK}
+      <div class="finale-words">
+        <h2 id="finale-title">${t.finale.title.join(' ')}</h2>
+        <p class="finale-text">${t.finale.text} ${t.finale.eyebrow}.</p>
+      </div>
+      <div class="cta">
+        <a class="btn btn--on-field btn--lg" href="#install" data-jump data-ev="cta_click" data-ev-at="finale">${t.finale.install}</a>
+        <a class="btn btn--ghost-field btn--lg" href="${SITE.repo}" data-ev="github_click" data-ev-at="finale">${icon('github')}${t.finale.github}</a>
+      </div>
     </div>
   </div>
 </section>

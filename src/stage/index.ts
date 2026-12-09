@@ -1,6 +1,7 @@
 // 무대를 켜고 돌린다. 이 파일은 첫 화면이 그려진 뒤에 따로 받아 온다.
 // 무대는 하나다. 첫 화면에서는 ① 장면이 돌고, 내려가면 화면에 붙은 채로 ② ③ ④ 장면으로 넘어간다.
 // 화면이 아주 낮으면(접어서 눕힌 휴대폰) 붙이지 않고, 무대 아래의 단추로 장면을 고른다.
+// 무대의 윗줄에는 무대를 다루는 단추가 있다: 기울기(휴대폰에서만)와 멈춤.
 // 보일 때만 그리고, 탭이 가려지면 멈춘다. 모션을 끄면 장면이 바뀔 때만 한 번 그린다.
 import { clamp } from './math'
 import { SHOW, show } from './scenes'
@@ -35,7 +36,10 @@ export function boot(host: Host) {
   const ruler = document.createElement('div')
   ruler.style.cssText = 'position:fixed;inset-block-start:0;inline-size:0;block-size:100svh;visibility:hidden;pointer-events:none'
   document.body.append(ruler)
-  const stage = new Stage(el, show, { wide: [1180, 450], low: [880, 330], compact: [400, 330], row: [740, 250] })
+  // 배치마다 무대에 꼭 들어가야 하는 넓이(세계 px). 무대가 이보다 작으면 그만큼 줄여 그린다.
+  // compact의 너비는 창 하나(292)에 좌우 여백만 더한 값이다. 무대가 그보다 넓으면 두 창을 좌우로 엇갈려 놓는다(scenes.ts).
+  // 그래서 좁은 휴대폰(320)에서도 창이 줄어들지 않고, 창 안의 글자가 12px 아래로 내려가지 않는다.
+  const stage = new Stage(el, show, { wide: [1180, 450], low: [880, 330], compact: [330, 330], row: [740, 250] })
   el.classList.add('is-ready')
   document.fonts?.ready.then(() => {
     fitScreen()
@@ -57,16 +61,57 @@ export function boot(host: Host) {
   const live: number[] = SHOW.loops.map((_, index) => (index === 0 ? 1 : 0))
   let born = 0
 
-  // ── 기울기 켜기: 허락이 필요한 기기(iOS)에서만 단추를 보인다. 모션이 켜져 있고 첫 장면일 때만이다 ──
-  // 단추는 무대의 오른쪽 위 구석에 있다. 첫 장면에서는 그 자리가 비어 있고, ② 장면에서는 작은 판이 그 자리에 온다.
+  // ── 기울기 단추: 무대 윗줄에 글자와 함께 있다. 모든 장면에서 보인다 ──
+  // 처음 만든 단추는 글자 없는 작은 동그라미였고 첫 장면에서만 떴다. 허락하면 말없이 사라졌다.
+  // 사람이 찾지 못했고, 허락한 뒤에도 무엇이 달라졌는지 알 수 없었다. 그래서 지금은 이렇게 한다.
+  //   ask     허락이 필요하다(iOS): 「기울여 보기」. 누르면 브라우저가 묻는다.
+  //   hello   막 켜졌다: 카메라가 한 번 흔들리고, 2.6초 동안 「폰을 기울여 보세요」.
+  //   on      켜져 있다: 「기울기 켜짐」(산호색 점). 누르면 꺼진다.
+  //   off     사람이 껐다: 「기울기 꺼짐」. 누르면 다시 켜진다.
+  //   denied  브라우저가 막았다: 누르면 다시 물어보고, 그래도 막혀 있으면 4초 동안 까닭을 적는다.
+  // 허락이 필요 없는 기기(Android)에서는 센서 값이 처음 들어온 때 단추가 나타난다. 값이 안 오는 기기에서는 나타나지 않는다.
   const tiltButton = box.querySelector<HTMLButtonElement>('[data-tilt]')
+  const tiltText = tiltButton?.querySelector<HTMLElement>('[data-tilt-text]')
+  let tiltSay: 'hello' | 'denied' | '' = ''
+  let tiltTimer = 0
   const showTilt = () => {
-    if (tiltButton) tiltButton.hidden = !(stage.tilt === 'ask' && host.motion() && active <= 0)
+    if (!tiltButton || !tiltText) return
+    const state = stage.tilt
+    tiltButton.hidden = !(host.motion() && (state === 'ask' || state === 'denied' || ((state === 'on' || state === 'paused') && stage.tiltLive)))
+    const key = state === 'ask' ? 'ask' : state === 'denied' ? (tiltSay === 'denied' ? 'denied' : 'off') : state === 'paused' ? 'off' : tiltSay === 'hello' ? 'hello' : 'on'
+    if (tiltButton.dataset.state !== key) tiltButton.dataset.state = key
+    const text = tiltButton.dataset[key] ?? ''
+    if (tiltText.textContent !== text) tiltText.textContent = text
+    tiltButton.setAttribute('aria-pressed', String(state === 'on'))
   }
-  stage.onTilt = showTilt
+  const say = (what: 'hello' | 'denied', ms: number) => {
+    tiltSay = what
+    clearTimeout(tiltTimer)
+    tiltTimer = window.setTimeout(() => {
+      tiltSay = ''
+      showTilt()
+    }, ms)
+    showTilt()
+  }
+  stage.onTilt = what => {
+    // 센서 값이 처음 들어왔다(허락을 묻지 않는 기기): 무엇을 하면 되는지 잠깐 알린다
+    if (what === 'live' && stage.tilt === 'on') say('hello', 2600)
+    else showTilt()
+  }
   tiltButton?.addEventListener('click', async () => {
-    const allowed = await stage.enableTilt()
-    host.track('tilt', { allowed })
+    const state = stage.tilt
+    if (state === 'ask' || state === 'denied') {
+      const allowed = await stage.enableTilt()
+      host.track('tilt', { allowed })
+      say(allowed ? 'hello' : 'denied', allowed ? 2600 : 4000)
+    } else if (state === 'on') {
+      stage.pauseTilt()
+      host.track('tilt', { on: false })
+    } else if (state === 'paused') {
+      stage.resumeTilt()
+      host.track('tilt', { on: true })
+      say('hello', 2600)
+    }
   })
 
   const forced = () => {
@@ -89,7 +134,6 @@ export function boot(host: Host) {
     if (current !== active) {
       const first = active < 0
       active = current
-      showTilt()
       if (!first && stage.visible) host.track('story_step', { step: current + 1, mode })
     }
   }
@@ -106,17 +150,27 @@ export function boot(host: Host) {
     const barH = bar.offsetHeight
     // 무대의 위(스크롤하지 않았을 때의 화면 좌표)
     const top = hero.offsetTop + hero.offsetHeight + padTop
-    // 좁은 화면과 낮은 화면의 무대는 상자가 곧 내용이다(판이 상자를 채운다). 넓은 화면의 무대는 판이 상자의 가운데쯤에 있다.
+    // 무대는 남색 판이라 가장자리가 보인다. 첫 화면에서 판의 아래 끝(둥근 모서리)까지 보이게 한다.
+    // 좁은 화면과 낮은 화면에서는 창이 판을 채운다. 넓은 화면에서는 판이 창보다 넉넉하지만, 너무 크면 속이 비어 보여서 500px을 넘기지 않는다.
     const tight = innerWidth <= 760 || mode === 'flow'
-    const most = tight ? 420 : Math.min(660, innerWidth * 0.84)
+    const most = tight ? 420 : Math.min(500, innerWidth * 0.84)
     const least = mode === 'flow' ? 190 : 224
     // 붙은 화면 안에는 무대 · 탭 줄 · 설명이 다 들어가야 한다
     const pinned = mode === 'pin' ? svh - (parseFloat(getComputedStyle(pin).top) || 0) - padTop - padBottom - 2 * gap - barH - capsBox.offsetHeight : Infinity
-    const room = tight ? svh - top - 6 : (svh - top) / 0.82
+    // 낮은 노트북 화면(높이 650쯤)에서는 첫 화면에 다 넣으면 판이 너무 낮아져 창이 작은 배치로 바뀐다.
+    // 그때는 판을 340px로 두고 아래가 첫 화면 밖으로 이어지게 한다(창 둘은 다 보인다).
+    const room = tight ? svh - top - 6 : Math.max(svh - top - 18, 340)
     let height = Math.max(least, Math.min(most, pinned, room))
     // 탭 줄이 첫 화면의 아래 끝에 걸치면 반쯤 잘려 보인다. 무대를 조금 줄여 탭 줄을 다 넣는다.
+    // 넓은 화면에서 그렇게 줄이면 판이 340px보다 낮아질 때는, 거꾸로 판을 조금 키워 탭 줄을 첫 화면 밖으로 민다.
     const barTop = top + height + gap
-    if (barTop < svh - 2 && barTop + barH > svh) height = Math.max(least, svh - top - gap - barH - 4)
+    if (barTop < svh - 2 && barTop + barH > svh) {
+      const shrunk = svh - top - gap - barH - 4
+      const grown = svh - top - gap + 2
+      if (tight || shrunk >= 340) height = Math.max(least, shrunk)
+      else if (grown <= Math.min(most, pinned)) height = grown
+      else height = Math.max(least, shrunk)
+    }
     box!.style.setProperty('--stage-h', height.toFixed(1) + 'px')
   }
   const setMode = () => {

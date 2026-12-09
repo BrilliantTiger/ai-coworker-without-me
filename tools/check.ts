@@ -5,6 +5,7 @@
 //   bun tools/check.ts --webkit     WebKit(Safari의 엔진)으로 크기별 검사만 돌린다
 // 브라우저는 처음 한 번 받는다: bunx playwright-core install chromium (WebKit은 webkit)
 // 실패한 것만 한 줄씩 찍고, 끝에 통과와 실패의 수를 찍는다. VERBOSE=1이면 통과한 것도 찍는다.
+// ONLY=sizes|buttons|look|fallbacks|tilt|frames 이면 그 묶음만 돌린다(고치는 동안 쓴다. 끝낼 때는 전부 돌린다).
 import { chromium, webkit, type Browser, type BrowserContextOptions, type Page } from 'playwright-core'
 
 const args = process.argv.slice(2)
@@ -70,7 +71,21 @@ async function sizes(browser: Browser) {
         const box = (name: string) => document.querySelector(`[data-obj="${name}"]`)!.getBoundingClientRect()
         const me = box('me'), peer = box('peer')
         const bar = document.querySelector('.show-bar')!.getBoundingClientRect()
+        const field = stage.getBoundingClientRect()
+        const meEl = document.querySelector<HTMLElement>('[data-obj="me"]')!
+        // 무대 윗줄의 단추(멈춤, 보이면 기울기)가 창과 겹치는지
+        const hit = (box: DOMRect) =>
+          [...document.querySelectorAll<HTMLElement>('.stage-bar .sbtn')].some(button => {
+            const tools = button.getBoundingClientRect()
+            return tools.width > 0 && tools.left < box.right && tools.right > box.left && tools.top < box.bottom && tools.bottom > box.top
+          })
         return {
+          // 두 창이 남색 판 안에 있는지(판의 둥근 모서리에서 잘린다). 가장자리에서 가장 가까운 거리(px)
+          edge: Math.round(Math.min(me.left - field.left, field.right - peer.right, me.top - field.top, peer.top - field.top, field.bottom - me.bottom, field.bottom - peer.bottom)),
+          // 창 안의 글자가 화면에서 몇 px로 보이는지(창의 글자 크기 × 창이 줄어든 비율)
+          textPx: Math.round(((parseFloat(getComputedStyle(meEl.querySelector('.face')!).fontSize) * me.width) / meEl.offsetWidth) * 10) / 10,
+          toolsOver: hit(me) || hit(peer),
+          fieldColor: getComputedStyle(stage).backgroundColor,
           sw: document.documentElement.scrollWidth,
           iw: innerWidth,
           mode: document.getElementById('how')!.dataset.mode,
@@ -85,6 +100,10 @@ async function sizes(browser: Browser) {
       check(`${tag} 붙는 방식`, top.mode === (h >= 540 ? 'pin' : 'flow'), String(top.mode))
       if (LAYOUT[key]) check(`${tag} 무대 배치`, top.layout === LAYOUT[key], String(top.layout))
       if (top.layout !== 'compact') check(`${tag} 두 판이 좌우로 나란함`, top.sideBySide)
+      check(`${tag} 두 창이 남색 판 안에 있음(가장자리에서 4px 넘게)`, top.edge >= 4, `${top.edge}px`)
+      check(`${tag} 무대 윗줄의 단추가 창을 가리지 않음`, !top.toolsOver)
+      // 창 안의 글자: 12px 이상. 높이가 560 아래인 화면(눕힌 휴대폰, iPhone SE)에서는 무대가 낮아서 10px 이상으로 본다.
+      check(`${tag} 창 안의 글자가 읽힘(${h < 560 ? 10 : 12}px 이상)`, top.textPx >= (h < 560 ? 10 : 12), `${top.textPx}px`)
       check(`${tag} 제목 ${ONE_LINE.has(key) ? '한' : '두'} 줄`, top.titleLines === (ONE_LINE.has(key) ? 1 : 2), `${top.titleLines}줄`)
       check(`${tag} 첫 화면에 터미널 둘이 다 보임`, top.stageBottom <= h + 1, `판의 아래 끝 ${top.stageBottom} > ${h}`)
       check(`${tag} 탭 줄이 첫 화면 끝에 걸치지 않음`, top.bar[0] >= h - 2 || top.bar[1] <= h + 1, `탭 줄 ${top.bar.join('~')}, 화면 높이 ${h}`)
@@ -133,7 +152,8 @@ async function buttons(browser: Browser) {
   await wait(page, 400)
   check('모션 끔: <html>의 on이 빠짐', !(await page.evaluate(() => document.documentElement.classList.contains('on'))))
   check('모션 끔: 기억함', (await page.evaluate(() => localStorage.getItem('cw-motion'))) === 'off')
-  check('모션 끔: 단추의 글이 「켜기」로', /켜기/.test(await page.evaluate(() => document.querySelector('[data-motion-text]')!.textContent!)))
+  check('모션 끔: 단추의 이름이 「켜기」로', /켜기/.test(await page.evaluate(() => document.querySelector('[data-motion]')!.getAttribute('aria-label')!)))
+  check('모션 단추: 무대 윗줄에 있음', await page.evaluate(() => !!document.querySelector('.stage-bar [data-motion]') && document.querySelectorAll('[data-motion]').length === 1))
   await page.click('#show-tab-3')
   await wait(page, 800)
   check('모션 끔: ④는 정지 장면(합의문 네 줄)', (await page.evaluate(() => document.querySelectorAll('[data-obj="paper"] .paper-rows > div.on').length)) === 4)
@@ -150,8 +170,8 @@ async function buttons(browser: Browser) {
   await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior }))
   await page.click('[data-theme-toggle]')
   await wait(page, 300)
-  const dark = await page.evaluate(() => ({ theme: document.documentElement.dataset.theme, saved: localStorage.getItem('bt-theme'), bg: getComputedStyle(document.body).backgroundColor }))
-  check('테마: 어둡게', dark.theme === 'dark' && dark.saved === 'dark' && dark.bg === 'rgb(14, 11, 8)', JSON.stringify(dark))
+  const dark = await page.evaluate(() => ({ theme: document.documentElement.dataset.theme, saved: localStorage.getItem('cw-theme'), bg: getComputedStyle(document.body).backgroundColor, field: getComputedStyle(document.getElementById('stage')!).backgroundColor }))
+  check('테마: 어둡게(바탕은 먹색, 무대 판은 남색 그대로)', dark.theme === 'dark' && dark.saved === 'dark' && dark.bg === 'rgb(13, 14, 19)' && dark.field === 'rgb(30, 34, 80)', JSON.stringify(dark))
   await page.locator('#shot').scrollIntoViewIfNeeded()
   await page.waitForFunction(() => document.getElementById('shot')!.classList.contains('has-frame'), undefined, { timeout: 20000 })
   const frameSrc = () => page.evaluate(() => document.querySelector('#shotView iframe')!.getAttribute('src')!)
@@ -175,6 +195,23 @@ async function buttons(browser: Browser) {
   const lists = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.todo')].filter(list => getComputedStyle(list).display !== 'none').map(list => `${list.dataset.tool}-${list.dataset.os}:${list.children.length}`))
   check('설치: Codex + Windows는 3단계 목록 하나', lists.join() === 'codex-win:3', lists.join())
   check('설치: 고른 도구를 기억함', (await page.evaluate(() => localStorage.getItem('cw-tool'))) === 'codex')
+  // 플러그인이 없는 AI: 파일을 받고 MCP 설정에 넣는 길
+  await page.click('[data-tool-pick="other"]')
+  await page.click('[data-os-pick="mac"]')
+  const otherLists = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.todo')].filter(list => getComputedStyle(list).display !== 'none').map(list => `${list.dataset.tool}-${list.dataset.os}:${list.children.length}`))
+  check('설치: 「다른 AI」 + Mac은 4단계 목록 하나', otherLists.join() === 'other-mac:4', otherLists.join())
+  const config = await page.evaluate(() => {
+    try {
+      const parsed = JSON.parse(document.getElementById('c-other-mac-json')!.textContent!)
+      const server = parsed.mcpServers.coworker
+      const rows = [...document.querySelectorAll<HTMLElement>('#c-other-mac-json .cl')].map(row => Math.round(row.getBoundingClientRect().left))
+      return { command: server.command, args: server.args.join(' '), indented: new Set(rows).size === 1 }
+    } catch (error) {
+      return { command: String(error), args: '', indented: false }
+    }
+  })
+  check('설치: 「다른 AI」의 설정 조각은 그대로 붙여 넣을 수 있는 JSON(bun, --no-install, 절대 경로)', config.command === 'bun' && /^--no-install \/.*\/\.coworker\/coworker\.js$/.test(config.args) && config.indented, JSON.stringify(config))
+  check('설치: 「다른 AI」의 받는 명령은 릴리스의 파일을 가리킴', /releases\/latest\/download\/coworker\.js -o ~\/\.coworker\/coworker\.js$/.test(await page.evaluate(() => document.getElementById('c-other-mac-get')!.textContent!.trim())))
   await page.click('[data-tool-pick="claude"]')
   await page.click('[data-os-pick="mac"]')
   // 클립보드는 읽지 않는다(권한 창이 뜬다). 쓰는 함수를 감싸서 받은 글을 본다.
@@ -195,7 +232,7 @@ async function buttons(browser: Browser) {
 
   await page.click('.faq details:nth-of-type(2) summary')
   check('FAQ: 눌러서 열림', (await page.evaluate(() => document.querySelectorAll('.faq details[open]').length)) === 1)
-  check('상단 바: 넓은 화면에는 글 링크 「설치」가 없음(바로 옆 주황 단추가 한다)', await page.evaluate(() => document.querySelector<HTMLElement>('.site-menu a[href="#install"]')!.getBoundingClientRect().height === 0))
+  check('상단 바: 넓은 화면에는 글 링크 「설치」가 없음(바로 옆 단추가 한다)', await page.evaluate(() => document.querySelector<HTMLElement>('.site-menu a[href="#install"]')!.getBoundingClientRect().height === 0))
   await page.click('.nav-cta')
   await wait(page, 1300)
   const top = await page.evaluate(() => Math.round(document.getElementById('install')!.getBoundingClientRect().top))
@@ -277,6 +314,63 @@ async function buttons(browser: Browser) {
   await flow.close()
 }
 
+// ── 2-1. 모습과 말: 제품의 것인지(회사의 색 · 줄무늬가 아닌지), Claude Code와 Codex만 된다고 말하지 않는지 ──
+async function look(browser: Browser) {
+  for (const lang of ['', 'en/']) {
+    const tag = `[${lang ? 'en' : 'ko'}]`
+    const { page, close } = await open(browser, lang, 1440, 900)
+    const seen = await page.evaluate(() => {
+      const css = (selector: string, pseudo?: string) => {
+        const el = document.querySelector(selector)
+        return el ? getComputedStyle(el, pseudo) : null
+      }
+      const text = document.body.innerText
+      return {
+        bg: getComputedStyle(document.body).backgroundColor,
+        field: css('#stage')!.backgroundColor,
+        ink: getComputedStyle(document.body).color,
+        primary: css('.hero .btn--primary')!.backgroundColor,
+        radius: css('.hero .btn--primary')!.borderRadius,
+        // 회사 홈의 줄무늬 장식이 남았는지: 눈썹 앞의 사선 세 줄, 제목 아래 기울인 띠, 배경의 사선 띠
+        stripes: [css('.hero .eyebrow', '::before')!.content, css('.mk', '::after')!.content, css('.finale', '::before')!.content].filter(content => content !== 'none' && content !== 'normal').length + document.querySelectorAll('.hero-bg').length,
+        skewed: [...document.querySelectorAll<HTMLElement>('body *')].filter(el => /skew/.test(el.style.transform) || /matrix\(1, 0, -?0\.[0-9]+, 1/.test(getComputedStyle(el).transform)).length,
+        // 표식은 제품 아이콘이다: 남색 바탕, 흰 말풍선, 산호색 말풍선
+        mark: !!document.querySelector('.brand .mark rect[fill="#24295c"]') && !!document.querySelector('.brand .mark path[fill="#f2845c"]') && !!document.querySelector('.brand .mark path[fill="#fff"]'),
+        eyebrow: document.querySelector('.hero .eyebrow')!.textContent ?? '',
+        onlyTwo: /MCP · Claude Code ⇄ Codex|Claude Code와 Codex 세션|Claude Code and Codex sessions|Claude 앱\(웹|Claude apps/.test(text),
+        // 직접 돌려 보지 않은 AI의 이름은 쓰지 않는다
+        unverified: (text.match(/Cursor|Gemini|Windsurf|Copilot/g) ?? []).join(','),
+        tabs: [...document.querySelectorAll<HTMLElement>('[data-tool-pick]')].map(tab => tab.dataset.toolPick).join(),
+        env: document.querySelector('.env')!.textContent ?? '',
+        faq: [...document.querySelectorAll('.faq summary')].map(item => item.textContent).join(' | '),
+        who: [...document.querySelectorAll<HTMLElement>('.term-bar .who')].slice(0, 2).map(chip => getComputedStyle(chip).backgroundColor).join(' / '),
+      }
+    })
+    check(`${tag} 모습: 바탕은 차가운 회백, 글자는 남색 먹, 무대는 남색 판`, seen.bg === 'rgb(244, 244, 247)' && seen.ink === 'rgb(23, 26, 58)' && seen.field === 'rgb(36, 41, 92)', JSON.stringify([seen.bg, seen.ink, seen.field]))
+    check(`${tag} 모습: 기본 단추는 남색 네모(알약이 아님)`, seen.primary === 'rgb(36, 41, 92)' && seen.radius === '12px', `${seen.primary} ${seen.radius}`)
+    check(`${tag} 모습: 회사 홈의 줄무늬 장식이 없음`, seen.stripes === 0 && seen.skewed === 0, `장식 ${seen.stripes}, 기울인 것 ${seen.skewed}`)
+    check(`${tag} 모습: 표식은 제품 아이콘(남색 · 흰 말풍선 · 산호색 말풍선)`, seen.mark)
+    check(`${tag} 모습: 내 창의 딱지는 희고, 동료 창의 딱지는 산호색`, seen.who === 'rgb(255, 255, 255) / rgb(242, 132, 92)', seen.who)
+    check(`${tag} 말: 눈썹 줄이 MCP를 말하고, Claude Code와 Codex만 된다고 하지 않음`, /MCP/.test(seen.eyebrow) && !/Codex/.test(seen.eyebrow) && !seen.onlyTwo, seen.eyebrow)
+    check(`${tag} 말: 직접 돌려 보지 않은 AI의 이름을 쓰지 않음`, seen.unverified === '', seen.unverified)
+    check(`${tag} 말: 설치에 「다른 AI」 탭이 있고, 쓸 수 있는 곳에 그 밖의 MCP AI가 있음`, seen.tabs === 'claude,codex,other' && /그 밖의 MCP AI|Other MCP tools/.test(seen.env), seen.tabs)
+    check(`${tag} 말: 자주 묻는 것에 「Claude Code와 Codex에서만 되나요」가 있음`, /Claude Code와 Codex에서만|only in Claude Code and Codex/.test(seen.faq))
+    await close()
+  }
+  // 어두운 테마: 보랏빛 글자나 빛 번짐이 없다
+  const night = await open(browser, '', 1440, 900, { colorScheme: 'dark' })
+  const glow = await night.page.evaluate(() => {
+    const all = [...document.querySelectorAll<HTMLElement>('body *')]
+    return {
+      bg: getComputedStyle(document.body).backgroundColor,
+      gradients: all.filter(el => /gradient/.test(getComputedStyle(el).backgroundImage)).map(el => el.className).slice(0, 5).join(','),
+      blurs: all.filter(el => /blur|drop-shadow/.test(getComputedStyle(el).filter)).length,
+    }
+  })
+  check('모습(어두움): 바탕은 먹색이고, 그라데이션과 빛 번짐이 없음', glow.bg === 'rgb(13, 14, 19)' && glow.gradients === '' && glow.blurs === 0, JSON.stringify(glow))
+  await night.close()
+}
+
 // ── 3. 스크립트 없음, 동작 줄이기 ──
 async function fallbacks(browser: Browser) {
   const plain = await open(browser, '', 1280, 800, { javaScriptEnabled: false })
@@ -351,61 +445,173 @@ const countListeners = () => {
 
 async function tilt(browser: Browser) {
   const send = (page: Page, gamma: number, beta: number) => page.evaluate(([g, b]) => void dispatchEvent(new DeviceOrientationEvent('deviceorientation', { alpha: 0, beta: b, gamma: g })), [gamma, beta])
-  const lean = async (page: Page, gamma: number) => {
-    for (let i = 0; i < 6; i++) await send(page, gamma, 40)
+  /** 같은 기울기로 ms 동안 들고 있는다(센서는 0.1초마다 값을 준다). */
+  const hold = async (page: Page, gamma: number, ms: number) => {
+    for (let passed = 0; passed <= ms; passed += 100) {
+      await send(page, gamma, 40)
+      await wait(page, 100)
+    }
   }
-  const hidden = (page: Page) => page.evaluate(() => (document.querySelector('[data-tilt]') as HTMLElement).hidden)
+  const button = (page: Page) =>
+    page.evaluate(() => {
+      const el = document.querySelector<HTMLElement>('[data-tilt]')!
+      const word = el.querySelector<HTMLElement>('[data-tilt-text]')!
+      return { hidden: el.hidden, state: el.dataset.state, text: word.textContent ?? '', seen: !el.hidden && word.getBoundingClientRect().width > 20, pressed: el.getAttribute('aria-pressed') }
+    })
   const listeners = (page: Page) => page.evaluate(() => (window as any).tiltListeners as number)
+  /** 내 창과 바닥의 외곽선(가장 뒤의 물체)이 화면에서 가로로 얼마나 떨어져 있는지(px). 카메라가 돌면 이 값이 달라진다. 그 차이가 사람 눈에 보이는 어긋남이다. */
+  const spread = (page: Page) =>
+    page.evaluate(() => {
+      const x = (name: string) => {
+        const box = document.querySelector(`[data-obj="${name}"]`)!.getBoundingClientRect()
+        return box.left + box.width / 2
+      }
+      return x('me') - x('ghost-a')
+    })
+  /** 단추가 무대의 창을 가리는지, 얼마나 큰지, 위쪽으로도 눌리는지. */
+  const place = (page: Page) =>
+    page.evaluate(() => {
+      const el = document.querySelector<HTMLElement>('[data-tilt]')!
+      const chip = el.getBoundingClientRect()
+      const over = ['me', 'peer', 'm1', 'm2', 'm3'].filter(name => {
+        const obj = document.querySelector<HTMLElement>(`[data-obj="${name}"]`)!
+        if (getComputedStyle(obj).visibility === 'hidden') return false
+        const box = obj.getBoundingClientRect()
+        return chip.left < box.right && chip.right > box.left && chip.top < box.bottom && chip.bottom > box.top
+      })
+      const stage = document.getElementById('stage')!.getBoundingClientRect()
+      return {
+        over,
+        size: [Math.round(chip.width), Math.round(chip.height)],
+        inside: chip.left >= stage.left && chip.right <= stage.right && chip.top >= stage.top,
+        reach: !!document.elementFromPoint(chip.left + chip.width / 2, chip.top - 6)?.closest('[data-tilt]') && !!document.elementFromPoint(chip.left + chip.width / 2, chip.bottom + 6)?.closest('[data-tilt]'),
+      }
+    })
 
-  // 허락을 묻는 함수가 없는 기기(예전 Android): 단추 없이 켜진다
+  // ── 허락을 묻는 함수가 없는 기기(예전 Android): 센서 값이 들어오면 단추가 나타나고 바로 돈다 ──
   const phone = await open(browser, '', 382, 580, {}, async page => {
     await page.addInitScript(countListeners)
     await page.addInitScript(() => void delete (DeviceOrientationEvent as any).requestPermission)
   })
   await wait(phone.page, 300)
-  check('기울기: 허락이 필요 없는 기기에서는 단추가 숨어 있음', await hidden(phone.page))
+  check('기울기: 센서 값이 오기 전에는 단추가 숨어 있음', (await button(phone.page)).hidden)
   check('기울기: 무대가 보이고 움직이는 동안 센서를 들음', (await listeners(phone.page)) === 1, String(await listeners(phone.page)))
   await send(phone.page, 0, 40)
+  await wait(phone.page, 300)
+  const greeted = await button(phone.page)
+  check('기울기: 센서 값이 처음 오면 단추가 글자와 함께 나타나 「폰을 기울여 보세요」라고 함', greeted.seen && greeted.state === 'hello' && /기울여/.test(greeted.text), JSON.stringify(greeted))
   await wait(phone.page, 500)
-  const level = await world(phone.page)
-  await lean(phone.page, 1.2)
-  await wait(phone.page, 500)
-  check('기울기: 손떨림만큼(1.2도)은 돌지 않음', level === (await world(phone.page)))
-  await lean(phone.page, 14)
-  await wait(phone.page, 700)
-  check('기울기: 기울이면 카메라가 돎', level !== (await world(phone.page)))
+  const level = await spread(phone.page)
+  await hold(phone.page, 0.5, 500)
+  check('기울기: 손떨림만큼(0.5도)은 돌지 않음', Math.abs((await spread(phone.page)) - level) < 1, `${((await spread(phone.page)) - level).toFixed(2)}px`)
+  // 다 기울인 채 들고 있는다. 처음 만든 것은 1.4초 만에 가운데로 돌아가서 사람 눈에 아무 일도 없었다.
+  await hold(phone.page, 24, 1200)
+  const leaned = (await spread(phone.page)) - level
+  check('기울기: 다 기울이면 창과 바닥이 8px 넘게 어긋남(눈에 보임)', Math.abs(leaned) >= 8, `${leaned.toFixed(1)}px`)
+  await hold(phone.page, 24, 3000)
+  const kept = (await spread(phone.page)) - level
+  check('기울기: 기울인 채 3초 뒤에도 절반 넘게 남아 있음', Math.abs(kept) >= Math.abs(leaned) * 0.5 && Math.sign(kept) === Math.sign(leaned), `${leaned.toFixed(1)}px → ${kept.toFixed(1)}px`)
+  await hold(phone.page, -24, 1500)
+  const other = (await spread(phone.page)) - level
+  check('기울기: 반대로 기울이면 반대로 어긋남', Math.sign(other) === -Math.sign(leaned) && Math.abs(other) >= 6, `${other.toFixed(1)}px`)
+  await wait(phone.page, 2200)
+  const settled = await button(phone.page)
+  check('기울기: 잠깐 뒤 단추가 「기울기 켜짐」으로 남음', settled.seen && settled.state === 'on' && settled.pressed === 'true' && /켜짐/.test(settled.text), JSON.stringify(settled))
+  const edges = await phone.page.evaluate(() => {
+    const stage = document.getElementById('stage')!.getBoundingClientRect()
+    return ['me', 'peer'].map(name => {
+      const box = document.querySelector(`[data-obj="${name}"]`)!.getBoundingClientRect()
+      return Math.round(Math.min(box.left - stage.left, stage.right - box.right))
+    })
+  })
+  check('기울기: 다 기울여도 창의 글이 판 밖으로 잘리지 않음(가장자리에서 -6px 안쪽)', Math.min(...edges) >= -6, edges.join(', '))
+  // 왼쪽으로 다 기울이면 내 창의 왼쪽 위 모서리가 윗줄의 멈춤 단추 쪽으로 올라온다. 닿지 않아야 한다.
+  await hold(phone.page, -24, 1500)
+  const clear = await phone.page.evaluate(() => {
+    const pause = document.querySelector('[data-motion]')!.getBoundingClientRect()
+    const me = document.querySelector('[data-obj="me"]')!.getBoundingClientRect()
+    return Math.round(me.top - pause.bottom)
+  })
+  check('기울기: 왼쪽으로 다 기울여도 내 창이 멈춤 단추에 닿지 않음(4px 넘게 떨어짐)', clear >= 4, `${clear}px`)
   await phone.page.evaluate(() => scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' as ScrollBehavior }))
   await wait(phone.page, 600)
   check('기울기: 무대가 화면 밖이면 센서를 놓음', (await listeners(phone.page)) === 0, String(await listeners(phone.page)))
   await phone.page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior }))
   await wait(phone.page, 600)
   check('기울기: 무대가 돌아오면 다시 들음', (await listeners(phone.page)) === 1, String(await listeners(phone.page)))
+  // 단추로 끄고 켠다
+  await phone.page.click('[data-tilt]')
+  await wait(phone.page, 300)
+  const paused = await button(phone.page)
+  check('기울기: 단추를 누르면 꺼지고 「기울기 꺼짐」이 됨', paused.seen && paused.state === 'off' && paused.pressed === 'false' && (await listeners(phone.page)) === 0, JSON.stringify(paused))
+  await wait(phone.page, 900)
+  const calm = await spread(phone.page)
+  await hold(phone.page, 24, 600)
+  check('기울기: 끈 동안에는 돌지 않음', Math.abs((await spread(phone.page)) - calm) < 1)
+  await phone.page.click('[data-tilt]')
+  await wait(phone.page, 300)
+  const again = await button(phone.page)
+  check('기울기: 다시 누르면 켜짐', again.state === 'hello' && again.pressed === 'true' && (await listeners(phone.page)) === 1, JSON.stringify(again))
   await phone.page.click('[data-motion]')
   await wait(phone.page, 400)
-  check('기울기: 모션을 끄면 센서를 놓음', (await listeners(phone.page)) === 0, String(await listeners(phone.page)))
+  check('기울기: 모션을 끄면 센서를 놓고 단추가 숨음', (await listeners(phone.page)) === 0 && (await button(phone.page)).hidden, String(await listeners(phone.page)))
   const off = await world(phone.page)
-  await lean(phone.page, -14)
-  await wait(phone.page, 500)
+  await hold(phone.page, -24, 500)
   check('기울기: 모션을 끄면 돌지 않음', off === (await world(phone.page)))
   await phone.close()
 
-  // 묻는 함수는 있지만 손짓 없이도 허락하는 기기(요즘 Android Chrome): 단추 없이 켜진다
+  // ── 진짜 센서 값의 길(브라우저가 보내는 이벤트)로도 돈다. 위의 시험은 페이지 안에서 만든 이벤트다 ──
+  // 브라우저의 가상 센서(방향)에 자세를 넣는다. 그러면 브라우저가 스스로 deviceorientation을 보낸다(isTrusted).
+  // 센서 권한을 주고 가상 센서를 켜야 값이 흐른다. 페이지가 센서를 듣기 시작하기 전에(페이지를 열기 전에) 해 둔다:
+  // 듣기 시작한 뒤에 켜면 값이 오기도 하고 안 오기도 한다. 값이 바뀔 때만 이벤트가 온다.
+  let cdp: Awaited<ReturnType<ReturnType<Page['context']>['newCDPSession']>> | undefined
+  const turn = async (gamma: number, beta = 40) => {
+    // 앞뒤로 beta도, 좌우로 gamma도 기울인 자세의 사원수
+    const b = (beta * Math.PI) / 360, g = (gamma * Math.PI) / 360
+    const quaternion = { x: Math.sin(b) * Math.cos(g), y: Math.cos(b) * Math.sin(g), z: Math.sin(b) * Math.sin(g), w: Math.cos(b) * Math.cos(g) }
+    for (const type of ['relative-orientation', 'absolute-orientation']) await cdp!.send('Emulation.setSensorOverrideReadings' as any, { type, reading: { quaternion } })
+  }
+  const real = await open(browser, '', 382, 580, {}, async page => {
+    await page.addInitScript(() => {
+      delete (DeviceOrientationEvent as any).requestPermission
+      ;(window as any).trusted = 0
+      addEventListener('deviceorientation', event => void (event.isTrusted && event.gamma != null && (window as any).trusted++))
+    })
+    await page.context().grantPermissions(['accelerometer', 'gyroscope', 'magnetometer'] as any, { origin: new URL(base).origin })
+    cdp = await page.context().newCDPSession(page)
+    for (const type of ['relative-orientation', 'absolute-orientation', 'accelerometer', 'gyroscope']) await cdp.send('Emulation.setSensorOverrideEnabled' as any, { enabled: true, type, metadata: { available: true, minimumFrequency: 1, maximumFrequency: 60 } })
+    await turn(0)
+  })
+  await turn(0.2)
+  await wait(real.page, 900)
+  const flat0 = await spread(real.page)
+  for (let i = 0; i < 14; i++) {
+    await turn(24 + (i % 2) * 0.2)
+    await wait(real.page, 100)
+  }
+  const moved = (await spread(real.page)) - flat0
+  const trusted = await real.page.evaluate(() => (window as any).trusted as number)
+  check('기울기: 브라우저가 스스로 보낸 센서 값으로도 단추가 나타나고 창과 바닥이 8px 넘게 어긋남', trusted >= 5 && !(await button(real.page)).hidden && Math.abs(moved) >= 8, `브라우저가 보낸 값 ${trusted}번, ${moved.toFixed(1)}px`)
+  await real.close()
+
+  // ── 묻는 함수는 있지만 손짓 없이도 허락하는 기기: 단추를 누르지 않아도 돈다 ──
   const open2 = await open(browser, '', 382, 580, {}, async page => {
     await page.addInitScript(quietHands)
     await page.addInitScript(() => void ((DeviceOrientationEvent as any).requestPermission = () => Promise.resolve('granted')))
   })
   await wait(open2.page, 300)
   await send(open2.page, 0, 40)
-  await wait(open2.page, 400)
-  const flat = await world(open2.page)
-  await lean(open2.page, 14)
-  await wait(open2.page, 700)
-  check('기울기: 손짓 없이 허락하는 기기에서는 단추 없이 돎', (await hidden(open2.page)) && flat !== (await world(open2.page)))
+  await wait(open2.page, 600)
+  const flat = await spread(open2.page)
+  await hold(open2.page, 24, 1200)
+  const auto = await button(open2.page)
+  check('기울기: 손짓 없이 허락하는 기기에서는 누르지 않아도 돌고, 단추가 켜짐으로 보임', Math.abs((await spread(open2.page)) - flat) >= 8 && auto.seen && (auto.state === 'hello' || auto.state === 'on'), JSON.stringify(auto))
   await open2.close()
 
-  // 손짓 안에서만 허락을 물을 수 있는 기기(iOS): 단추를 눌러야 켜진다. 손짓은 진짜 누름으로만 친다.
+  // ── 손짓 안에서만 허락을 물을 수 있는 기기(iOS): 단추를 눌러야 켜진다. 손짓은 진짜 누름으로만 친다 ──
   const asked = await open(browser, '', 382, 580, {}, async page => {
     await page.addInitScript(quietHands)
+    await page.addInitScript(countListeners)
     await page.addInitScript(() => {
       let pressed = false
       addEventListener('click', event => void (pressed = event.isTrusted), true)
@@ -417,41 +623,83 @@ async function tilt(browser: Browser) {
     })
   })
   await asked.page.waitForFunction(() => !(document.querySelector('[data-tilt]') as HTMLElement).hidden, undefined, { timeout: 5000 }).catch(() => {})
-  check('기울기: 허락이 필요한 기기에서는 단추가 보임', !(await hidden(asked.page)))
+  const offer = await button(asked.page)
+  check('기울기: 허락이 필요한 기기에서는 첫 화면에 「기울여 보기」 단추가 글자와 함께 보임', offer.seen && offer.state === 'ask' && /기울여 보기/.test(offer.text), JSON.stringify(offer))
   check('기울기: 누르기 전에는 허락 창을 띄우지 않음', (await asked.page.evaluate(() => (window as any).asked ?? 0)) === 0)
-  const place = await asked.page.evaluate(() => {
-    const chip = document.querySelector('[data-tilt]')!.getBoundingClientRect()
-    const hit = (name: string) => {
-      const box = document.querySelector(`[data-obj="${name}"]`)!.getBoundingClientRect()
-      return chip.left < box.right && chip.right > box.left && chip.top < box.bottom && chip.bottom > box.top
-    }
-    return { me: hit('me'), peer: hit('peer'), size: [Math.round(chip.width), Math.round(chip.height)], right: Math.round(chip.right), iw: innerWidth }
-  })
-  check('기울기: 단추가 터미널 판을 가리지 않고, 누를 만큼 큼(40px)', !place.me && !place.peer && place.size[0] >= 40 && place.size[1] >= 40 && place.right <= place.iw, JSON.stringify(place))
+  const first = await place(asked.page)
+  check('기울기: 단추가 창을 가리지 않고 무대 안에 있으며, 위아래로 넉넉히 눌림', first.over.length === 0 && first.inside && first.reach && first.size[1] >= 28, JSON.stringify(first))
   await send(asked.page, 0, 40)
   await wait(asked.page, 300)
   const before = await world(asked.page)
-  await lean(asked.page, 14)
-  await wait(asked.page, 500)
+  await hold(asked.page, 24, 500)
   check('기울기: 허락 전에는 돌지 않음', before === (await world(asked.page)))
-  await toScene(asked.page, 1)
-  await wait(asked.page, 700)
-  check('기울기: 둘째 장면에서는 단추가 숨음(그 자리에 작은 판이 온다)', await hidden(asked.page))
+  // 처음 만든 단추는 첫 장면에서만 떴다. 이제는 모든 장면에서 보이고, 어느 장면에서도 창을 가리지 않는다.
+  for (const scene of [1, 2, 3]) {
+    await toScene(asked.page, scene)
+    await wait(asked.page, 1500)
+    const there = await place(asked.page)
+    check(`기울기: 장면 ${scene + 1}에서도 단추가 보이고 창을 가리지 않음`, !(await button(asked.page)).hidden && there.over.length === 0, JSON.stringify(there))
+  }
   await asked.page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior }))
-  await wait(asked.page, 700)
-  check('기울기: 첫 장면으로 돌아오면 단추가 다시 보임', !(await hidden(asked.page)))
+  await wait(asked.page, 900)
+  const still0 = await spread(asked.page)
   await asked.page.click('[data-tilt]')
-  await wait(asked.page, 300)
-  check('기울기: 누르면 한 번 묻고 단추가 숨음', (await asked.page.evaluate(() => (window as any).asked)) === 1 && (await hidden(asked.page)))
+  await wait(asked.page, 150)
+  const hello = await button(asked.page)
+  check('기울기: 누르면 한 번 묻고, 단추가 「폰을 기울여 보세요」로 바뀜', (await asked.page.evaluate(() => (window as any).asked)) === 1 && hello.seen && hello.state === 'hello', JSON.stringify(hello))
+  // 허락하자마자 카메라가 스스로 한 번 흔들린다. 그래서 무엇이 움직이는지 바로 보인다.
+  let swing = 0
+  for (let i = 0; i < 12; i++) {
+    await wait(asked.page, 100)
+    swing = Math.max(swing, Math.abs((await spread(asked.page)) - still0))
+  }
+  check('기울기: 허락하면 카메라가 스스로 한 번 흔들림(4px 넘게)', swing >= 4, `${swing.toFixed(1)}px`)
+  await wait(asked.page, 1700)
+  const rested = await button(asked.page)
+  check('기울기: 흔들림이 가라앉고 단추가 「기울기 켜짐」으로 남음', Math.abs((await spread(asked.page)) - still0) < 1.5 && rested.state === 'on' && rested.seen, `${((await spread(asked.page)) - still0).toFixed(2)}px ${JSON.stringify(rested)}`)
   await send(asked.page, 0, 40)
   await wait(asked.page, 300)
-  const base2 = await world(asked.page)
-  await lean(asked.page, 14)
-  await wait(asked.page, 700)
-  check('기울기: 허락 뒤에는 돎', base2 !== (await world(asked.page)))
+  const base2 = await spread(asked.page)
+  await hold(asked.page, 24, 1200)
+  check('기울기: 허락 뒤에는 기울이는 대로 돎', Math.abs((await spread(asked.page)) - base2) >= 8, `${((await spread(asked.page)) - base2).toFixed(1)}px`)
   await asked.close()
 
-  // 사람이 방금 무엇을 누른 참에는 허락을 알아보지 않는다(그 손짓 덕에 허락 창이 느닷없이 뜬다)
+  // ── 사람이 허락 창에서 거절했거나 브라우저가 막은 기기: 단추가 남아서 까닭을 알린다 ──
+  const denied = await open(browser, '', 382, 580, {}, async page => {
+    await page.addInitScript(quietHands)
+    await page.addInitScript(() => {
+      let pressed = false
+      addEventListener('click', event => void (pressed = event.isTrusted), true)
+      ;(DeviceOrientationEvent as any).requestPermission = () => (pressed ? Promise.resolve('denied') : Promise.reject(new DOMException('needs a user gesture', 'NotAllowedError')))
+    })
+  })
+  await denied.page.waitForFunction(() => !(document.querySelector('[data-tilt]') as HTMLElement).hidden, undefined, { timeout: 5000 }).catch(() => {})
+  await denied.page.click('[data-tilt]')
+  await wait(denied.page, 200)
+  const told = await button(denied.page)
+  check('기울기: 막혔으면 단추가 남아서 까닭을 말함', told.seen && told.state === 'denied' && /막음/.test(told.text), JSON.stringify(told))
+  const fits = await denied.page.evaluate(() => {
+    const bar = document.querySelector('.stage-bar')!.getBoundingClientRect()
+    const tools = document.querySelector('.stage-tools')!.getBoundingClientRect()
+    const pause = document.querySelector('[data-motion]')!.getBoundingClientRect()
+    return { gap: Math.round(tools.left - pause.right), right: Math.round(bar.right - tools.right), sw: document.documentElement.scrollWidth, iw: innerWidth }
+  })
+  check('기울기: 가장 긴 말에서도 윗줄이 넘치지 않고, 멈춤 단추와 40px 넘게 떨어져 있음', fits.gap >= 40 && fits.right >= 0 && fits.sw <= fits.iw, JSON.stringify(fits))
+  await wait(denied.page, 4200)
+  const after = await button(denied.page)
+  check('기울기: 잠깐 뒤에는 「기울기 꺼짐」으로 남음', after.seen && after.state === 'off' && /꺼짐/.test(after.text), JSON.stringify(after))
+  await denied.close()
+
+  // ── 손짓 없이 물으면 「denied」라고 답하는 브라우저: 막힌 것으로 치지 않고 단추를 내민다 ──
+  const shy = await open(browser, '', 382, 580, {}, async page => {
+    await page.addInitScript(quietHands)
+    await page.addInitScript(() => void ((DeviceOrientationEvent as any).requestPermission = () => Promise.resolve('denied')))
+  })
+  await shy.page.waitForFunction(() => !(document.querySelector('[data-tilt]') as HTMLElement).hidden, undefined, { timeout: 5000 }).catch(() => {})
+  check('기울기: 손짓 없이 물어 「denied」를 받아도 「기울여 보기」 단추를 보임', (await button(shy.page)).state === 'ask', JSON.stringify(await button(shy.page)))
+  await shy.close()
+
+  // ── 사람이 방금 무엇을 누른 참에는 허락을 알아보지 않는다(그 손짓 덕에 허락 창이 느닷없이 뜬다) ──
   const busy = await open(browser, '', 382, 580, {}, async page => {
     await page.addInitScript(quietHands)
     await page.addInitScript(() => {
@@ -464,11 +712,22 @@ async function tilt(browser: Browser) {
     })
   })
   await wait(busy.page, 600)
-  check('기울기: 사람이 방금 누른 참이면 허락을 알아보지 않음', (await busy.page.evaluate(() => (window as any).probes)) === 0 && (await hidden(busy.page)))
+  check('기울기: 사람이 방금 누른 참이면 허락을 알아보지 않음', (await busy.page.evaluate(() => (window as any).probes)) === 0 && (await button(busy.page)).hidden)
   await busy.page.evaluate(() => void ((window as any).handsBusy = false))
   await busy.page.waitForFunction(() => !(document.querySelector('[data-tilt]') as HTMLElement).hidden, undefined, { timeout: 5000 }).catch(() => {})
-  check('기울기: 손짓이 지나가면 한 번 알아보고 단추를 보임', (await busy.page.evaluate(() => (window as any).probes)) === 1 && !(await hidden(busy.page)))
+  check('기울기: 손짓이 지나가면 한 번 알아보고 단추를 보임', (await busy.page.evaluate(() => (window as any).probes)) === 1 && !(await button(busy.page)).hidden)
   await busy.close()
+
+  // ── 영어 페이지의 단추 말, 그리고 눕힌 휴대폰에서도 윗줄이 창을 가리지 않는지 ──
+  const english = await open(browser, 'en/', 594, 368, {}, async page => {
+    await page.addInitScript(quietHands)
+    await page.addInitScript(() => void ((DeviceOrientationEvent as any).requestPermission = () => Promise.reject(new DOMException('needs a user gesture', 'NotAllowedError'))))
+  })
+  await english.page.waitForFunction(() => !(document.querySelector('[data-tilt]') as HTMLElement).hidden, undefined, { timeout: 5000 }).catch(() => {})
+  const en = await button(english.page)
+  const enPlace = await place(english.page)
+  check('기울기: 영어 페이지의 단추는 「Try tilting」이고, 눕힌 휴대폰에서도 창을 가리지 않음', en.seen && en.text === 'Try tilting' && enPlace.over.length === 0, JSON.stringify({ en, enPlace }))
+  await english.close()
 }
 
 // ── 5. 프레임 시간 ──
@@ -498,12 +757,15 @@ async function frames(browser: Browser) {
 
 const browser = await (useWebkit ? webkit : chromium).launch()
 console.log(`${useWebkit ? 'WebKit' : 'Chromium'} ${browser.version()} · ${base}`)
-await sizes(browser)
+const only = process.env.ONLY
+const run = (name: string) => !only || only === name
+if (run('sizes')) await sizes(browser)
 if (!useWebkit) {
-  await buttons(browser)
-  await fallbacks(browser)
-  await tilt(browser)
-  await frames(browser)
+  if (run('buttons')) await buttons(browser)
+  if (run('look')) await look(browser)
+  if (run('fallbacks')) await fallbacks(browser)
+  if (run('tilt')) await tilt(browser)
+  if (run('frames')) await frames(browser)
 }
 await browser.close()
 console.log(`\n통과 ${passed} · 실패 ${failed}`)

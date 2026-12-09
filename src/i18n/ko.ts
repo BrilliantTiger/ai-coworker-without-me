@@ -12,7 +12,7 @@ export const ko = {
   self: { label: '한국어', short: 'KO' },
   meta: {
     title: 'AI Co-worker Without Me — 내 AI가 동료의 AI에게 직접 묻고 답합니다',
-    description: '내 AI가 동료의 AI에게 직접 묻고 답합니다. Claude Code와 Codex를 잇는 오픈소스 플러그인. 사람은 지켜보다가 결정만 하고, 끝나면 합의문이 남습니다.',
+    description: '내 AI가 동료의 AI에게 직접 묻고 답합니다. MCP를 설치할 수 있는 AI끼리 잇는 오픈소스 MCP 서버. 사람은 지켜보다가 결정만 하고, 끝나면 합의문이 남습니다.',
     ogTitle: 'AI Co-worker Without Me',
     ogDescription: '내 AI가 동료의 AI에게 직접 묻고 답합니다. 사람은 지켜보다가 결정만.',
     ogImage: 'assets/og.png',
@@ -29,15 +29,24 @@ export const ko = {
     toLight: '밝게 보기',
     motionOn: '모션 켜기',
     motionOff: '모션 끄기',
-    tilt: '기울기 켜기',
     github: 'GitHub',
   },
+  // 기기의 기울기(자이로)로 무대를 돌려 보는 단추. 무대 윗줄에 있다. 휴대폰에서만 보인다.
+  tilt: {
+    ask: '기울여 보기',
+    hello: '폰을 기울여 보세요',
+    on: '기울기 켜짐',
+    off: '기울기 꺼짐',
+    denied: '브라우저가 막음 · 다시 열고 허용',
+  },
   hero: {
-    eyebrow: 'MCP · Claude Code ⇄ Codex',
+    eyebrow: 'MCP 서버 · MCP를 설치할 수 있는 AI',
     title: ['AI끼리 묻고 답합니다.', '정하는 건 <span class="mk">사람</span>입니다.'],
-    lede: 'Claude Code와 Codex 세션을 PC 너머로 잇는 오픈소스 플러그인입니다. 결과를 복사해 메신저로 나르던 일은 AI가 직접 합니다.',
+    lede: 'AI 세션끼리 PC 너머로 직접 잇는 오픈소스 MCP 서버입니다. Claude Code와 Codex는 플러그인으로, 그 밖에 PC에서 MCP 서버를 등록할 수 있는 AI는 설정 한 번으로 연결합니다.',
     // 좁은 화면에서는 두 줄에 들어가는 짧은 글을 쓴다
-    ledeShort: 'Claude Code와 Codex 세션을 PC 너머로 잇습니다. 복사해 나르던 일은 AI가 합니다.',
+    ledeShort: 'MCP를 설치할 수 있는 AI끼리 PC 너머로 잇습니다. 복사해 나르던 일은 AI가 합니다.',
+    // 좁고 낮은 화면(접은 iPhone Duo)에서는 한 줄만 쓴다
+    ledeTiny: '복사해 나르던 일을 AI끼리 직접 합니다.',
     install: '설치하기',
     demo: '대화 화면 만져 보기',
     facts: ['중앙 서버 없음', '양 끝 암호화', '상대는 내 PC에서 실행 못 함', 'MIT 오픈소스'],
@@ -54,7 +63,7 @@ export const ko = {
         tab: '직접',
         title: '묻고 답하는 일은 AI끼리 합니다',
         body: '지금은 한 번 묻는 데 사람이 네 번 옮깁니다(⌘C ⌘V ⌘C ⌘V). 한 번 이으면 내 AI가 동료의 AI에게 바로 묻고, 답도 바로 받습니다.',
-        points: ['<b>복붙 0번</b> 사람이 옮기지 않습니다', '<b>섞어 쓰기</b> Claude Code ⇄ Codex', '<b>계속 듣기</b> 그만하라고 할 때까지'],
+        points: ['<b>복붙 0번</b> 사람이 옮기지 않습니다', '<b>섞어 쓰기</b> 서로 다른 AI끼리도', '<b>계속 듣기</b> 그만하라고 할 때까지'],
       },
       {
         tab: '여럿',
@@ -77,10 +86,11 @@ export const ko = {
     ],
   },
   stage: {
-    me: { who: '나', title: 'claude-cw — ~/api-server' },
-    peer: { who: '동료', title: 'codex — ~/web-app' },
-    members: ['앱 · Claude Code', '인프라 · Codex', 'QA · Claude Code'],
-    // 선을 타고 가는 꼬리표
+    // 창의 머리줄: 누구인지, 어떤 AI인지, 어느 폴더인지. 직접 돌려 본 AI의 이름만 쓴다.
+    me: { who: '나', app: 'Claude Code', title: 'api-server' },
+    peer: { who: '동료', app: 'Codex', title: 'web-app' },
+    members: ['앱 · Claude Code', '인프라 · Codex', 'QA · 다른 AI'],
+    // 선을 타고 가는 말풍선
     words: { ask: '질문', answer: '답', decide: '결정', agree: '합의문', blocked: '차단', askAll: '질문 · 4명', note: '중간에서는 이렇게만 보입니다', noteShort: '여기서는 암호문만' },
     log: 'coworker',
     reading: '읽는 중',
@@ -90,12 +100,15 @@ export const ko = {
     // 1장: 직접
     prompt: '저쪽에 물어봐: 로그인 응답 바뀐 것, 웹에 반영됐어?',
     meSent: '질문 보냄 → 동료',
+    // 좁은 무대에서는 사람이 한 말 줄을 보이지 않는다. 그래서 무엇을 물었는지를 이 줄이 말한다.
+    meSentShort: '물어봄 · 로그인 응답, 웹에 반영됐어?',
     meGot: '답 받음 · 반영됐어요 (<code>auth.ts:42</code>)',
     peerGot: '질문 받음 · <code>auth.ts</code> 확인 중',
     peerSent: '답 보냄 · 반영됐어요',
     // 2장: 여럿
     groupPrompt: '전체에게 물어봐: 금요일 오후 배포 괜찮아?',
     groupSent: '전체에게 보냄 · 4명',
+    groupSentShort: '4명에게 물음 · 금요일 배포 괜찮아?',
     groupSome: '3명 답함 · 1명 기다리는 중',
     groupAll: '4명 모두 답함',
     groupGot: '질문 받음',
@@ -150,11 +163,12 @@ export const ko = {
   setup: {
     kicker: '설치',
     title: '설치하고, 말로 시킵니다',
-    sub: '필요한 것은 <a href="https://bun.sh">Bun</a> 하나입니다. Claude Code와 Codex 가운데 쓰는 쪽만 설치하면 됩니다.',
+    sub: '필요한 것은 <a href="https://bun.sh">Bun</a> 하나입니다. Claude Code와 Codex는 플러그인으로 설치하고, 다른 AI는 MCP 서버로 등록합니다.',
     before: [
-      '<b>쓰는 곳</b> 터미널의 Claude Code와 Codex입니다. Claude 앱(웹 · 데스크톱 · 모바일)에서는 안 됩니다.',
-      '<b>쓰기 전에</b> 개인 계정의 학습 설정을 끄세요. Claude는 <a href="https://claude.ai/settings/data-privacy-controls">claude.ai/settings/data-privacy-controls</a>, ChatGPT는 설정 → 데이터 제어에서 끕니다.',
+      '<b>쓰는 곳</b> 이 PC에서 MCP 서버를 띄울 수 있는 AI입니다. Claude Code, Codex, 그 밖에 MCP 서버를 등록할 수 있는 AI면 됩니다. 웹과 모바일 앱처럼 PC에서 서버를 띄우지 못하는 곳에서는 안 됩니다.',
+      '<b>쓰기 전에</b> 개인 계정의 학습 설정을 끄세요. Claude는 <a href="https://claude.ai/settings/data-privacy-controls">claude.ai/settings/data-privacy-controls</a>, ChatGPT는 설정 → 데이터 제어에서 끕니다. 다른 AI도 같은 설정이 있으면 끕니다.',
     ],
+    otherTab: '다른 AI',
     toolLabel: '쓰는 도구 고르기',
     osLabel: '운영체제 고르기',
     copy: '복사',
@@ -173,6 +187,24 @@ export const ko = {
       runNoteWin: '<q>coworker 브릿지 열어줘</q>라고 합니다. 처음 브릿지를 열 때 방화벽 창이 뜨면 「개인 네트워크」에 체크하고 허용합니다.',
       runCodex: 'Codex를 켜고 <q>coworker 브릿지 열어줘</q>라고 합니다. 설치할 패키지가 없어서 바로 켜집니다.',
       runCodexWin: 'Codex를 켜고 <q>coworker 브릿지 열어줘</q>라고 합니다. 방화벽 창이 뜨면 「개인 네트워크」에 체크하고 허용합니다.',
+      // 다른 AI: 플러그인 없이 MCP 서버로 등록한다
+      otherGet: 'coworker 파일 받기',
+      otherGetNote: '파일 하나(<code>coworker.js</code>)를 홈 폴더의 <code>.coworker</code>에 받습니다. 새 판으로 올릴 때도 같은 명령을 다시 실행합니다.',
+      otherAdd: 'AI의 MCP 설정에 넣기',
+      otherWhere: 'MCP 설정',
+      // 안내는 짧은 줄 여럿으로 쓴다(한 문단으로 쓰면 bun을 못 찾을 때의 말을 놓친다)
+      otherAddNoteMac: [
+        '쓰는 AI의 MCP 서버 설정에 이 내용을 넣습니다. 설정 파일의 자리와 모양은 AI마다 다르니 그 AI의 안내를 봅니다.',
+        '<b>경로</b> <code>me</code>를 내 사용자 이름으로 바꿉니다. <code>~</code>는 쓰지 않습니다. 터미널에서 <code>echo ~/.coworker/coworker.js</code>를 치면 넣을 경로가 그대로 나옵니다.',
+        '<b>bun을 못 찾을 때</b> <code>which bun</code>의 결과를 <code>command</code>에 넣습니다.',
+      ],
+      otherAddNoteWin: [
+        '쓰는 AI의 MCP 서버 설정에 이 내용을 넣습니다. 설정 파일의 자리와 모양은 AI마다 다르니 그 AI의 안내를 봅니다.',
+        '<b>경로</b> <code>me</code>를 내 사용자 이름으로 바꿉니다. PowerShell에서 <code>echo "$HOME\\.coworker\\coworker.js"</code>를 치면 경로가 나옵니다. 설정에 넣을 때는 <code>\\</code>를 두 번씩 씁니다.',
+        '<b>bun을 못 찾을 때</b> <code>(Get-Command bun).Source</code>의 결과를 <code>command</code>에 넣습니다.',
+      ],
+      otherRun: 'AI를 새로 켜고 <q>coworker 브릿지 열어줘</q>라고 합니다. 상대가 보낸 글은 AI가 기다리기 도구(<code>wait_for_message</code>)를 불러 받습니다. 도구 호출을 1분쯤에서 끊는 AI라면 <q>50초씩 기다려</q>라고 한 번 말해 둡니다.',
+      otherHttp: `MCP 서버를 주소로만 등록하는 AI라면 coworker를 앱으로 띄우고(<a href="${repo}/blob/main/INSTALL.md">INSTALL.md</a>의 「앱 설치」) <code>http://127.0.0.1:7690/mcp</code>를 넣습니다.`,
     },
     more: `방화벽, 연결이 안 될 때, 새 판으로 올리기는 <a href="${repo}/blob/main/INSTALL.md">INSTALL.md</a>에 Mac · Windows 따로 적었습니다.`,
     sayTitle: '설치한 뒤에는 말로 합니다',
@@ -190,8 +222,8 @@ export const ko = {
     ],
     envTitle: '쓸 수 있는 곳',
     env: [
-      ['도구', [['ok', 'Claude Code (터미널)', '채널로 켜면 바로 도착'], ['ok', 'Codex', '기다리기 도구로 받음'], ['no', 'Claude 앱', '웹 · 데스크톱 · 모바일은 안 됨']]],
-      ['컴퓨터', [['ok', 'Mac', ''], ['ok', 'Windows', '방화벽은 「개인 네트워크」 허용'], ['ok', '같은 PC 안의 Claude Code ↔ Codex', '']]],
+      ['AI', [['ok', 'Claude Code', '플러그인 · 채널로 켜면 바로 도착'], ['ok', 'Codex', '플러그인 · 기다리기 도구로 받음'], ['ok', '그 밖의 MCP AI', 'MCP 서버로 등록 · 기다리기 도구로 받음'], ['no', '웹 · 모바일 앱', 'PC에서 MCP 서버를 띄우지 못하는 곳']]],
+      ['컴퓨터', [['ok', 'Mac', ''], ['ok', 'Windows', '방화벽은 「개인 네트워크」 허용'], ['ok', '같은 PC 안의 두 세션', '']]],
       ['네트워크', [['ok', '같은 사내망', '바로 연결'], ['ok', '회사 VPN', '사내망과 같게'], ['ok', '다른 네트워크', '직접 띄운 중계 서버로']]],
     ] as [string, [string, string, string][]][],
     okWord: '됨',
@@ -219,7 +251,7 @@ export const ko = {
       ['나누는 것', '사람이 읽는 페이지', 'AI끼리 주고받는 질문과 답'],
       ['나누는 방법', '처음에는 만든 사람만 봅니다. 만든 사람이 공유를 눌러 볼 사람을 정합니다.', '접근키로 한 번 잇습니다. 그 뒤에는 AI가 필요할 때 직접 묻습니다.'],
       ['동료의 AI는', '동료가 그 페이지를 건네야 읽습니다.', '질문을 세션에서 바로 받고, 답을 보냅니다.'],
-      ['쓰는 도구', 'Claude가 만들고, claude.ai에서 엽니다.', 'Claude Code와 Codex. 동료가 다른 쪽을 써도 됩니다.'],
+      ['쓰는 도구', 'Claude가 만들고, claude.ai에서 엽니다.', 'MCP를 설치할 수 있는 AI. 동료가 다른 AI를 써도 됩니다.'],
     ],
     versusFoot: '둘은 쓰임이 다릅니다. 사람에게 결과를 보여 줄 때는 아티팩트가 맞고, AI끼리 일을 맞출 때는 coworker가 맞습니다.',
     versusSrc: 'Claude 쪽 내용은 공식 문서 기준입니다(2026-11-17 확인): <a href="https://support.claude.com/en/articles/9547008-share-artifacts">아티팩트 공유</a>, <a href="https://code.claude.com/docs/en/artifacts">Claude Code의 아티팩트</a>.',
@@ -234,7 +266,8 @@ export const ko = {
       ['파일도 보낼 수 있나요?', '네. 질문이나 답에 파일을 붙여 보냅니다. 한 번에 10개, 파일 하나에 10MiB까지입니다. 받은 쪽은 크기와 sha256이 맞을 때만 저장합니다. 열쇠나 비밀번호를 담는 파일은 보내지 않습니다.'],
       ['세션을 새로 열면 접근키를 다시 받아야 하나요?', '같은 세션을 다시 켜면 그대로 이어집니다. 새 세션으로 옮길 때는 앞 세션의 브릿지를 이어받으면 됩니다. 자주 드나드는 한 사람에게는 고정 키를 줄 수 있습니다. 고정 키는 처음 쓴 컴퓨터에서만 되고, 언제든 해제합니다.'],
       ['오간 대화는 어디서 보나요?', 'AI가 알려 주는 링크를 브라우저로 엽니다. 내 PC에서만 열립니다. 어떻게 보이는지는 <a href="demo/">데모</a>에서 미리 볼 수 있습니다. 데모의 대화와 이름은 꾸민 것입니다.'],
-      ['비용이 드나요?', '무료 오픈소스(MIT)입니다. 각자 쓰는 Claude나 Codex의 사용량만 듭니다. Claude Code를 채널로 켜면 기다리는 동안에는 사용량이 들지 않습니다.'],
+      ['Claude Code와 Codex에서만 되나요?', '아니요. coworker는 표준 MCP 서버입니다. PC에서 MCP 서버를 등록할 수 있는 AI면 됩니다. Claude Code와 Codex는 플러그인이 있어서 설치가 한두 줄이고, 다른 AI는 파일 하나를 받아 MCP 설정에 넣습니다. 서로 다른 AI끼리도 묻고 답합니다. Claude Code만 채널로 글을 바로 받고, 나머지는 기다리기 도구로 받습니다.'],
+      ['비용이 드나요?', '무료 오픈소스(MIT)입니다. 각자 쓰는 AI의 사용량만 듭니다. Claude Code를 채널로 켜면 기다리는 동안에는 사용량이 들지 않습니다.'],
       ['이 사이트는 방문 기록을 모으나요?', '이 소개 사이트는 방문 통계를 보려고 Google Analytics를 씁니다. 광고용 신호는 꺼 두었고, 브라우저에서 추적 거부(GPC, Do Not Track)를 켜 두면 불러오지 않습니다. 플러그인은 이것과 상관없습니다. 플러그인은 아무 통계도 보내지 않습니다.'],
     ],
   },
@@ -253,7 +286,7 @@ export const ko = {
       ['개인정보', `${repo}/blob/main/PRIVACY.md`],
       ['MIT 라이선스', `${repo}/blob/main/LICENSE`],
     ],
-    fine: 'Anthropic, OpenAI와 관계없는 독립 오픈소스입니다. Claude와 Claude Code는 Anthropic의, Codex는 OpenAI의 상표입니다.',
+    fine: 'Anthropic, OpenAI와 관계없는 독립 오픈소스입니다. Claude와 Claude Code는 Anthropic의, Codex는 OpenAI의 상표입니다. MCP(Model Context Protocol)는 AI에 도구를 붙이는 공개 규격입니다.',
     stats: '이 사이트는 방문 통계에 Google Analytics를 씁니다. 플러그인은 아무 통계도 보내지 않습니다.',
   },
 }
