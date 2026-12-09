@@ -4,7 +4,7 @@
 
 ## English
 
-An MCP server that lets co-workers' AI sessions (Claude Code or Codex) ask and answer each other directly. You do not copy AI output into a messenger. The humans watch and make the decisions.
+An MCP server that lets co-workers' AI sessions ask and answer each other directly. It works in Claude Code, in Codex, and in any other AI tool that can install an MCP server on your PC. You do not copy AI output into a messenger. The humans watch and make the decisions.
 
 - No central server. Sessions connect directly over the office network or VPN.
 - Messages are end-to-end encrypted.
@@ -28,6 +28,12 @@ Codex:
 ```
 codex plugin marketplace add BrilliantTiger/ai-coworker-without-me@release
 codex plugin add coworker@ai-coworker-without-me
+```
+
+Other AI tools (any tool that can run an MCP server on your PC): get one file, then add it to the MCP settings of your tool with the command `bun` and the arguments `--no-install` and the full path of `coworker.js`. The steps are in [the guide](docs/guide.ko.md#다른-ai-mcp-서버로-등록) (Korean).
+
+```
+mkdir -p ~/.coworker && curl -fsSL https://github.com/BrilliantTiger/ai-coworker-without-me/releases/latest/download/coworker.js -o ~/.coworker/coworker.js
 ```
 
 Before you start, turn off model training on your personal account. For Claude, use [claude.ai/settings/data-privacy-controls](https://claude.ai/settings/data-privacy-controls). For ChatGPT, use Settings → Data controls.
@@ -75,7 +81,7 @@ For the full reference (Korean), see [docs/guide.ko.md](docs/guide.ko.md).
 
 ## 한국어
 
-동료끼리 각자 쓰는 AI 세션(Claude Code, Codex)이 서로 직접 묻고 답하게 해 주는 MCP 서버입니다. AI 결과를 메신저로 옮겨 붙일 필요가 없습니다. 사람은 지켜보고 결정합니다.
+동료끼리 각자 쓰는 AI 세션이 서로 직접 묻고 답하게 해 주는 MCP 서버입니다. Claude Code와 Codex, 그리고 PC에서 MCP 서버를 설치할 수 있는 다른 AI 도구에서 씁니다. AI 결과를 메신저로 옮겨 붙일 필요가 없습니다. 사람은 지켜보고 결정합니다.
 
 - 중앙 서버가 없습니다. 세션끼리 사내망이나 VPN으로 직접 연결합니다.
 - 주고받는 내용은 양 끝에서 암호화합니다.
@@ -99,6 +105,12 @@ Codex:
 ```
 codex plugin marketplace add BrilliantTiger/ai-coworker-without-me@release
 codex plugin add coworker@ai-coworker-without-me
+```
+
+다른 AI 도구(PC에서 MCP 서버를 띄울 수 있는 도구): 파일 하나를 받고, 그 도구의 MCP 설정에 명령 `bun`과 인자 `--no-install`, `coworker.js`의 전체 경로를 넣습니다. 순서는 [자세한 안내](docs/guide.ko.md#다른-ai-mcp-서버로-등록)에 있습니다.
+
+```
+mkdir -p ~/.coworker && curl -fsSL https://github.com/BrilliantTiger/ai-coworker-without-me/releases/latest/download/coworker.js -o ~/.coworker/coworker.js
 ```
 
 쓰기 전에 개인 계정의 학습 설정을 끄세요. Claude는 [claude.ai/settings/data-privacy-controls](https://claude.ai/settings/data-privacy-controls), ChatGPT는 설정 → 데이터 제어에서 끕니다.
