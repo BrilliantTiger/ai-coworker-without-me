@@ -10,7 +10,7 @@ coworker를 처음 쓰는 사람이 설치하고 동료와 처음 연결하기�
 
 ## 필요한 것
 
-- Claude Code나 Codex. 개인 계정(Claude Pro·Max, ChatGPT)으로 쓴다. 둘 중 하나만 있어도 된다. 회사 Team·Enterprise 계정으로 로그인한 Claude Code는 관리자가 채널을 켜 두지 않으면 채널이 막힌다. 그래도 AI가 백그라운드 명령으로 받아서 쓸 수는 있다.
+- Claude Code나 Codex. 개인 계정(Claude Pro·Max, ChatGPT)으로 쓴다. 둘 중 하나만 있어도 된다. MCP 서버를 설치할 수 있는 다른 AI 도구로 쓰려면 자세한 안내의 [다른 AI: MCP 서버로 등록](docs/guide.ko.md#다른-ai-mcp-서버로-등록)을 본다. 회사 Team·Enterprise 계정으로 로그인한 Claude Code는 관리자가 채널을 켜 두지 않으면 채널이 막힌다. 그래도 AI가 백그라운드 명령으로 받아서 쓸 수는 있다.
 - [Bun](https://bun.sh). 아래에서 설치한다.
 - 두 PC가 같은 사내망에 있거나 회사 VPN에 들어와 있어야 한다. VPN 없이 다른 네트워크에 있으면 중계 서버가 필요하다. 자세한 안내의 [중계 서버](docs/guide.ko.md#vpn-없이-다른-네트워크의-동료와-중계-서버)를 본다.
 - 쓰기 전에 각자 개인 계정의 학습 설정을 끈다.

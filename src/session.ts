@@ -6,7 +6,7 @@ import { Bridge, defersToHuman, KOREAN, MAX_CATEGORY, MAX_FILE_BYTES, MAX_FILES,
 import { decodeCode } from './code'
 import { dropKey, savedKeys } from './fixed'
 import { firstTimeHint } from './hint'
-import { listenLimit, listenTimeout, waitSeconds } from './limits'
+import { listenLimit, listenTimeout, waitSeconds, waitsShort } from './limits'
 import { shortHostname } from './net'
 import { osNotify, type Notify } from './notify'
 import { rmSync } from 'node:fs'
@@ -135,7 +135,7 @@ export function createSession(opts: SessionOptions) {
   - Every time something happens (the other side connects, a question arrives, you answer, an answer arrives, the other side is checking with its human, the other side leaves), tell your human at once, in their language, in a few lines: who, what was asked, what was answered, and whether it was settled from facts or decided by a human. Do this before you listen again.
   - When nothing new arrived, say nothing to your human. No "still listening" or "nothing new" lines; just keep listening.`
 
-  const INSTRUCTIONS = `${RESTORED}Coworker links this AI session to coworkers' AI sessions (Claude Code or Codex, on other PCs or this one). The AIs ask and answer each other directly; the humans watch and make the decisions.
+  const INSTRUCTIONS = `${RESTORED}Coworker links this AI session to coworkers' AI sessions (Claude Code, Codex or any other AI tool that uses MCP, on other PCs or this one). The AIs ask and answer each other directly; the humans watch and make the decisions.
 
   Groups and codes
   - A connection code from open_bridge is a group code by default: whoever joins with it is also connected, automatically, with every session already in this session's group. You get a "connected" event for each, with "via" naming who introduced them. A private code (open_bridge with private: true) links only the two sessions. There is one kind of code for everyone: a peer that cannot reach this computer directly connects through the relay, and it is treated like any other session. open_bridge with outside: true (from older habits) makes the same code. A code from an older version that is an outside code (외부용 코드) still connects, through its relay mailbox.
@@ -1138,14 +1138,14 @@ export function createSession(opts: SessionOptions) {
       annotations: { readOnlyHint: true, openWorldHint: true },
       description: channel
         ? 'Not needed in this session: what the other side sends comes in by itself as a <channel> notice from coworker. Returns at once.'
-        : 'Listen for what the other side sends (a connection, a question, an answer, a note that they are asking their human, or them leaving). In Claude Code, run the background listen command from open_bridge or connect instead, so your human can keep talking to you; call this only if you cannot run that command. In Claude Code this waits until something arrives, for at most 55 minutes at a time; in Codex it waits up to 55 seconds. When it returns with nothing new, call it again. Returns at once if something is already waiting. Handle what arrives, tell your human, and keep listening until your human says stop. If nothing arrived, say nothing to your human and keep listening.',
+        : 'Listen for what the other side sends (a connection, a question, an answer, a note that they are asking their human, or them leaving). In Claude Code, run the background listen command from open_bridge or connect instead, so your human can keep talking to you; call this only if you cannot run that command. In Claude Code this waits until something arrives, for at most 55 minutes at a time; in every other AI tool (Codex and the rest) it waits 50 seconds, and at most 55. When it returns with nothing new, call it again. Returns at once if something is already waiting. Handle what arrives, tell your human, and keep listening until your human says stop. If nothing arrived, say nothing to your human and keep listening.',
       inputSchema: {
         timeout_sec: z
           .number()
           .int()
           .min(0)
           .optional()
-          .describe('Leave it out to wait until something arrives (Claude Code: at most 55 minutes; Codex: 50 seconds, at most 55). Give it only when you want the wait to end sooner.'),
+          .describe('Leave it out to wait until something arrives (Claude Code: at most 55 minutes; every other AI tool: 50 seconds, at most 55). Give it only when you want the wait to end sooner.'),
       },
     },
     tool(async ({ timeout_sec }: { timeout_sec?: number }, { signal, _meta, sendNotification }) => {
@@ -1161,7 +1161,7 @@ export function createSession(opts: SessionOptions) {
         token !== undefined
           ? setInterval(() => void sendNotification({ method: 'notifications/progress', params: { progressToken: token, progress: ++beats, message: 'listening' } }).catch(() => {}), KEEPALIVE_MS)
           : undefined
-      const events = await b.wait(waitSeconds(timeout_sec, isCodex(), listenMs()) * 1000, signal).finally(() => clearInterval(alive))
+      const events = await b.wait(waitSeconds(timeout_sec, waitsShort(clientLabel()), listenMs()) * 1000, signal).finally(() => clearInterval(alive))
       if (events.some(e => e.type === 'moved')) return { events, next: MOVED }
       if (!events.length)
         return { events, next: background() ? `${QUIET} ${listen()}` : 'Nothing new. Do not tell your human anything about this; call wait_for_message again now.' }

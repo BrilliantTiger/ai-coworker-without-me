@@ -28923,8 +28923,9 @@ function limitAfterCut(waitedMs, current, floorMs = given(process.env.COWORKER_L
   return shorter < Math.min(current, limit) ? shorter : undefined;
 }
 var listenTimeout = (limitMs) => Math.max(LISTEN_TIMEOUT_MS, Math.ceil((limitMs + 5 * 60000) / 60000) * 60000);
-function waitSeconds(requested, codex, limitMs = LISTEN_MS) {
-  if (codex)
+var waitsShort = (app) => app !== "Claude Code";
+function waitSeconds(requested, short, limitMs = LISTEN_MS) {
+  if (short)
     return Math.min(requested ?? 50, 55);
   return Math.min(requested || Infinity, Math.min(limitMs, LISTEN_MS) / 1000);
 }
@@ -30751,12 +30752,14 @@ fclear.addEventListener('click', () => {
   openPop('')
   applyFilter(true)
 })
-for (const [box, button] of [[filters, fsess], [cats, fcat]])
-  box.addEventListener('keydown', e => {
-    if (e.key !== 'Escape') return
-    openPop('')
-    button.focus()
-  })
+// Esc \uB294 \uD3BC\uCE5C \uAC70\uB974\uAE30 \uC0C1\uC790\uB97C \uC811\uACE0, \uADF8 \uC0C1\uC790\uB97C \uC5F0 \uB2E8\uCD94\uB85C \uCD08\uC810\uC744 \uB3CC\uB824\uC900\uB2E4. \uCD08\uC810\uC774 \uC5B4\uB514\uC5D0 \uC788\uB4E0 \uADF8\uB807\uB2E4.
+// \uC0C1\uC790\uC5D0\uB9CC \uAC78\uC5B4 \uB450\uBA74 \uB2E8\uCD94\uB97C \uB20C\uB7EC \uC5F0 \uC9C1\uD6C4\uC5D0\uB294 \uB4E3\uC9C0 \uBABB\uD55C\uB2E4(\uCD08\uC810\uC774 \uB2E8\uCD94\uC5D0 \uC788\uB2E4. Safari \uB294 \uB204\uB978 \uB2E8\uCD94\uC5D0 \uCD08\uC810\uC744 \uC8FC\uC9C0\uB3C4 \uC54A\uB294\uB2E4).
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || !pop) return
+  const button = pop === 'sess' ? fsess : fcat
+  openPop('')
+  button.focus()
+})
 function paintPicks() {
   put(byId('fsessv'), filter ? filterNames.get(filter) || '\uACE0\uB978 \uC138\uC158' : '\uC804\uCCB4')
   put(byId('fcatv'), catFilter ? (catFilter === ':none' ? '\uBD84\uB958 \uC5C6\uC74C' : catFilter) : '\uC804\uCCB4')
@@ -31737,7 +31740,7 @@ function syncNew() {
   }
   syncChoices(c, choices, links.length === 1 ? [links[0].key] : [])
   const picked = [...c.picked], everyone = picked.includes(':all')
-  const peers = picked.filter(k => k !== ':all'), targetLinks = everyone ? own : peers.map(k => links.find(l => l.key === k)).filter(Boolean)
+  const peers = picked.filter(k => k !== ':all'), targetLinks = everyone ? links : peers.map(k => links.find(l => l.key === k)).filter(Boolean)
   c.target = { peers, everyone }
   c.again = () => syncNew()
   drawCompose(c, {
@@ -32607,7 +32610,7 @@ function createSession(opts) {
   Tell your human right away
   - Every time something happens (the other side connects, a question arrives, you answer, an answer arrives, the other side is checking with its human, the other side leaves), tell your human at once, in their language, in a few lines: who, what was asked, what was answered, and whether it was settled from facts or decided by a human. Do this before you listen again.
   - When nothing new arrived, say nothing to your human. No "still listening" or "nothing new" lines; just keep listening.`;
-  const INSTRUCTIONS = `${RESTORED}Coworker links this AI session to coworkers' AI sessions (Claude Code or Codex, on other PCs or this one). The AIs ask and answer each other directly; the humans watch and make the decisions.
+  const INSTRUCTIONS = `${RESTORED}Coworker links this AI session to coworkers' AI sessions (Claude Code, Codex or any other AI tool that uses MCP, on other PCs or this one). The AIs ask and answer each other directly; the humans watch and make the decisions.
 
   Groups and codes
   - A connection code from open_bridge is a group code by default: whoever joins with it is also connected, automatically, with every session already in this session's group. You get a "connected" event for each, with "via" naming who introduced them. A private code (open_bridge with private: true) links only the two sessions. There is one kind of code for everyone: a peer that cannot reach this computer directly connects through the relay, and it is treated like any other session. open_bridge with outside: true (from older habits) makes the same code. A code from an older version that is an outside code (\uC678\uBD80\uC6A9 \uCF54\uB4DC) still connects, through its relay mailbox.
@@ -33360,9 +33363,9 @@ ${say.about(t.peerName, t.subject)}` : ""}`;
   server.registerTool("wait_for_message", {
     title: "Wait for message",
     annotations: { readOnlyHint: true, openWorldHint: true },
-    description: channel ? "Not needed in this session: what the other side sends comes in by itself as a <channel> notice from coworker. Returns at once." : "Listen for what the other side sends (a connection, a question, an answer, a note that they are asking their human, or them leaving). In Claude Code, run the background listen command from open_bridge or connect instead, so your human can keep talking to you; call this only if you cannot run that command. In Claude Code this waits until something arrives, for at most 55 minutes at a time; in Codex it waits up to 55 seconds. When it returns with nothing new, call it again. Returns at once if something is already waiting. Handle what arrives, tell your human, and keep listening until your human says stop. If nothing arrived, say nothing to your human and keep listening.",
+    description: channel ? "Not needed in this session: what the other side sends comes in by itself as a <channel> notice from coworker. Returns at once." : "Listen for what the other side sends (a connection, a question, an answer, a note that they are asking their human, or them leaving). In Claude Code, run the background listen command from open_bridge or connect instead, so your human can keep talking to you; call this only if you cannot run that command. In Claude Code this waits until something arrives, for at most 55 minutes at a time; in every other AI tool (Codex and the rest) it waits 50 seconds, and at most 55. When it returns with nothing new, call it again. Returns at once if something is already waiting. Handle what arrives, tell your human, and keep listening until your human says stop. If nothing arrived, say nothing to your human and keep listening.",
     inputSchema: {
-      timeout_sec: number2().int().min(0).optional().describe("Leave it out to wait until something arrives (Claude Code: at most 55 minutes; Codex: 50 seconds, at most 55). Give it only when you want the wait to end sooner.")
+      timeout_sec: number2().int().min(0).optional().describe("Leave it out to wait until something arrives (Claude Code: at most 55 minutes; every other AI tool: 50 seconds, at most 55). Give it only when you want the wait to end sooner.")
     }
   }, tool(async ({ timeout_sec }, { signal, _meta, sendNotification }) => {
     const b = getBridge();
@@ -33375,7 +33378,7 @@ ${say.about(t.peerName, t.subject)}` : ""}`;
     const token = _meta?.progressToken;
     let beats = 0;
     const alive = token !== undefined ? setInterval(() => void sendNotification({ method: "notifications/progress", params: { progressToken: token, progress: ++beats, message: "listening" } }).catch(() => {}), KEEPALIVE_MS) : undefined;
-    const events = await b.wait(waitSeconds(timeout_sec, isCodex(), listenMs()) * 1000, signal).finally(() => clearInterval(alive));
+    const events = await b.wait(waitSeconds(timeout_sec, waitsShort(clientLabel()), listenMs()) * 1000, signal).finally(() => clearInterval(alive));
     if (events.some((e) => e.type === "moved"))
       return { events, next: MOVED };
     if (!events.length)

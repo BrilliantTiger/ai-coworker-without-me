@@ -1632,12 +1632,14 @@ fclear.addEventListener('click', () => {
   openPop('')
   applyFilter(true)
 })
-for (const [box, button] of [[filters, fsess], [cats, fcat]])
-  box.addEventListener('keydown', e => {
-    if (e.key !== 'Escape') return
-    openPop('')
-    button.focus()
-  })
+// Esc 는 펼친 거르기 상자를 접고, 그 상자를 연 단추로 초점을 돌려준다. 초점이 어디에 있든 그렇다.
+// 상자에만 걸어 두면 단추를 눌러 연 직후에는 듣지 못한다(초점이 단추에 있다. Safari 는 누른 단추에 초점을 주지도 않는다).
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || !pop) return
+  const button = pop === 'sess' ? fsess : fcat
+  openPop('')
+  button.focus()
+})
 function paintPicks() {
   put(byId('fsessv'), filter ? filterNames.get(filter) || '고른 세션' : '전체')
   put(byId('fcatv'), catFilter ? (catFilter === ':none' ? '분류 없음' : catFilter) : '전체')
@@ -2618,7 +2620,7 @@ function syncNew() {
   }
   syncChoices(c, choices, links.length === 1 ? [links[0].key] : [])
   const picked = [...c.picked], everyone = picked.includes(':all')
-  const peers = picked.filter(k => k !== ':all'), targetLinks = everyone ? own : peers.map(k => links.find(l => l.key === k)).filter(Boolean)
+  const peers = picked.filter(k => k !== ':all'), targetLinks = everyone ? links : peers.map(k => links.find(l => l.key === k)).filter(Boolean)
   c.target = { peers, everyone }
   c.again = () => syncNew()
   drawCompose(c, {
