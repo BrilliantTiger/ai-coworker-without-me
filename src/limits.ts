@@ -1,6 +1,9 @@
 // 기다림에는 끝이 있다. AI 도구가 정한 시간 상한에 걸려 끊기기 전에, 이쪽이 먼저 「새 소식 없음」으로 끝내고 AI가 다시 건다.
 //
 // Codex 는 도구 호출을 60초까지만 기다린다. 그래서 wait_for_message 를 그 안에서 끝낸다.
+// MCP 를 쓰는 다른 AI 도구도 같다고 본다: 공식 MCP SDK 의 클라이언트는 응답 없는 호출을 60초에 끊는다(기본값).
+// 2026-12-09 에 Claude Code 도 Codex 도 아닌 MCP 클라이언트로 돌려 보니, 시간을 주지 않은 wait_for_message 가 65초 안에 돌아오지 않아 끊겼다.
+// 그래서 길게 기다리는 것은 Claude Code 뿐이고(진행 알림으로 호출을 살려 둔다), 그 밖의 도구는 모두 짧게 기다린다.
 //
 // Claude Code 는 사람이 터미널에서 직접 쓰는 세션이 아니면 백그라운드 명령을 시간으로 끊는다(2.1.327 에서 확인).
 // 명령에 timeout 을 주지 않으면 30분, 주어도 2시간까지다. 두 값은 Anthropic 이 서버 설정으로 바꿀 수 있다.
@@ -58,10 +61,15 @@ export function limitAfterCut(
 // 듣기 명령에 주라고 안내할 timeout(ms). 기다림보다 5분 넉넉하게, 적어도 1시간.
 export const listenTimeout = (limitMs: number) => Math.max(LISTEN_TIMEOUT_MS, Math.ceil((limitMs + 5 * 60_000) / 60_000) * 60_000)
 
+// 이 AI 도구가 wait_for_message 를 짧게 기다려야 하는지. Claude Code 가 아니면 모두 그렇다(Codex, 그 밖에 MCP 를 쓰는 도구).
+// app 은 세션이 MCP 클라이언트의 이름에서 알아낸 도구의 이름이다(session.ts 의 clientLabel).
+export const waitsShort = (app: string) => app !== 'Claude Code'
+
 // wait_for_message 한 번에 기다리는 시간(초).
-// Codex 는 55초까지. 그 밖에는 무언가 올 때까지 기다리되, 이 세션의 듣기가 끝나는 시간(길어도 55분)을 넘기지 않는다.
+// 짧게 기다리는 도구(short)는 시간을 주지 않으면 50초, 길어도 55초. 60초에 끊기기 전에 빈 결과로 끝나고 AI가 다시 부른다.
+// Claude Code 는 무언가 올 때까지 기다리되, 이 세션의 듣기가 끝나는 시간(길어도 55분)을 넘기지 않는다.
 // Claude Code 는 MCP 도구 호출에도 전체 시간 상한을 두기 때문이다. 빈 결과로 끝나면 AI는 사람에게 알리지 않고 다시 부른다.
-export function waitSeconds(requested: number | undefined, codex: boolean, limitMs: number = LISTEN_MS) {
-  if (codex) return Math.min(requested ?? 50, 55)
+export function waitSeconds(requested: number | undefined, short: boolean, limitMs: number = LISTEN_MS) {
+  if (short) return Math.min(requested ?? 50, 55)
   return Math.min(requested || Infinity, Math.min(limitMs, LISTEN_MS) / 1000)
 }

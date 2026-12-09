@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ElicitRequestSchema, type ElicitRequest, type ElicitResult } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
-import { limitAfterCut, listenLimit, listenTimeout, waitSeconds } from '../src/limits'
+import { limitAfterCut, listenLimit, listenTimeout, waitSeconds, waitsShort } from '../src/limits'
 import { readSaved, savedPath, stillRunning } from '../src/resume'
 
 // 실제 MCP 서버 두 개를 띄워, Claude Code 쪽과 Codex 쪽이 도구만으로 주고받는지 본다.
@@ -442,6 +442,15 @@ test('Claude Code waits until something arrives, for at most 55 minutes at a tim
   expect(waitSeconds(undefined, false, Infinity)).toBe(55 * 60)
   expect(waitSeconds(undefined, true)).toBe(50)
   expect(waitSeconds(300, true)).toBe(55)
+  expect(waitSeconds(20, true)).toBe(20)
+})
+
+test('only Claude Code waits long; Codex and every other AI tool that uses MCP wait 50 seconds, before a client gives up on the call at 60', () => {
+  expect(waitsShort('Claude Code')).toBe(false)
+  expect(waitsShort('Codex')).toBe(true)
+  // MCP 클라이언트가 알려 준 이름 그대로인 도구, 이름을 알리지 않은 도구
+  expect(waitsShort('some-other-ai')).toBe(true)
+  expect(waitsShort('AI')).toBe(true)
 })
 
 test('listening ends by itself only where Claude Code stops background commands at a time limit', () => {
