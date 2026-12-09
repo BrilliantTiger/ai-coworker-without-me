@@ -1,4 +1,4 @@
-// English copy. Same shape as ko.ts. Product facts follow README and docs/guide.ko.md (v0.18.1).
+// English copy. Same shape as ko.ts. Product facts follow README and docs/guide.ko.md (v0.18.2).
 // Keep the text inside the stage short: a terminal line must fit on a folded phone (382px).
 import { SITE } from '../config'
 import type { Dict } from './ko'
@@ -190,7 +190,7 @@ export const en: Dict = {
         '<b>Path</b> Change <code>me</code> to your user name. In PowerShell, <code>echo "$HOME\\.coworker\\coworker.js"</code> prints the path. In the settings, write each <code>\\</code> twice.',
         '<b>If bun is not found</b> Put the result of <code>(Get-Command bun).Source</code> in <code>command</code>.',
       ],
-      otherRun: 'Restart the AI tool and say <q>Open a coworker bridge.</q> The AI receives what the other side sends by calling the wait tool (<code>wait_for_message</code>). If your tool stops a tool call after about a minute, tell the AI once: <q>Wait 50 seconds at a time.</q>',
+      otherRun: 'Restart the AI tool and say <q>Open a coworker bridge.</q> The AI receives what the other side sends by calling the wait tool (<code>wait_for_message</code>). It waits 50 seconds at a time and calls again when nothing came.',
       otherHttp: `If your tool only takes an MCP server by address, run coworker as an app (“앱 설치” in <a href="${repo}/blob/main/INSTALL.md">INSTALL.md</a>, Korean) and add <code>http://127.0.0.1:7690/mcp</code>.`,
     },
     more: `Firewalls, connection problems and updates are covered in <a href="${repo}/blob/main/INSTALL.md">INSTALL.md</a> (Korean), for Mac and for Windows.`,

@@ -1,4 +1,4 @@
-// 한국어 문구. 값에는 HTML을 쓸 수 있다(코드, 링크, 따옴표). 제품 사실은 README와 docs/guide.ko.md(v0.18.1)에 맞춘다.
+// 한국어 문구. 값에는 HTML을 쓸 수 있다(코드, 링크, 따옴표). 제품 사실은 README와 docs/guide.ko.md(v0.18.2)에 맞춘다.
 // 무대 안의 글(stage)은 짧게 쓴다. 접은 휴대폰(382px)에서도 터미널 한 줄에 들어가야 한다.
 import { SITE } from '../config'
 
@@ -203,7 +203,7 @@ export const ko = {
         '<b>경로</b> <code>me</code>를 내 사용자 이름으로 바꿉니다. PowerShell에서 <code>echo "$HOME\\.coworker\\coworker.js"</code>를 치면 경로가 나옵니다. 설정에 넣을 때는 <code>\\</code>를 두 번씩 씁니다.',
         '<b>bun을 못 찾을 때</b> <code>(Get-Command bun).Source</code>의 결과를 <code>command</code>에 넣습니다.',
       ],
-      otherRun: 'AI를 새로 켜고 <q>coworker 브릿지 열어줘</q>라고 합니다. 상대가 보낸 글은 AI가 기다리기 도구(<code>wait_for_message</code>)를 불러 받습니다. 도구 호출을 1분쯤에서 끊는 AI라면 <q>50초씩 기다려</q>라고 한 번 말해 둡니다.',
+      otherRun: 'AI를 새로 켜고 <q>coworker 브릿지 열어줘</q>라고 합니다. 상대가 보낸 글은 AI가 기다리기 도구(<code>wait_for_message</code>)를 불러 받습니다. 한 번에 50초를 기다리고, 온 것이 없으면 다시 부릅니다.',
       otherHttp: `MCP 서버를 주소로만 등록하는 AI라면 coworker를 앱으로 띄우고(<a href="${repo}/blob/main/INSTALL.md">INSTALL.md</a>의 「앱 설치」) <code>http://127.0.0.1:7690/mcp</code>를 넣습니다.`,
     },
     more: `방화벽, 연결이 안 될 때, 새 판으로 올리기는 <a href="${repo}/blob/main/INSTALL.md">INSTALL.md</a>에 Mac · Windows 따로 적었습니다.`,

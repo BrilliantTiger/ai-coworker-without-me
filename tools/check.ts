@@ -5,7 +5,7 @@
 //   bun tools/check.ts --webkit     WebKit(Safari의 엔진)으로 크기별 검사만 돌린다
 // 브라우저는 처음 한 번 받는다: bunx playwright-core install chromium (WebKit은 webkit)
 // 실패한 것만 한 줄씩 찍고, 끝에 통과와 실패의 수를 찍는다. VERBOSE=1이면 통과한 것도 찍는다.
-// ONLY=sizes|buttons|look|fallbacks|tilt|frames 이면 그 묶음만 돌린다(고치는 동안 쓴다. 끝낼 때는 전부 돌린다).
+// ONLY=sizes|buttons|sweep|look|fallbacks|tilt|frames 이면 그 묶음만 돌린다(고치는 동안 쓴다. 끝낼 때는 전부 돌린다).
 import { chromium, webkit, type Browser, type BrowserContextOptions, type Page } from 'playwright-core'
 
 const args = process.argv.slice(2)
@@ -312,6 +312,68 @@ async function buttons(browser: Browser) {
   const y1 = await flow.page.evaluate(() => ({ y: scrollY, id: document.querySelector('.cap.is-active')?.id, shown: [...document.querySelectorAll<HTMLElement>('.cap')].filter(cap => getComputedStyle(cap).display !== 'none').length }))
   check('붙지 않는 방식: 단추가 제자리에서 장면을 바꿈', y1.id === 'cap-2' && Math.abs(y1.y - y0) < 4 && y1.shown === 1, JSON.stringify({ y0, ...y1 }))
   await flow.close()
+}
+
+// ── 2-0. 단추 전수: 페이지의 누를 수 있는 것을 하나도 빼지 않고 한 번씩 누른다 ──
+// 단추와 페이지 안의 링크는 눌러서 오류가 없는지 보고, 밖으로 나가는 링크는 누르지 않고 주소가 살아 있는지 본다.
+async function sweep(browser: Browser) {
+  for (const lang of ['', 'en/'])
+    for (const [w, h] of [[1440, 900], [390, 844]] as const) {
+      const tag = `[${lang ? 'en' : 'ko'} ${w}x${h}]`
+      const { page, errors, close } = await open(browser, lang, w, h)
+      await wait(page, 600)
+      // 접힌 것(설치의 탭마다 다른 목록, 접힌 메뉴)까지 보려고 한 바퀴 돌 때마다 다시 센다
+      const pressed = new Set<string>()
+      let crashed = 0
+      for (let round = 0; round < 6; round++) {
+        const labels = await page.evaluate(() => {
+          const name = (el: Element) => (el.getAttribute('aria-label') || el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 28)
+          return [...document.querySelectorAll<HTMLElement>('button, summary, a[href^="#"]')]
+            .filter(el => el.checkVisibility() && !(el as HTMLButtonElement).disabled && !el.closest('[inert]'))
+            .map((el, index) => {
+              const key = `${el.tagName}:${el.id || ''}:${el.getAttribute('data-copy') || el.getAttribute('data-tab') || el.getAttribute('data-tool-pick') || el.getAttribute('data-os-pick') || el.getAttribute('href') || ''}:${name(el)}`
+              el.dataset.sweep = String(index)
+              return [String(index), key] as const
+            })
+        })
+        const fresh = labels.filter(([, key]) => !pressed.has(key))
+        if (!fresh.length) break
+        for (const [index, key] of fresh) {
+          pressed.add(key)
+          const target = page.locator(`[data-sweep="${index}"]`).first()
+          if (!(await target.count()) || !(await target.isVisible().catch(() => false))) continue
+          const before = errors.length
+          await target.click({ timeout: 2500 }).catch(() => {})
+          await wait(page, 120)
+          // 데모를 살렸으면 다시 미리보기로 돌린다(살아 있는 동안에는 밖을 누르면 꺼진다)
+          await page.keyboard.press('Escape').catch(() => {})
+          if (errors.length > before) {
+            crashed++
+            check(`${tag} 단추 전수: 「${key.split(':').pop()}」를 눌러도 오류 없음`, false, errors.slice(before).join(' | '))
+          }
+        }
+      }
+      // 25개보다 적으면 단추를 찾지 못한 것이다(지금은 넓은 화면 40개쯤, 휴대폰 36개쯤이다)
+      check(`${tag} 단추 전수: 누를 수 있는 것 ${pressed.size}개를 모두 눌러도 페이지 오류 없음`, crashed === 0 && pressed.size >= 25, `${pressed.size}개, 오류 ${crashed}`)
+      const sw = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: innerWidth }))
+      check(`${tag} 단추 전수: 다 누른 뒤에도 가로 넘침 없음`, sw.sw <= sw.iw, `${sw.sw} > ${sw.iw}`)
+      // 밖으로 나가는 링크와 다른 페이지로 가는 링크
+      const links = await page.evaluate(() => [...new Set([...document.querySelectorAll<HTMLAnchorElement>('a[href]')].map(a => a.href).filter(href => !href.includes('#') || !href.startsWith(location.origin + location.pathname)))])
+      const dead: string[] = []
+      for (const href of links) {
+        if (!/^https?:/.test(href)) {
+          dead.push(href)
+          continue
+        }
+        // 같은 사이트의 페이지는 실제로 받아 본다. 다른 사이트는 주소의 꼴만 본다(이 검사가 남의 서버를 두드리지 않게).
+        if (href.startsWith(new URL(page.url()).origin)) {
+          const status = await page.request.get(href).then(response => response.status(), () => 0)
+          if (status !== 200) dead.push(`${status} ${href}`)
+        }
+      }
+      check(`${tag} 링크 ${links.length}개: 꼴이 바르고, 이 사이트 안의 것은 열림`, dead.length === 0 && links.length >= 8, dead.join(' | ') || String(links.length))
+      await close()
+    }
 }
 
 // ── 2-1. 모습과 말: 제품의 것인지(회사의 색 · 줄무늬가 아닌지), Claude Code와 Codex만 된다고 말하지 않는지 ──
@@ -760,6 +822,8 @@ console.log(`${useWebkit ? 'WebKit' : 'Chromium'} ${browser.version()} · ${base
 const only = process.env.ONLY
 const run = (name: string) => !only || only === name
 if (run('sizes')) await sizes(browser)
+// 단추 전수는 두 엔진에서 다 돈다(Safari는 누른 단추에 초점을 주지 않아서, 단추의 동작이 Chromium과 다를 수 있다)
+if (run('sweep')) await sweep(browser)
 if (!useWebkit) {
   if (run('buttons')) await buttons(browser)
   if (run('look')) await look(browser)

@@ -4,7 +4,7 @@ export const SITE = {
   path: '/ai-coworker-without-me/',
   repo: 'https://github.com/BrilliantTiger/ai-coworker-without-me',
   company: 'https://brillianttigercorp.com/',
-  version: '0.18.1',
+  version: '0.18.2',
   /** GA4 측정 ID(G-XXXXXXXXXX). 비어 있으면 방문 통계를 붙이지 않는다. */
   gaId: 'G-BKLRZLRDGW',
 }

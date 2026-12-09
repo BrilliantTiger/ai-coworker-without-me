@@ -35,7 +35,7 @@ https://brillianttigercorp.com/ai-coworker-without-me/ (한국어)와 `/en/`(영
 3. `bun build.ts`
 4. 형 검사: `bunx -p typescript tsc --noEmit --strict --target es2022 --module esnext --moduleResolution bundler --lib es2022,dom,dom.iterable --skipLibCheck --noUnusedLocals src/app.ts src/page.ts src/stage/index.ts src/i18n/en.ts`
 5. 로컬에서 본다: `python3 -m http.server 8787 --bind 127.0.0.1` 뒤 http://127.0.0.1:8787/ (그 포트를 다른 것이 쓰고 있으면 다른 번호로 띄우고, 아래 도구에 그 주소를 준다)
-6. 검사한다(미리보기가 떠 있어야 한다): `bun tools/check.ts`. 머리 없는 Chromium으로 화면 크기 17가지 × 두 언어, 단추, 모습과 말(제품의 색인지, 회사의 줄무늬가 없는지, Claude Code와 Codex만 된다고 하지 않는지), 스크립트 없음, 동작 줄이기, 기울기, 프레임 시간을 본다. `ONLY=tilt`처럼 묶음 하나만 돌릴 수도 있다. 실패한 것만 한 줄씩 찍고 끝에 수를 찍는다. `bun tools/check.ts --webkit`은 WebKit(Safari의 엔진)으로 크기별 검사만 돈다. 주소를 주면 올라간 사이트를 본다. 브라우저는 처음 한 번 받는다: `bunx playwright-core install chromium webkit`.
+6. 검사한다(미리보기가 떠 있어야 한다): `bun tools/check.ts`. 머리 없는 Chromium으로 화면 크기 17가지 × 두 언어, 단추, 단추 전수(`sweep`: 누를 수 있는 것을 하나도 빼지 않고 한 번씩 눌러 페이지 오류와 가로 넘침이 없는지, 링크가 열리는지), 모습과 말(제품의 색인지, 회사의 줄무늬가 없는지, Claude Code와 Codex만 된다고 하지 않는지), 스크립트 없음, 동작 줄이기, 기울기, 프레임 시간을 본다. `ONLY=tilt`처럼 묶음 하나만 돌릴 수도 있다. 실패한 것만 한 줄씩 찍고 끝에 수를 찍는다. `bun tools/check.ts --webkit`은 WebKit(Safari의 엔진)으로 크기별 검사와 단추 전수만 돈다. 주소를 주면 올라간 사이트를 본다. 브라우저는 처음 한 번 받는다: `bunx playwright-core install chromium webkit`.
 7. 눈으로 본다: `bun tools/shots.ts <나갈 폴더>`가 장면들을 찍어 모음 그림 여덟 장을 만든다(마지막 것은 기기를 기울인 채 찍은 것이다). `bun tools/measure.ts`는 크기마다 첫 화면의 치수(무대, 창, 탭 줄의 자리)를 찍는다.
 8. 소스와 나온 파일(`index.html`, `en/index.html`, `assets/app-*`, `assets/stage-*`, `demo/embed.html`, `demo/embed-light.html`)을 함께 커밋한다.
 
