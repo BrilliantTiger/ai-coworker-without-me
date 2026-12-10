@@ -47,6 +47,9 @@ async function noMessage(b: Bridge, text: string) {
 function withoutRooms(x: Bridge) {
   const strip = (p: any) => (p && Array.isArray(p.can) ? { ...p, can: p.can.filter((c: string) => c !== 'rooms') } : p)
   const o = x as any
+  // 인사와 답에 싣는 능력 목록은 모두 canFor 에서 나온다. 거기서 빼야 어느 길로 인사해도 옛 판으로 보인다.
+  const canFor = o.canFor.bind(x)
+  o.canFor = (peer: unknown) => canFor(peer).filter((c: string) => c !== 'rooms')
   const process = o.process.bind(x)
   o.process = (peer: unknown, payload: any) => strip(process(peer, payload))
   const welcomeBack = o.welcomeBack.bind(x)
