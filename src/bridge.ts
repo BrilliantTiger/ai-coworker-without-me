@@ -116,6 +116,8 @@ export type Peer = {
   viaKey?: string
   // 마지막으로 닿은 길이 직접 주소가 아니라 그룹 세션 중계일 때 그 세션의 키.
   lastVia?: string
+  // 이 그룹 동료가 발급해 공유한 고정 접근키 이름표 목록(비밀값·토큰 제외).
+  groupKeys?: GroupKeyNote[]
 }
 
 // 상대 쪽 사람이 브릿지를 닫아 끝난 연결. 연결을 끝내는 것은 사람뿐이라서, 끝난 것은 이것만 남는다.
@@ -166,12 +168,21 @@ const BATCH_BYTES = 600 * 1024
 // refusals: 보낸 것을 상대가 받지 않으면 그 까닭(refused)을 알아듣는다.
 // group: 이미 이어진 상대가 「그룹에 넣었다」고 알리면 받아들인다(0.15 이상 판).
 // peer_relay: 같은 그룹의 두 세션이 바로 닿지 못할 때 봉인된 봉투를 대신 건네준다(0.19.0 이상).
-const CAN = ['files', 'refusals', 'group', 'needs_human', 'fixed', 'peer_relay']
+// group_keys: 그룹 동료가 발급한 고정 접근키의 이름표만 그룹 안에서 공유한다.
+const CAN = ['files', 'refusals', 'group', 'needs_human', 'fixed', 'peer_relay', 'group_keys']
 
 // 고정 접근키(2026-12-07, 사람이 정함: 「특정 그룹에 들어오는 특정 사람이 세션이 바뀌어도 바로 접근 가능하게 고정 키」).
 // 시간 제한 없이 여러 번 쓴다. 처음 쓴 PC의 신원 키(pc)에 묶여서, 그 뒤로는 그 PC의 세션만 들어온다.
 // name: 받을 사람(사람이 적은 이름표, 또는 고정 허용한 세션의 이름).
 export type Grant = { id: string; name: string; token: string; pc?: string; made: string }
+// 그룹 동료에게 공유하는 고정 접근키 이름표. 토큰·검증값·원본 코드는 절대 넣지 않는다.
+export type GroupKeyNote = {
+  id: string
+  name: string
+  bound: boolean
+  made: string
+  sessions: string[]
+}
 // 고정 접근키 하나로 한꺼번에 이어 둘 수 있는 세션의 수(한 PC에서 Claude Code 와 Codex 를 함께 켜는 것처럼).
 const MAX_FIXED_SESSIONS = 5
 const isGrant = (g: unknown): g is Grant => {
@@ -364,6 +375,15 @@ export type BridgeEvent =
   | { type: 'grouped'; peer: string; by: 'you' | 'them'; with: string[]; at: string }
   // 이어진 세션이 이 PC에 고정 접근키를 주었다. 새 세션에서도 코드 없이 그 브릿지에 들어갈 수 있다(connect 의 saved).
   | { type: 'fixed_key'; peer: string; at: string }
+  // 그룹 동료가 자기 브릿지의 고정 접근키를 만들거나, 처음 묶었거나, 거뒀다.
+  | {
+      type: 'group_fixed_key'
+      action: 'added' | 'revoked' | 'bound'
+      key: { id: string; name: string; bound: boolean; sessions: string[] }
+      by: string
+      by_id: string
+      at: string
+    }
   // 상대의 AI 세션이 닫혀 있다(연결은 그대로다). 그 PC의 지킴이가 글을 받아 두고, 세션이 다시 열리면 그쪽 AI가 읽는다.
   | { type: 'peer_session_closed'; peer: string; since: string; at: string }
   | { type: 'undelivered'; to: string; thread?: string; reason: string; at: string }
@@ -536,12 +556,14 @@ type Payload =
   // pc: 보내는 쪽 PC의 신원 키와 서명(0.18.0 이상). 받는 쪽 키와 보내는 쪽 브릿지 키를 함께 서명한다.
   // private: 연결하는 쪽이 1:1(개인용) 연결을 청한다(0.19.0 이상). 그룹 코드나 고정 키여도 그룹에 넣지 않고 둘만 잇는다.
   | { type: 'hello'; token?: string; name: string; addrs: string[]; port: number; back?: boolean; rejoin?: string; about?: About; can?: string[]; away?: string; pc?: PcProof; private?: boolean }
-  | { type: 'hello_ack'; name: string; members?: Member[]; private?: boolean; rejoin?: string; about?: About; can?: string[]; away?: string; pc?: PcProof; addrs?: string[]; port?: number }
+  | { type: 'hello_ack'; name: string; members?: Member[]; groupKeys?: GroupKeyNote[]; private?: boolean; rejoin?: string; about?: About; can?: string[]; away?: string; pc?: PcProof; addrs?: string[]; port?: number }
   // 같은 그룹의 두 세션이 바로 닿지 못할 때(둘 다 공유기 뒤이고 자기 중계 우편함도 없을 때), 둘을 아는 그룹 세션이 봉인된 봉투를 그대로 건네준다.
   | { type: 'peer_req'; id: string; from: string; to: string; body: string }
   | { type: 'peer_res'; id: string; to: string; status: number; body: string }
   // 이쪽 사람이 상대에게 「고정 허용」을 했다. 상대 PC가 이 고정 접근키를 받아 둔다.
   | { type: 'fixed_grant'; code: string }
+  // 그룹 동료에게 이 브릿지의 고정 접근키 이름표 목록을 알린다(토큰·검증값 제외).
+  | { type: 'group_keys'; keys: GroupKeyNote[] }
   | { type: 'introduce'; member: Member }
   // 보내는 쪽이 받는 쪽을 자기 그룹에 넣었다. 받는 쪽은 보내는 쪽의 개인용 표시를 풀고, members 와 서로 잇는다.
   // can 에 group 이 있는 상대에게만 보낸다. 옛 판은 이것을 모르기 때문이다.
@@ -737,6 +759,32 @@ const memberOf = (p: Peer): Member => ({ key: p.key, name: p.name, addrs: p.addr
 // 상대가 알려 준 이름과 주소. 이름은 화면과 AI에게 그대로 가므로 길이를 자르고, 주소는 몇 개까지만 받는다.
 const MAX_NAME = 200
 const MAX_ADDRS = 32
+const MAX_GROUP_KEYS = 100
+const MAX_KEY_SESSIONS = MAX_FIXED_SESSIONS * 2
+// 상대가 보낸 그룹 고정 접근키 이름표를 검사하고 필요한 다섯 항목만 남긴다.
+// 배열이 아니면 undefined 를 돌려줘(예전 판의 빈 항목 등) 기존 목록을 지우지 않는다.
+export function cleanGroupKeys(raw: unknown): GroupKeyNote[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const out: GroupKeyNote[] = []
+  const seen = new Set<string>()
+  for (const item of raw.slice(0, MAX_GROUP_KEYS)) {
+    if (!item || typeof item !== 'object') continue
+    const v = item as Record<string, unknown>
+    if (typeof v.id !== 'string' || typeof v.name !== 'string' || typeof v.bound !== 'boolean' || typeof v.made !== 'string' || !Array.isArray(v.sessions)) continue
+    const id = v.id.replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 64)
+    const name = v.name.replace(/\s+/g, ' ').trim().slice(0, 80)
+    const made = v.made.trim().slice(0, 40)
+    if (!id || !name || !made || seen.has(id)) continue
+    const sessions = v.sessions
+      .filter((s): s is string => typeof s === 'string')
+      .map(s => s.replace(/\s+/g, ' ').trim().slice(0, MAX_NAME + 16))
+      .filter(Boolean)
+      .slice(0, MAX_KEY_SESSIONS)
+    seen.add(id)
+    out.push({ id, name, bound: v.bound, made, sessions })
+  }
+  return out
+}
 const isHelloFields = (p: { name?: unknown; addrs?: unknown; port?: unknown }) =>
   typeof p.name === 'string' &&
   Array.isArray(p.addrs) &&
@@ -805,6 +853,7 @@ const savedPeer = (p: Peer) => ({
   pc: p.pc,
   grant: p.grant,
   viaKey: p.viaKey,
+  groupKeys: p.groupKeys?.length ? p.groupKeys : undefined,
   lastSeen: p.lastSeen,
   token: p.token,
   given: p.given,
@@ -940,7 +989,9 @@ export class Bridge {
       keys: { publicKey: fromB64(saved.publicKey), secretKey: fromB64(saved.secretKey) },
     })
     b.about = cleanAbout(saved.about)
-    for (const p of saved.peers)
+    for (const p of saved.peers) {
+      const isPrivate = p.private || p.outside || undefined
+      const groupKeys = isPrivate ? undefined : cleanGroupKeys((p as { groupKeys?: unknown }).groupKeys)
       b.peers.set(p.key, {
         key: p.key,
         name: p.name,
@@ -950,7 +1001,7 @@ export class Bridge {
         // 이쪽이 만든 코드로 들어온 세션에는 주소가 없다. 그 세션이 이쪽 우편함에 와서 가져간다.
         addrs: p.outside && !p.host ? [] : p.addrs,
         port: p.port,
-        private: p.private || p.outside || undefined,
+        private: isPrivate,
         outside: p.outside || undefined,
         host: (p.outside && p.host) || undefined,
         directFailed: p.outside && !p.host ? true : undefined,
@@ -961,7 +1012,9 @@ export class Bridge {
         pc: typeof p.pc === 'string' ? p.pc : undefined,
         grant: typeof p.grant === 'string' ? p.grant : undefined,
         viaKey: typeof p.viaKey === 'string' ? p.viaKey : undefined,
+        groupKeys: groupKeys?.length ? groupKeys : undefined,
       })
+    }
     for (const t of saved.threads) if (t && isThreadId(t.id)) b.threads.set(t.id, t)
     // 글로만 답이 필요 없다고 적은 알림을 알아보기 전(0.10 이하)에 저장한 대화도 알림으로 표시한다.
     for (const t of b.threads.values()) for (const m of t.messages ?? []) if (m.kind === 'question' && !m.noAnswer && saysNoAnswer(m.text)) m.noAnswer = true
@@ -1212,6 +1265,7 @@ export class Bridge {
     this.log.write('fixed_key_made', { fixed: grant.id, for: grant.name })
     this.dirty()
     this.changed()
+    this.shareGroupKeys()
     return { id: grant.id, code: this.fixedCodeOf(grant) }
   }
 
@@ -1233,6 +1287,7 @@ export class Bridge {
     peer.grant ??= grant.id
     this.dirty()
     this.changed()
+    this.shareGroupKeys()
     const code = this.fixedCodeOf(grant)
     let sent = false
     if (peer.can?.includes('fixed')) {
@@ -1259,6 +1314,7 @@ export class Bridge {
     }
     this.dirty()
     this.changed()
+    this.shareGroupKeys()
     return { name: grant.name, ended }
   }
 
@@ -1271,6 +1327,77 @@ export class Bridge {
       made: g.made,
       sessions: [...this.peers.values()].filter(p => p.grant === g.id).map(p => labelOf(p)),
     }))
+  }
+
+  // 그룹 동료에게 공유할 이 브릿지의 고정 접근키 이름표(비밀값 제외).
+  ownGroupKeys(): GroupKeyNote[] {
+    return this.fixedKeys().map(k => ({
+      id: k.id,
+      name: k.name,
+      bound: k.bound_to_a_computer,
+      made: k.made,
+      sessions: k.sessions,
+    }))
+  }
+
+  // 그룹 동료들이 발급한 고정 접근키 목록.
+  groupFixedKeys(): { id: string; name: string; bound: boolean; made: string; sessions: string[]; issuedBy: string; issuedById: string }[] {
+    return this.groupPeers().flatMap(peer =>
+      (peer.groupKeys ?? []).map(k => ({
+        id: k.id,
+        name: k.name,
+        bound: k.bound,
+        made: k.made,
+        sessions: [...k.sessions],
+        issuedBy: peer.name,
+        issuedById: peerId(peer.key),
+      })),
+    )
+  }
+
+  // 그룹 동료가 보낸 고정 접근키 이름표 목록을 반영하고, 추가·묶임·거둠을 알린다.
+  private applyGroupKeys(peer: Peer, raw: unknown) {
+    if (peer.private || peer.outside) return
+    const keys = cleanGroupKeys(raw)
+    if (!keys) return
+    const prev = peer.groupKeys ?? []
+    if (JSON.stringify(prev) === JSON.stringify(keys)) return
+    const prevById = new Map(prev.map(k => [k.id, k]))
+    const nextById = new Map(keys.map(k => [k.id, k]))
+    peer.groupKeys = keys.length ? keys : undefined
+    const events: BridgeEvent[] = []
+    const by = peer.name
+    const by_id = peerId(peer.key)
+    const at = now()
+    for (const k of keys) {
+      const old = prevById.get(k.id)
+      if (!old) {
+        events.push({ type: 'group_fixed_key', action: 'added', key: { id: k.id, name: k.name, bound: k.bound, sessions: k.sessions }, by, by_id, at })
+      } else if (!old.bound && k.bound) {
+        events.push({ type: 'group_fixed_key', action: 'bound', key: { id: k.id, name: k.name, bound: k.bound, sessions: k.sessions }, by, by_id, at })
+      }
+    }
+    for (const old of prev) {
+      if (!nextById.has(old.id)) {
+        events.push({ type: 'group_fixed_key', action: 'revoked', key: { id: old.id, name: old.name, bound: old.bound, sessions: [] }, by, by_id, at })
+      }
+    }
+    if (events.length) {
+      for (const e of events) this.emit(e)
+    } else {
+      this.changed()
+    }
+  }
+
+  // 이 브릿지의 고정 접근키 이름표 목록을 그룹 동료에게 보낸다.
+  private shareGroupKeys(targets?: Peer[]) {
+    if (!this.server) return
+    const keys = this.ownGroupKeys()
+    for (const p of targets ?? this.groupPeers()) {
+      if (p.private || p.outside) continue
+      if (p.can && p.can.length > 0 && !p.can.includes('group_keys')) continue
+      void this.sendOrQueue(p, { type: 'group_keys', keys }).catch(() => {})
+    }
   }
 
   // 고정 허용을 할 수 있는 세션인지: 신원 서명을 보낸 세션(0.18.0 이상)이고, 그 PC에 아직 고정 키가 없다.
@@ -1329,7 +1456,7 @@ export class Bridge {
     for (const old of [...this.peers.values()]) {
       if (old.grant !== grant.id || old.pc !== newcomer.pc || old.name !== newcomer.name || old.key === newcomer.key) continue
       if (!this.down.has(old.key) || old.away) continue
-      this.dropPeer(old, 'a new session from the same computer came in with the same fixed access key')
+      this.dropPeer(old, 'a new session from the same computer came in with the same fixed access key', true)
     }
   }
 
@@ -1451,7 +1578,11 @@ export class Bridge {
     this.addPeer(peer, { how: code.fixed ? 'fixed key' : 'code' })
     // 고정 접근키로 들어갔으면 이 PC에 받아 둔다. 새 세션에서도 코드 없이 다시 들어간다.
     if (code.fixed) keepKey(this.opts.home, { key: peer.key, name: peer.name, code: codeText.trim() })
-    if (!peer.private) for (const m of Array.isArray(reply.members) ? reply.members : []) this.invite(m, peer.name, peer.key)
+    const added = this.peers.get(peer.key) ?? peer
+    if (!added.private) {
+      this.takeGroupAck(added, reply)
+      if (this.grants.size > 0) this.shareGroupKeys([added])
+    }
     return peer
   }
 
@@ -2305,7 +2436,19 @@ export class Bridge {
       added.away = awayOf(payload.away)
       if (added.away) this.log.write('peer_session_closed', { id: peerId(from), peer: added.name, since: added.away, what: 'their AI session is closed; their PC keeps what arrives until it starts again' })
       this.addPeer(added, { emit: true, via: invited ? invite!.by : undefined, again, how: invited ? 'introduced' : fixed ? 'fixed key' : again ? 'came back with its token' : 'code' })
-      return answer({ type: 'hello_ack', name: this.name, members: members.map(memberOf), private: isPrivate || undefined, rejoin, about: this.about, can: this.canFor(added), away: this.awaySince, ...this.ackExtra(added.key) })
+      if (fixed && !isPrivate) this.shareGroupKeys(members)
+      return answer({
+        type: 'hello_ack',
+        name: this.name,
+        members: members.map(memberOf),
+        ...(!isPrivate ? { groupKeys: this.ownGroupKeys() } : {}),
+        private: isPrivate || undefined,
+        rejoin,
+        about: this.about,
+        can: this.canFor(added),
+        away: this.awaySince,
+        ...this.ackExtra(added.key),
+      })
     }
 
     if (peer.outside && !relayed) return forbidden
@@ -2394,6 +2537,8 @@ export class Bridge {
   // 이미 이어진 상대가 다시 인사했다. 다시 켜졌거나 잠에서 깨어 주소나 포트가 바뀌었을 수 있으니 새로 받는다.
   // 상대가 다시 켜져 돌아온 것이면(back) 사람에게 알릴 수 있게 소식을 남긴다. 밀려 있던 것은 바로 다시 보낸다.
   private welcomeBack(peer: Peer, hello: Extract<Payload, { type: 'hello' }>, seenAt: string | undefined, relayed: boolean): Payload {
+    const wasDown = this.down.has(peer.key) || !!peer.directFailed || !!peer.lastError
+    let moved = false
     // 외부용 코드로 이어진 상대의 주소는 인사로 바꾸지 않는다. 들어온 세션에는 주소를 두지 않고, 코드를 만든 쪽은 코드의 우편함을 그대로 쓴다.
     if (peer.outside) this.logEvery(`h:${peer.key}`, 'hello_in', { id: peerId(peer.key), peer: peer.name, back: hello.back || undefined, from: 'relay' })
     else if (isHelloFields(hello)) {
@@ -2401,16 +2546,18 @@ export class Bridge {
       const given = remote ? hello.addrs.filter(a => !isLoopback(a)) : hello.addrs
       const addrs = [...new Set([...(seenAt ? [seenAt] : []), ...given])].slice(0, MAX_ADDRS)
       const port = hello.port
-      const moved = addrs.join() !== peer.addrs.join() || port !== peer.port
+      moved = addrs.join() !== peer.addrs.join() || port !== peer.port
       this.log.write('hello_in', { id: peerId(peer.key), peer: peer.name, back: hello.back || undefined, from: seenAt ?? (relayed ? 'relay' : undefined), moved: moved || undefined, addrs: moved ? addrs : undefined, port: moved ? port : undefined })
       peer.addrs = addrs
       peer.port = port
       peer.lastAddr = undefined
       peer.directFailed = false
-      // 주소나 포트가 바뀐 그룹 동료는 다른 그룹 동료에게도 다시 소개해, 소개 대기 중이거나 끊긴 연결이 새 주소(예: 중계 우편함)를 바로 알게 한다.
-      if (moved && !peer.private)
-        for (const m of this.groupPeers().filter(p => p.key !== peer.key))
-          void this.sendOrQueue(m, { type: 'introduce', member: memberOf(peer) }).catch(() => {})
+    }
+    // 다시 연결됐거나 주소가 바뀐 그룹 동료는 다른 그룹 동료에게도 대칭으로 다시 소개해 서로 인사를 받아들이게 한다.
+    const aboutOnly = !moved && !hello.back && !isToken(hello.token) && !wasDown && JSON.stringify(cleanAbout(hello.about)) !== JSON.stringify(peer.about)
+    if (!peer.private && !peer.outside && !aboutOnly) {
+      for (const m of this.groupPeers().filter(p => p.key !== peer.key))
+        void this.sendOrQueue(m, { type: 'introduce', member: memberOf(peer) }).catch(() => {})
     }
     // 상대가 건넨 토큰은 늘 새것으로 바꿔 둔다. 이쪽을 잊은 상대에게 다시 들어갈 때 그것을 든다.
     if (isToken(hello.rejoin)) peer.token = hello.rejoin
@@ -2428,7 +2575,21 @@ export class Bridge {
     void this.flush()
     this.learn(peer, hello.about, hello.can)
     if (peer.joining) setTimeout(() => void this.tryJoin(peer), 0)
-    return { type: 'hello_ack', name: this.name, rejoin: this.rejoinFor(peer), about: this.about, can: this.canFor(peer), away: this.awaySince, ...this.ackExtra(peer.key) }
+    return {
+      type: 'hello_ack',
+      name: this.name,
+      ...(!peer.private
+        ? {
+            members: this.groupPeers().filter(p => p.key !== peer.key).map(memberOf),
+            groupKeys: this.ownGroupKeys(),
+          }
+        : {}),
+      rejoin: this.rejoinFor(peer),
+      about: this.about,
+      can: this.canFor(peer),
+      away: this.awaySince,
+      ...this.ackExtra(peer.key),
+    }
   }
 
   // 상대가 인사나 답에 실어 보낸 것으로, 그쪽 AI 세션이 닫혀 있는지(지킴이만 받고 있는지) 안다. 바뀔 때만 AI에게 알린다.
@@ -2466,28 +2627,49 @@ export class Bridge {
       case 'bye':
         this.dropPeer(peer)
         return { type: 'ok' }
-      case 'hello':
+      case 'hello': {
         if (!isHelloFields(payload)) return null
+        const wasDown = this.down.has(peer.key) || !!peer.directFailed || !!peer.lastError
+        let moved = false
         if (!peer.outside) {
-          const moved = payload.addrs.join() !== peer.addrs.join() || payload.port !== peer.port
+          moved = payload.addrs.join() !== peer.addrs.join() || payload.port !== peer.port
           peer.addrs = payload.addrs
           peer.port = payload.port
           if (moved) {
             peer.lastAddr = undefined
             peer.directFailed = false
-            if (!peer.private)
-              for (const m of this.groupPeers().filter(p => p.key !== peer.key))
-                void this.sendOrQueue(m, { type: 'introduce', member: memberOf(peer) }).catch(() => {})
           }
+        }
+        const aboutOnly = !moved && !payload.back && !isToken(payload.token) && !wasDown && JSON.stringify(cleanAbout(payload.about)) !== JSON.stringify(peer.about)
+        if (!peer.private && !peer.outside && !aboutOnly) {
+          for (const m of this.groupPeers().filter(p => p.key !== peer.key))
+            void this.sendOrQueue(m, { type: 'introduce', member: memberOf(peer) }).catch(() => {})
         }
         if (isToken(payload.rejoin)) peer.token = payload.rejoin
         this.learn(peer, payload.about, payload.can)
         this.noteAway(peer, payload.away)
         this.notePc(peer, payload.pc)
-        return { type: 'hello_ack', name: this.name, about: this.about, can: this.canFor(peer), away: this.awaySince, ...this.ackExtra(peer.key) }
+        return {
+          type: 'hello_ack',
+          name: this.name,
+          ...(!peer.private
+            ? {
+                members: this.groupPeers().filter(p => p.key !== peer.key).map(memberOf),
+                groupKeys: this.ownGroupKeys(),
+              }
+            : {}),
+          about: this.about,
+          can: this.canFor(peer),
+          away: this.awaySince,
+          ...this.ackExtra(peer.key),
+        }
+      }
       case 'introduce':
         // 개인용·외부용 코드로 이어진 상대가 소개하는 세션은 받지 않는다.
         if (!peer.private) this.invite(payload.member, peer.name, peer.key)
+        return { type: 'ok' }
+      case 'group_keys':
+        this.applyGroupKeys(peer, payload.keys)
         return { type: 'ok' }
       case 'group':
         if (!Array.isArray(payload.members)) return null
@@ -2579,6 +2761,7 @@ export class Bridge {
     peer.joining = undefined
     peer.private = undefined
     this.markGroup(peer)
+    this.shareGroupKeys([peer])
     // 이쪽 그룹의 다른 세션들에 소개한다. 받는 쪽은 옛 판이어도 소개를 받는다. 상대도 그 세션들을 소개받아 양쪽이 서로 기다린다.
     for (const m of members) void this.sendOrQueue(m, { type: 'introduce', member: memberOf(peer) }).catch(() => {})
     this.log.write('group_joined', { id: peerId(peer.key), peer: peer.name, introduced_to: members.map(m => m.name) })
@@ -2605,7 +2788,10 @@ export class Bridge {
       this.log.write('group_joined_by', { id: peerId(peer.key), peer: peer.name, members: members.filter(isMember).map(m => m.name).slice(0, 50) })
     }
     for (const m of members.slice(0, 200)) this.invite(m, peer.name, peer.key)
-    if (was) this.emit({ type: 'grouped', peer: peer.name, by: 'them', with: members.filter(isMember).map(m => m.name).slice(0, 50), at: now() })
+    if (was) {
+      this.shareGroupKeys([peer])
+      this.emit({ type: 'grouped', peer: peer.name, by: 'them', with: members.filter(isMember).map(m => m.name).slice(0, 50), at: now() })
+    }
     this.save()
   }
 
@@ -2638,13 +2824,14 @@ export class Bridge {
     const existing = this.peers.get(key)
     if (existing) {
       if (!existing.outside) {
-        const merged = [...new Set([...addrs, ...existing.addrs])].slice(0, MAX_ADDRS)
-        if (merged.join() !== existing.addrs.join() || port !== existing.port) {
-          existing.addrs = merged
+        const hasNewAddr = addrs.some(a => !existing.addrs.includes(a))
+        const portChanged = port !== existing.port
+        if (hasNewAddr || portChanged) {
+          existing.addrs = [...new Set([...addrs, ...existing.addrs])].slice(0, MAX_ADDRS)
           existing.port = port
-          existing.lastAddr = undefined
+          if (portChanged || this.down.has(key)) existing.lastAddr = undefined
           existing.directFailed = false
-          this.wakeRetry(key)
+          if (portChanged || this.down.has(key) || !existing.lastAddr) this.wakeRetry(key)
           this.dirty()
         }
         if (byKey && !existing.viaKey) {
@@ -2670,8 +2857,11 @@ export class Bridge {
           // 상대가 아직 소개를 못 받았으면 거절한다. 그때는 조금 뒤에 다시 인사한다.
           const reply = await this.sayHello(peer)
           if (reply.type === 'hello_ack' && this.invites.has(invite.key)) {
-            peer.name = reply.name
+            peer.name = String(reply.name).slice(0, MAX_NAME)
             this.addPeer(peer, { emit: true, via: invite.by, how: 'introduced' })
+            const added = this.peers.get(peer.key) ?? peer
+            this.takeGroupAck(added, reply)
+            if (!added.private && this.grants.size > 0) this.shareGroupKeys([added])
           } else if (reply.type !== 'hello_ack') this.forgetGiven(peer)
           // 상대가 인사를 받았는데 그사이 소개가 다른 길(상대가 먼저 인사)로 끝났으면, 건넨 토큰은 그대로 둔다.
           // 상대는 그 토큰을 받아 두었다. 지우면 이쪽이 상대를 잊었을 때 상대가 다시 들어오지 못한다.
@@ -2722,7 +2912,7 @@ export class Bridge {
   }
 
   // 상대 쪽 사람이 브릿지를 닫아 「끝」을 알려 왔다. 연결이 끝나는 것은 이때뿐이다.
-  private dropPeer(peer: Peer, by?: string) {
+  private dropPeer(peer: Peer, by?: string, retiring = false) {
     if (!this.peers.delete(peer.key)) return
     this.log.write('ended', { id: peerId(peer.key), peer: peer.name, by: by ?? 'the other side\'s human (close_bridge)' })
     // 사람이 끝낸 연결이다. 그 상대가 들고 있는 토큰으로는 다시 들어오지 못한다. 다시 이으려면 새 코드가 있어야 한다.
@@ -2730,6 +2920,7 @@ export class Bridge {
     for (const o of this.outbox) if (o.peer === peer.key) this.unspool(o.payload)
     this.outbox = this.outbox.filter(o => o.peer !== peer.key)
     this.wakeRetry(peer.key)
+    if (!retiring && !this.forget && peer.grant && this.grants.has(peer.grant)) this.shareGroupKeys()
     // 이쪽 사람이 끝낸 것이면 「상대가 끝냈다」는 소식은 내지 않는다.
     if (by) return this.changed()
     const id = peerId(peer.key)
@@ -3353,6 +3544,15 @@ export class Bridge {
     }
   }
 
+  // 그룹 상대의 hello_ack 에 실린 고정 접근키 목록과 그룹 동료 목록을 반영한다.
+  private takeGroupAck(peer: Peer, reply: Extract<Payload, { type: 'hello_ack' }>) {
+    if (peer.private || peer.outside) return
+    this.applyGroupKeys(peer, reply.groupKeys)
+    if (Array.isArray(reply.members)) {
+      for (const m of reply.members) this.invite(m, peer.name, peer.key)
+    }
+  }
+
   // 인사한다. 상대가 이쪽을 잊으면 들고 올 토큰을 함께 건네고, 상대가 건넨 토큰은 받아 둔다.
   private async sayHello(peer: Peer, extra: { token?: string; back?: boolean; private?: boolean } = {}) {
     const reply = await this.deliver(peer, this.helloFor(peer, extra))
@@ -3360,10 +3560,12 @@ export class Bridge {
       this.learn(peer, reply.about, reply.can)
       this.notePc(peer, reply.pc)
       this.refreshKept(peer, reply.addrs, reply.port)
-    }
-    if (reply.type === 'hello_ack' && isToken(reply.rejoin)) {
-      peer.token = reply.rejoin
-      if (this.peers.has(peer.key)) this.dirty()
+      if (isToken(reply.rejoin)) {
+        peer.token = reply.rejoin
+        if (this.peers.has(peer.key)) this.dirty()
+      }
+      const known = this.peers.get(peer.key)
+      if (known) this.takeGroupAck(known, reply)
     }
     return reply
   }
@@ -4142,6 +4344,13 @@ export class Bridge {
             if (peerFrame) this.outbox = this.outbox.filter(o => o !== item)
             else drop(`${peer.name} did not take it: ${cleanReason(reply.reason)}`)
             continue
+          }
+          if (item.payload.type === 'hello' && reply.type === 'hello_ack') {
+            this.learn(peer, reply.about, reply.can)
+            this.notePc(peer, reply.pc)
+            this.refreshKept(peer, reply.addrs, reply.port)
+            if (isToken(reply.rejoin)) peer.token = reply.rejoin
+            this.takeGroupAck(peer, reply)
           }
           this.unspool(item.payload)
           this.outbox = this.outbox.filter(o => o !== item)

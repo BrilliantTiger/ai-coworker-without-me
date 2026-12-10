@@ -1926,9 +1926,9 @@ function setPanel(fold, animate) {
 pmore.addEventListener('click', () => setPanel(!slim, true))
 setPanel(slim, false)
 // 접힌 띠에서도 사람이 손쓸 일은 보인다: 끊긴 세션(접근키 다시 만들기), 개인용으로 이어진 세션(그룹에 넣기). 누르면 펼쳐진다.
-function syncAlerts(links, kept) {
-  const box = byId('pextra'), downs = links.filter(l => l.state !== 'connected' && l.state !== 'ai_closed').length, privs = links.filter(l => l.private).length
-  const sig = downs + ':' + privs + ':' + kept.length
+function syncAlerts(links, kept, groupFixed) {
+  const box = byId('pextra'), downs = links.filter(l => l.state !== 'connected' && l.state !== 'ai_closed').length, privs = links.filter(l => l.private).length, gfix = (groupFixed || []).length
+  const sig = downs + ':' + privs + ':' + kept.length + ':' + gfix
   if (box.dataset.sig === sig) return
   box.dataset.sig = sig
   const pill = (cls, text) => {
@@ -1937,7 +1937,7 @@ function syncAlerts(links, kept) {
     b.addEventListener('click', () => setPanel(false, true))
     return b
   }
-  box.replaceChildren(...[downs ? pill('warn', '끊김 ' + downs + ' · 다시 잇기') : null, privs ? pill('', '개인용 ' + privs + ' · 그룹에 넣기') : null, kept.length ? pill('', '저장된 고정 연결 ' + kept.length + ' · 붙기') : null].filter(Boolean))
+  box.replaceChildren(...[downs ? pill('warn', '끊김 ' + downs + ' · 다시 잇기') : null, privs ? pill('', '개인용 ' + privs + ' · 그룹에 넣기') : null, kept.length ? pill('', '저장된 고정 연결 ' + kept.length + ' · 붙기') : null, gfix ? pill('', '그룹 고정키 ' + gfix) : null].filter(Boolean))
 }
 // 닿지 않는 세션마다 한 줄. 스스로 다시 붙지만, 오래 걸리면 사람이 접근키를 다시 만들어 보낼 수 있다.
 // AI 꺼짐인 세션도 한 줄. PC는 닿아 글이 쌓이지만 그쪽 AI가 켜질 때까지 아무도 답하지 않는다. 급하면 다른 길로 알리게 한다.
@@ -2013,16 +2013,20 @@ async function joinGroup(l, button) {
 // 「고정 허용」을 할 수 있는 세션마다 한 줄, 이 PC가 받아 둔 다른 브릿지의 고정 키마다 한 줄(「붙기」는 사람이 누를 때만 들어간다).
 const fixSaid = new Map()
 function syncFixed(data, open) {
-  const box = byId('fixes'), grants = data.fixed || [], kept = data.kept || [], links = (data.links || []).filter(l => l.canFix)
-  const sig = JSON.stringify([grants, kept, links.map(l => l.key), [...fixSaid], open])
+  const box = byId('fixes'), grants = data.fixed || [], groupFixed = data.groupFixed || [], kept = data.kept || [], links = (data.links || []).filter(l => l.canFix)
+  const sig = JSON.stringify([grants, groupFixed, kept, links.map(l => l.key), [...fixSaid], open])
   if (box.dataset.sig === sig) return
   box.dataset.sig = sig
   const row = (text, label, act, key) => {
-    const r = el('div', 'fixrow'), t = el('span'), b = el('button', 'chip', label)
+    const r = el('div', 'fixrow'), t = el('span')
     t.append(...text)
-    b.type = 'button'
-    b.addEventListener('click', () => act(b))
-    r.append(t, b)
+    r.append(t)
+    if (label && act) {
+      const b = el('button', 'chip', label)
+      b.type = 'button'
+      b.addEventListener('click', () => act(b))
+      r.append(b)
+    }
     if (key && fixSaid.has(key)) r.append(el('span', '', fixSaid.get(key)))
     return r
   }
@@ -2038,6 +2042,10 @@ function syncFixed(data, open) {
         fixedCall({ action: 'revoke', id: g.id }, b, 'g' + g.id, done => shortName(g.name) + '의 고정 접근키를 거뒀습니다.' + (done.ended && done.ended.length ? ' 끝난 연결: ' + done.ended.join(', ') : ''))
       }, 'g' + g.id),
     ),
+    ...groupFixed.map(g => {
+      const sess = g.sessions && g.sessions.length ? ' · 이어진 세션: ' + g.sessions.map(s => shortName(s)).join(', ') : ''
+      return row([el('b', '', '그룹 고정 접근키 · ' + shortName(g.name)), ' · 발급: ' + shortName(g.issuedBy) + ' · ' + (g.bound ? '묶임' : '대기 중') + sess], '', null, '')
+    }),
     ...(open ? links : []).map(l =>
       row([el('b', '', shortName(l.name)), '에게 고정 허용을 하면, 그 컴퓨터의 새 세션도 코드 없이 이 그룹에 들어옵니다.'], '고정 허용', b =>
         fixedCall({ action: 'allow', peer: '[' + l.id + ']' }, b, 'l' + l.key, done => done.sent ? shortName(l.name) + '의 컴퓨터가 고정 접근키를 받아 두었습니다.' : '그 세션이 지금 받지 못했습니다. 접근키 창에서 이 키를 보내세요: ' + done.code), 'l' + l.key),
@@ -2143,7 +2151,7 @@ function render(data) {
   syncDowns(links)
   syncPrivates(links, me.open)
   syncFixed(data, me.open)
-  syncAlerts(links, data.kept || [])
+  syncAlerts(links, data.kept || [], data.groupFixed || [])
 
   // 목록의 차례가 바뀌는 것을 부드럽게 잇는다: 바꾸기 전 자리를 재 두고, 바꾼 뒤 그 차이만큼 미끄러져 오게 한다.
   const before = live ? measure() : new Map()
