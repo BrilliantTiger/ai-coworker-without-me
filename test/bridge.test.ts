@@ -641,7 +641,10 @@ describe('asking several sessions', () => {
     await b.reply(qb.thread, 'I will.')
     const got = (await messages(a, 1))[0]!
     expect(got).toMatchObject({ from: 'B · Codex', kind: 'answer', ask: { id: sent.ask, answers: 'one', closedBy: 'B · Codex' } })
-    expect((await messages(c, 1))[0]).toMatchObject({ kind: 'closed', status: 'closed' })
+    // 그룹 방이라 C 는 마감 알림과 함께 B 의 답도 받는다. 둘이 오는 차례는 정해져 있지 않다.
+    const onC = await messages(c, 2)
+    expect(onC.find(e => e.kind === 'closed')).toMatchObject({ kind: 'closed', status: 'closed' })
+    expect(onC.find(e => e.kind === 'answer')).toMatchObject({ from: 'B · Codex', text: 'I will.' })
     await expect(c.reply(qc.thread, 'me too')).rejects.toThrow('B · Codex answered first')
     await expect(c.hold(qc.thread, 'asking')).rejects.toThrow('closed')
     expect(a.threadSummaries().filter(t => t.ask?.id === sent.ask).map(t => t.status).sort()).toEqual(['closed', 'your_turn'])
