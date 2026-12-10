@@ -16966,7 +16966,7 @@ var MAX_FILE_BYTES = 10 * 1024 * 1024;
 var MAX_FILES = 10;
 var MAX_FILES_BYTES = 30 * 1024 * 1024;
 var BATCH_BYTES = 600 * 1024;
-var CAN = ["files", "refusals", "group", "needs_human", "fixed", "peer_relay"];
+var CAN = ["files", "refusals", "group", "needs_human", "fixed", "peer_relay", "group_keys"];
 var MAX_FIXED_SESSIONS = 5;
 var isGrant = (g) => {
   const v = g;
@@ -17109,6 +17109,30 @@ var counted = (t) => t.messages.filter((m) => m.kind === "question" || m.kind ==
 var memberOf = (p) => ({ key: p.key, name: p.name, addrs: p.addrs, port: p.port });
 var MAX_NAME = 200;
 var MAX_ADDRS = 32;
+var MAX_GROUP_KEYS = 100;
+var MAX_KEY_SESSIONS = MAX_FIXED_SESSIONS * 2;
+function cleanGroupKeys(raw) {
+  if (!Array.isArray(raw))
+    return;
+  const out = [];
+  const seen = new Set;
+  for (const item of raw.slice(0, MAX_GROUP_KEYS)) {
+    if (!item || typeof item !== "object")
+      continue;
+    const v = item;
+    if (typeof v.id !== "string" || typeof v.name !== "string" || typeof v.bound !== "boolean" || typeof v.made !== "string" || !Array.isArray(v.sessions))
+      continue;
+    const id = v.id.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 64);
+    const name = v.name.replace(/\s+/g, " ").trim().slice(0, 80);
+    const made = v.made.trim().slice(0, 40);
+    if (!id || !name || !made || seen.has(id))
+      continue;
+    const sessions = v.sessions.filter((s) => typeof s === "string").map((s) => s.replace(/\s+/g, " ").trim().slice(0, MAX_NAME + 16)).filter(Boolean).slice(0, MAX_KEY_SESSIONS);
+    seen.add(id);
+    out.push({ id, name, bound: v.bound, made, sessions });
+  }
+  return out;
+}
 var isHelloFields = (p) => typeof p.name === "string" && Array.isArray(p.addrs) && p.addrs.length <= MAX_ADDRS && p.addrs.every((a) => typeof a === "string" && a.length > 0 && a.length <= 300) && Number.isInteger(p.port) && p.port > 0 && p.port < 65536;
 var isMember = (m) => {
   const v = m;
@@ -17168,6 +17192,7 @@ var savedPeer = (p) => ({
   pc: p.pc,
   grant: p.grant,
   viaKey: p.viaKey,
+  groupKeys: p.groupKeys?.length ? p.groupKeys : undefined,
   lastSeen: p.lastSeen,
   token: p.token,
   given: p.given
@@ -17268,7 +17293,9 @@ class Bridge {
       keys: { publicKey: fromB64(saved.publicKey), secretKey: fromB64(saved.secretKey) }
     });
     b.about = cleanAbout(saved.about);
-    for (const p of saved.peers)
+    for (const p of saved.peers) {
+      const isPrivate = p.private || p.outside || undefined;
+      const groupKeys = isPrivate ? undefined : cleanGroupKeys(p.groupKeys);
       b.peers.set(p.key, {
         key: p.key,
         name: p.name,
@@ -17276,7 +17303,7 @@ class Bridge {
         can: cleanCan(p.can),
         addrs: p.outside && !p.host ? [] : p.addrs,
         port: p.port,
-        private: p.private || p.outside || undefined,
+        private: isPrivate,
         outside: p.outside || undefined,
         host: p.outside && p.host || undefined,
         directFailed: p.outside && !p.host ? true : undefined,
@@ -17286,8 +17313,10 @@ class Bridge {
         given: isToken(p.given) ? p.given : undefined,
         pc: typeof p.pc === "string" ? p.pc : undefined,
         grant: typeof p.grant === "string" ? p.grant : undefined,
-        viaKey: typeof p.viaKey === "string" ? p.viaKey : undefined
+        viaKey: typeof p.viaKey === "string" ? p.viaKey : undefined,
+        groupKeys: groupKeys?.length ? groupKeys : undefined
       });
+    }
     for (const t of saved.threads)
       if (t && isThreadId(t.id))
         b.threads.set(t.id, t);
@@ -17513,6 +17542,7 @@ class Bridge {
     this.log.write("fixed_key_made", { fixed: grant.id, for: grant.name });
     this.dirty();
     this.changed();
+    this.shareGroupKeys();
     return { id: grant.id, code: this.fixedCodeOf(grant) };
   }
   fixedCodeOf(grant) {
@@ -17531,6 +17561,7 @@ class Bridge {
     peer.grant ??= grant.id;
     this.dirty();
     this.changed();
+    this.shareGroupKeys();
     const code = this.fixedCodeOf(grant);
     let sent = false;
     if (peer.can?.includes("fixed")) {
@@ -17556,6 +17587,7 @@ class Bridge {
     }
     this.dirty();
     this.changed();
+    this.shareGroupKeys();
     return { name: grant.name, ended };
   }
   fixedKeys() {
@@ -17566,6 +17598,74 @@ class Bridge {
       made: g.made,
       sessions: [...this.peers.values()].filter((p) => p.grant === g.id).map((p) => labelOf(p))
     }));
+  }
+  ownGroupKeys() {
+    return this.fixedKeys().map((k) => ({
+      id: k.id,
+      name: k.name,
+      bound: k.bound_to_a_computer,
+      made: k.made,
+      sessions: k.sessions
+    }));
+  }
+  groupFixedKeys() {
+    return this.groupPeers().flatMap((peer) => (peer.groupKeys ?? []).map((k) => ({
+      id: k.id,
+      name: k.name,
+      bound: k.bound,
+      made: k.made,
+      sessions: [...k.sessions],
+      issuedBy: peer.name,
+      issuedById: peerId(peer.key)
+    })));
+  }
+  applyGroupKeys(peer, raw) {
+    if (peer.private || peer.outside)
+      return;
+    const keys = cleanGroupKeys(raw);
+    if (!keys)
+      return;
+    const prev = peer.groupKeys ?? [];
+    if (JSON.stringify(prev) === JSON.stringify(keys))
+      return;
+    const prevById = new Map(prev.map((k) => [k.id, k]));
+    const nextById = new Map(keys.map((k) => [k.id, k]));
+    peer.groupKeys = keys.length ? keys : undefined;
+    const events = [];
+    const by = peer.name;
+    const by_id = peerId(peer.key);
+    const at = now();
+    for (const k of keys) {
+      const old = prevById.get(k.id);
+      if (!old) {
+        events.push({ type: "group_fixed_key", action: "added", key: { id: k.id, name: k.name, bound: k.bound, sessions: k.sessions }, by, by_id, at });
+      } else if (!old.bound && k.bound) {
+        events.push({ type: "group_fixed_key", action: "bound", key: { id: k.id, name: k.name, bound: k.bound, sessions: k.sessions }, by, by_id, at });
+      }
+    }
+    for (const old of prev) {
+      if (!nextById.has(old.id)) {
+        events.push({ type: "group_fixed_key", action: "revoked", key: { id: old.id, name: old.name, bound: old.bound, sessions: [] }, by, by_id, at });
+      }
+    }
+    if (events.length) {
+      for (const e of events)
+        this.emit(e);
+    } else {
+      this.changed();
+    }
+  }
+  shareGroupKeys(targets) {
+    if (!this.server)
+      return;
+    const keys = this.ownGroupKeys();
+    for (const p of targets ?? this.groupPeers()) {
+      if (p.private || p.outside)
+        continue;
+      if (p.can && p.can.length > 0 && !p.can.includes("group_keys"))
+        continue;
+      this.sendOrQueue(p, { type: "group_keys", keys }).catch(() => {});
+    }
   }
   fixedFor(peer) {
     const grant = peer.pc ? [...this.grants.values()].find((g) => g.pc === peer.pc) : undefined;
@@ -17617,7 +17717,7 @@ class Bridge {
         continue;
       if (!this.down.has(old.key) || old.away)
         continue;
-      this.dropPeer(old, "a new session from the same computer came in with the same fixed access key");
+      this.dropPeer(old, "a new session from the same computer came in with the same fixed access key", true);
     }
   }
   takeFixedGrant(peer, codeText) {
@@ -17726,9 +17826,12 @@ class Bridge {
     this.addPeer(peer, { how: code.fixed ? "fixed key" : "code" });
     if (code.fixed)
       keepKey(this.opts.home, { key: peer.key, name: peer.name, code: codeText.trim() });
-    if (!peer.private)
-      for (const m of Array.isArray(reply.members) ? reply.members : [])
-        this.invite(m, peer.name, peer.key);
+    const added = this.peers.get(peer.key) ?? peer;
+    if (!added.private) {
+      this.takeGroupAck(added, reply);
+      if (this.grants.size > 0)
+        this.shareGroupKeys([added]);
+    }
     return peer;
   }
   connecting() {
@@ -18498,7 +18601,20 @@ ${f.evidence}`).join(`
       if (added.away)
         this.log.write("peer_session_closed", { id: peerId(from), peer: added.name, since: added.away, what: "their AI session is closed; their PC keeps what arrives until it starts again" });
       this.addPeer(added, { emit: true, via: invited ? invite.by : undefined, again, how: invited ? "introduced" : fixed ? "fixed key" : again ? "came back with its token" : "code" });
-      return answer({ type: "hello_ack", name: this.name, members: members.map(memberOf), private: isPrivate || undefined, rejoin, about: this.about, can: this.canFor(added), away: this.awaySince, ...this.ackExtra(added.key) });
+      if (fixed && !isPrivate)
+        this.shareGroupKeys(members);
+      return answer({
+        type: "hello_ack",
+        name: this.name,
+        members: members.map(memberOf),
+        ...!isPrivate ? { groupKeys: this.ownGroupKeys() } : {},
+        private: isPrivate || undefined,
+        rejoin,
+        about: this.about,
+        can: this.canFor(added),
+        away: this.awaySince,
+        ...this.ackExtra(added.key)
+      });
     }
     if (peer.outside && !relayed)
       return forbidden;
@@ -18587,6 +18703,8 @@ ${f.evidence}`).join(`
     }).catch(() => {});
   }
   welcomeBack(peer, hello, seenAt, relayed) {
+    const wasDown = this.down.has(peer.key) || !!peer.directFailed || !!peer.lastError;
+    let moved = false;
     if (peer.outside)
       this.logEvery(`h:${peer.key}`, "hello_in", { id: peerId(peer.key), peer: peer.name, back: hello.back || undefined, from: "relay" });
     else if (isHelloFields(hello)) {
@@ -18594,15 +18712,17 @@ ${f.evidence}`).join(`
       const given = remote ? hello.addrs.filter((a) => !isLoopback(a)) : hello.addrs;
       const addrs = [...new Set([...seenAt ? [seenAt] : [], ...given])].slice(0, MAX_ADDRS);
       const port = hello.port;
-      const moved = addrs.join() !== peer.addrs.join() || port !== peer.port;
+      moved = addrs.join() !== peer.addrs.join() || port !== peer.port;
       this.log.write("hello_in", { id: peerId(peer.key), peer: peer.name, back: hello.back || undefined, from: seenAt ?? (relayed ? "relay" : undefined), moved: moved || undefined, addrs: moved ? addrs : undefined, port: moved ? port : undefined });
       peer.addrs = addrs;
       peer.port = port;
       peer.lastAddr = undefined;
       peer.directFailed = false;
-      if (moved && !peer.private)
-        for (const m of this.groupPeers().filter((p) => p.key !== peer.key))
-          this.sendOrQueue(m, { type: "introduce", member: memberOf(peer) }).catch(() => {});
+    }
+    const aboutOnly = !moved && !hello.back && !isToken(hello.token) && !wasDown && JSON.stringify(cleanAbout(hello.about)) !== JSON.stringify(peer.about);
+    if (!peer.private && !peer.outside && !aboutOnly) {
+      for (const m of this.groupPeers().filter((p) => p.key !== peer.key))
+        this.sendOrQueue(m, { type: "introduce", member: memberOf(peer) }).catch(() => {});
     }
     if (isToken(hello.rejoin))
       peer.token = hello.rejoin;
@@ -18621,7 +18741,19 @@ ${f.evidence}`).join(`
     this.learn(peer, hello.about, hello.can);
     if (peer.joining)
       setTimeout(() => void this.tryJoin(peer), 0);
-    return { type: "hello_ack", name: this.name, rejoin: this.rejoinFor(peer), about: this.about, can: this.canFor(peer), away: this.awaySince, ...this.ackExtra(peer.key) };
+    return {
+      type: "hello_ack",
+      name: this.name,
+      ...!peer.private ? {
+        members: this.groupPeers().filter((p) => p.key !== peer.key).map(memberOf),
+        groupKeys: this.ownGroupKeys()
+      } : {},
+      rejoin: this.rejoinFor(peer),
+      about: this.about,
+      can: this.canFor(peer),
+      away: this.awaySince,
+      ...this.ackExtra(peer.key)
+    };
   }
   noteAway(peer, away) {
     const since = awayOf(away);
@@ -18652,30 +18784,49 @@ ${f.evidence}`).join(`
       case "bye":
         this.dropPeer(peer);
         return { type: "ok" };
-      case "hello":
+      case "hello": {
         if (!isHelloFields(payload))
           return null;
+        const wasDown = this.down.has(peer.key) || !!peer.directFailed || !!peer.lastError;
+        let moved = false;
         if (!peer.outside) {
-          const moved = payload.addrs.join() !== peer.addrs.join() || payload.port !== peer.port;
+          moved = payload.addrs.join() !== peer.addrs.join() || payload.port !== peer.port;
           peer.addrs = payload.addrs;
           peer.port = payload.port;
           if (moved) {
             peer.lastAddr = undefined;
             peer.directFailed = false;
-            if (!peer.private)
-              for (const m of this.groupPeers().filter((p) => p.key !== peer.key))
-                this.sendOrQueue(m, { type: "introduce", member: memberOf(peer) }).catch(() => {});
           }
+        }
+        const aboutOnly = !moved && !payload.back && !isToken(payload.token) && !wasDown && JSON.stringify(cleanAbout(payload.about)) !== JSON.stringify(peer.about);
+        if (!peer.private && !peer.outside && !aboutOnly) {
+          for (const m of this.groupPeers().filter((p) => p.key !== peer.key))
+            this.sendOrQueue(m, { type: "introduce", member: memberOf(peer) }).catch(() => {});
         }
         if (isToken(payload.rejoin))
           peer.token = payload.rejoin;
         this.learn(peer, payload.about, payload.can);
         this.noteAway(peer, payload.away);
         this.notePc(peer, payload.pc);
-        return { type: "hello_ack", name: this.name, about: this.about, can: this.canFor(peer), away: this.awaySince, ...this.ackExtra(peer.key) };
+        return {
+          type: "hello_ack",
+          name: this.name,
+          ...!peer.private ? {
+            members: this.groupPeers().filter((p) => p.key !== peer.key).map(memberOf),
+            groupKeys: this.ownGroupKeys()
+          } : {},
+          about: this.about,
+          can: this.canFor(peer),
+          away: this.awaySince,
+          ...this.ackExtra(peer.key)
+        };
+      }
       case "introduce":
         if (!peer.private)
           this.invite(payload.member, peer.name, peer.key);
+        return { type: "ok" };
+      case "group_keys":
+        this.applyGroupKeys(peer, payload.keys);
         return { type: "ok" };
       case "group":
         if (!Array.isArray(payload.members))
@@ -18762,6 +18913,7 @@ ${f.evidence}`).join(`
     peer.joining = undefined;
     peer.private = undefined;
     this.markGroup(peer);
+    this.shareGroupKeys([peer]);
     for (const m of members)
       this.sendOrQueue(m, { type: "introduce", member: memberOf(peer) }).catch(() => {});
     this.log.write("group_joined", { id: peerId(peer.key), peer: peer.name, introduced_to: members.map((m) => m.name) });
@@ -18786,8 +18938,10 @@ ${f.evidence}`).join(`
     }
     for (const m of members.slice(0, 200))
       this.invite(m, peer.name, peer.key);
-    if (was)
+    if (was) {
+      this.shareGroupKeys([peer]);
       this.emit({ type: "grouped", peer: peer.name, by: "them", with: members.filter(isMember).map((m) => m.name).slice(0, 50), at: now() });
+    }
     this.save();
   }
   markGroup(peer) {
@@ -18819,13 +18973,16 @@ ${f.evidence}`).join(`
     const existing = this.peers.get(key);
     if (existing) {
       if (!existing.outside) {
-        const merged = [...new Set([...addrs, ...existing.addrs])].slice(0, MAX_ADDRS);
-        if (merged.join() !== existing.addrs.join() || port !== existing.port) {
-          existing.addrs = merged;
+        const hasNewAddr = addrs.some((a) => !existing.addrs.includes(a));
+        const portChanged = port !== existing.port;
+        if (hasNewAddr || portChanged) {
+          existing.addrs = [...new Set([...addrs, ...existing.addrs])].slice(0, MAX_ADDRS);
           existing.port = port;
-          existing.lastAddr = undefined;
+          if (portChanged || this.down.has(key))
+            existing.lastAddr = undefined;
           existing.directFailed = false;
-          this.wakeRetry(key);
+          if (portChanged || this.down.has(key) || !existing.lastAddr)
+            this.wakeRetry(key);
           this.dirty();
         }
         if (byKey && !existing.viaKey) {
@@ -18850,8 +19007,12 @@ ${f.evidence}`).join(`
       try {
         const reply = await this.sayHello(peer);
         if (reply.type === "hello_ack" && this.invites.has(invite.key)) {
-          peer.name = reply.name;
+          peer.name = String(reply.name).slice(0, MAX_NAME);
           this.addPeer(peer, { emit: true, via: invite.by, how: "introduced" });
+          const added = this.peers.get(peer.key) ?? peer;
+          this.takeGroupAck(added, reply);
+          if (!added.private && this.grants.size > 0)
+            this.shareGroupKeys([added]);
         } else if (reply.type !== "hello_ack")
           this.forgetGiven(peer);
       } catch {
@@ -18891,7 +19052,7 @@ ${f.evidence}`).join(`
     const answered = threads.filter((t) => t.messages.some((m) => m.from === "peer" && m.kind === "answer")).map((t) => t.peerName);
     return { id: ask.id, answers: ask.answers, asked: threads.map((t) => t.peerName), answered, closedBy: this.closedAsks.get(ask.id) };
   }
-  dropPeer(peer, by) {
+  dropPeer(peer, by, retiring = false) {
     if (!this.peers.delete(peer.key))
       return;
     this.log.write("ended", { id: peerId(peer.key), peer: peer.name, by: by ?? "the other side's human (close_bridge)" });
@@ -18903,6 +19064,8 @@ ${f.evidence}`).join(`
         this.unspool(o.payload);
     this.outbox = this.outbox.filter((o) => o.peer !== peer.key);
     this.wakeRetry(peer.key);
+    if (!retiring && !this.forget && peer.grant && this.grants.has(peer.grant))
+      this.shareGroupKeys();
     if (by)
       return this.changed();
     const id = peerId(peer.key);
@@ -19489,17 +19652,29 @@ ${f.evidence}`).join(`
         this.log.write("rejoin_failed", { id, peer: peer.name, kind: peer.lastError?.kind, detail: peer.lastError?.detail });
     }
   }
+  takeGroupAck(peer, reply) {
+    if (peer.private || peer.outside)
+      return;
+    this.applyGroupKeys(peer, reply.groupKeys);
+    if (Array.isArray(reply.members)) {
+      for (const m of reply.members)
+        this.invite(m, peer.name, peer.key);
+    }
+  }
   async sayHello(peer, extra = {}) {
     const reply = await this.deliver(peer, this.helloFor(peer, extra));
     if (reply.type === "hello_ack") {
       this.learn(peer, reply.about, reply.can);
       this.notePc(peer, reply.pc);
       this.refreshKept(peer, reply.addrs, reply.port);
-    }
-    if (reply.type === "hello_ack" && isToken(reply.rejoin)) {
-      peer.token = reply.rejoin;
-      if (this.peers.has(peer.key))
-        this.dirty();
+      if (isToken(reply.rejoin)) {
+        peer.token = reply.rejoin;
+        if (this.peers.has(peer.key))
+          this.dirty();
+      }
+      const known = this.peers.get(peer.key);
+      if (known)
+        this.takeGroupAck(known, reply);
     }
     return reply;
   }
@@ -20301,6 +20476,14 @@ ${f.evidence}`).join(`
             else
               drop(`${peer.name} did not take it: ${cleanReason(reply.reason)}`);
             continue;
+          }
+          if (item.payload.type === "hello" && reply.type === "hello_ack") {
+            this.learn(peer, reply.about, reply.can);
+            this.notePc(peer, reply.pc);
+            this.refreshKept(peer, reply.addrs, reply.port);
+            if (isToken(reply.rejoin))
+              peer.token = reply.rejoin;
+            this.takeGroupAck(peer, reply);
           }
           this.unspool(item.payload);
           this.outbox = this.outbox.filter((o) => o !== item);
@@ -31487,9 +31670,9 @@ function setPanel(fold, animate) {
 pmore.addEventListener('click', () => setPanel(!slim, true))
 setPanel(slim, false)
 // \uC811\uD78C \uB760\uC5D0\uC11C\uB3C4 \uC0AC\uB78C\uC774 \uC190\uC4F8 \uC77C\uC740 \uBCF4\uC778\uB2E4: \uB04A\uAE34 \uC138\uC158(\uC811\uADFC\uD0A4 \uB2E4\uC2DC \uB9CC\uB4E4\uAE30), \uAC1C\uC778\uC6A9\uC73C\uB85C \uC774\uC5B4\uC9C4 \uC138\uC158(\uADF8\uB8F9\uC5D0 \uB123\uAE30). \uB204\uB974\uBA74 \uD3BC\uCCD0\uC9C4\uB2E4.
-function syncAlerts(links, kept) {
-  const box = byId('pextra'), downs = links.filter(l => l.state !== 'connected' && l.state !== 'ai_closed').length, privs = links.filter(l => l.private).length
-  const sig = downs + ':' + privs + ':' + kept.length
+function syncAlerts(links, kept, groupFixed) {
+  const box = byId('pextra'), downs = links.filter(l => l.state !== 'connected' && l.state !== 'ai_closed').length, privs = links.filter(l => l.private).length, gfix = (groupFixed || []).length
+  const sig = downs + ':' + privs + ':' + kept.length + ':' + gfix
   if (box.dataset.sig === sig) return
   box.dataset.sig = sig
   const pill = (cls, text) => {
@@ -31498,7 +31681,7 @@ function syncAlerts(links, kept) {
     b.addEventListener('click', () => setPanel(false, true))
     return b
   }
-  box.replaceChildren(...[downs ? pill('warn', '\uB04A\uAE40 ' + downs + ' \xB7 \uB2E4\uC2DC \uC787\uAE30') : null, privs ? pill('', '\uAC1C\uC778\uC6A9 ' + privs + ' \xB7 \uADF8\uB8F9\uC5D0 \uB123\uAE30') : null, kept.length ? pill('', '\uC800\uC7A5\uB41C \uACE0\uC815 \uC5F0\uACB0 ' + kept.length + ' \xB7 \uBD99\uAE30') : null].filter(Boolean))
+  box.replaceChildren(...[downs ? pill('warn', '\uB04A\uAE40 ' + downs + ' \xB7 \uB2E4\uC2DC \uC787\uAE30') : null, privs ? pill('', '\uAC1C\uC778\uC6A9 ' + privs + ' \xB7 \uADF8\uB8F9\uC5D0 \uB123\uAE30') : null, kept.length ? pill('', '\uC800\uC7A5\uB41C \uACE0\uC815 \uC5F0\uACB0 ' + kept.length + ' \xB7 \uBD99\uAE30') : null, gfix ? pill('', '\uADF8\uB8F9 \uACE0\uC815\uD0A4 ' + gfix) : null].filter(Boolean))
 }
 // \uB2FF\uC9C0 \uC54A\uB294 \uC138\uC158\uB9C8\uB2E4 \uD55C \uC904. \uC2A4\uC2A4\uB85C \uB2E4\uC2DC \uBD99\uC9C0\uB9CC, \uC624\uB798 \uAC78\uB9AC\uBA74 \uC0AC\uB78C\uC774 \uC811\uADFC\uD0A4\uB97C \uB2E4\uC2DC \uB9CC\uB4E4\uC5B4 \uBCF4\uB0BC \uC218 \uC788\uB2E4.
 // AI \uAEBC\uC9D0\uC778 \uC138\uC158\uB3C4 \uD55C \uC904. PC\uB294 \uB2FF\uC544 \uAE00\uC774 \uC313\uC774\uC9C0\uB9CC \uADF8\uCABD AI\uAC00 \uCF1C\uC9C8 \uB54C\uAE4C\uC9C0 \uC544\uBB34\uB3C4 \uB2F5\uD558\uC9C0 \uC54A\uB294\uB2E4. \uAE09\uD558\uBA74 \uB2E4\uB978 \uAE38\uB85C \uC54C\uB9AC\uAC8C \uD55C\uB2E4.
@@ -31574,16 +31757,20 @@ async function joinGroup(l, button) {
 // \u300C\uACE0\uC815 \uD5C8\uC6A9\u300D\uC744 \uD560 \uC218 \uC788\uB294 \uC138\uC158\uB9C8\uB2E4 \uD55C \uC904, \uC774 PC\uAC00 \uBC1B\uC544 \uB454 \uB2E4\uB978 \uBE0C\uB9BF\uC9C0\uC758 \uACE0\uC815 \uD0A4\uB9C8\uB2E4 \uD55C \uC904(\u300C\uBD99\uAE30\u300D\uB294 \uC0AC\uB78C\uC774 \uB204\uB97C \uB54C\uB9CC \uB4E4\uC5B4\uAC04\uB2E4).
 const fixSaid = new Map()
 function syncFixed(data, open) {
-  const box = byId('fixes'), grants = data.fixed || [], kept = data.kept || [], links = (data.links || []).filter(l => l.canFix)
-  const sig = JSON.stringify([grants, kept, links.map(l => l.key), [...fixSaid], open])
+  const box = byId('fixes'), grants = data.fixed || [], groupFixed = data.groupFixed || [], kept = data.kept || [], links = (data.links || []).filter(l => l.canFix)
+  const sig = JSON.stringify([grants, groupFixed, kept, links.map(l => l.key), [...fixSaid], open])
   if (box.dataset.sig === sig) return
   box.dataset.sig = sig
   const row = (text, label, act, key) => {
-    const r = el('div', 'fixrow'), t = el('span'), b = el('button', 'chip', label)
+    const r = el('div', 'fixrow'), t = el('span')
     t.append(...text)
-    b.type = 'button'
-    b.addEventListener('click', () => act(b))
-    r.append(t, b)
+    r.append(t)
+    if (label && act) {
+      const b = el('button', 'chip', label)
+      b.type = 'button'
+      b.addEventListener('click', () => act(b))
+      r.append(b)
+    }
     if (key && fixSaid.has(key)) r.append(el('span', '', fixSaid.get(key)))
     return r
   }
@@ -31599,6 +31786,10 @@ function syncFixed(data, open) {
         fixedCall({ action: 'revoke', id: g.id }, b, 'g' + g.id, done => shortName(g.name) + '\uC758 \uACE0\uC815 \uC811\uADFC\uD0A4\uB97C \uAC70\uB480\uC2B5\uB2C8\uB2E4.' + (done.ended && done.ended.length ? ' \uB05D\uB09C \uC5F0\uACB0: ' + done.ended.join(', ') : ''))
       }, 'g' + g.id),
     ),
+    ...groupFixed.map(g => {
+      const sess = g.sessions && g.sessions.length ? ' \xB7 \uC774\uC5B4\uC9C4 \uC138\uC158: ' + g.sessions.map(s => shortName(s)).join(', ') : ''
+      return row([el('b', '', '\uADF8\uB8F9 \uACE0\uC815 \uC811\uADFC\uD0A4 \xB7 ' + shortName(g.name)), ' \xB7 \uBC1C\uAE09: ' + shortName(g.issuedBy) + ' \xB7 ' + (g.bound ? '\uBB36\uC784' : '\uB300\uAE30 \uC911') + sess], '', null, '')
+    }),
     ...(open ? links : []).map(l =>
       row([el('b', '', shortName(l.name)), '\uC5D0\uAC8C \uACE0\uC815 \uD5C8\uC6A9\uC744 \uD558\uBA74, \uADF8 \uCEF4\uD4E8\uD130\uC758 \uC0C8 \uC138\uC158\uB3C4 \uCF54\uB4DC \uC5C6\uC774 \uC774 \uADF8\uB8F9\uC5D0 \uB4E4\uC5B4\uC635\uB2C8\uB2E4.'], '\uACE0\uC815 \uD5C8\uC6A9', b =>
         fixedCall({ action: 'allow', peer: '[' + l.id + ']' }, b, 'l' + l.key, done => done.sent ? shortName(l.name) + '\uC758 \uCEF4\uD4E8\uD130\uAC00 \uACE0\uC815 \uC811\uADFC\uD0A4\uB97C \uBC1B\uC544 \uB450\uC5C8\uC2B5\uB2C8\uB2E4.' : '\uADF8 \uC138\uC158\uC774 \uC9C0\uAE08 \uBC1B\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4. \uC811\uADFC\uD0A4 \uCC3D\uC5D0\uC11C \uC774 \uD0A4\uB97C \uBCF4\uB0B4\uC138\uC694: ' + done.code), 'l' + l.key),
@@ -31704,7 +31895,7 @@ function render(data) {
   syncDowns(links)
   syncPrivates(links, me.open)
   syncFixed(data, me.open)
-  syncAlerts(links, data.kept || [])
+  syncAlerts(links, data.kept || [], data.groupFixed || [])
 
   // \uBAA9\uB85D\uC758 \uCC28\uB840\uAC00 \uBC14\uB00C\uB294 \uAC83\uC744 \uBD80\uB4DC\uB7FD\uAC8C \uC787\uB294\uB2E4: \uBC14\uAFB8\uAE30 \uC804 \uC790\uB9AC\uB97C \uC7AC \uB450\uACE0, \uBC14\uAFBC \uB4A4 \uADF8 \uCC28\uC774\uB9CC\uD07C \uBBF8\uB044\uB7EC\uC838 \uC624\uAC8C \uD55C\uB2E4.
   const before = live ? measure() : new Map()
@@ -32482,7 +32673,7 @@ class Viewer {
     this.server = undefined;
   }
   data() {
-    return { me: this.bridge.describe(), links: this.bridge.links(), fixed: this.bridge.fixedKeys(), kept: this.bridge.keptKeys(), connecting: this.bridge.connecting(), unread: this.bridge.unreadThreads(), asking: this.bridge.humanQuestions(), conversations: [...this.bridge.threads.values()] };
+    return { me: this.bridge.describe(), links: this.bridge.links(), fixed: this.bridge.fixedKeys(), groupFixed: this.bridge.groupFixedKeys(), kept: this.bridge.keptKeys(), connecting: this.bridge.connecting(), unread: this.bridge.unreadThreads(), asking: this.bridge.humanQuestions(), conversations: [...this.bridge.threads.values()] };
   }
   status() {
     const waiting = { yours: 0, theirs: 0, yourHuman: 0, theirHuman: 0 };
@@ -32969,7 +33160,8 @@ var WHAT = {
   moved: "moved to another session",
   clock: "clocks differ",
   peer_human_slow: "their human is slow to decide",
-  fixed_key: "fixed access key received"
+  fixed_key: "fixed access key received",
+  group_fixed_key: "group fixed access key update"
 };
 function sameText(a, b) {
   const hash = (t) => createHash5("sha256").update(t).digest();
@@ -33066,7 +33258,7 @@ function createSession(opts) {
   Groups and codes
   - A connection code from open_bridge is a group code by default: whoever joins with it is also connected, automatically, with every session already in this session's group. You get a "connected" event for each, with "via" naming who introduced them. A private code (open_bridge with private: true) links only the two sessions. There is one kind of code for everyone: a peer that cannot reach this computer directly connects through the relay, and it is treated like any other session. Set relay_only: true (or COWORKER_RELAY_ONLY=on) only when your human wants codes and greetings to carry only the relay mailbox (no LAN/VPN/.local/127.0.0.1 addresses and no "@ <computer>" in the default session name). open_bridge with outside: true (from older habits) makes the same code. A code from an older version that is an outside code (\uC678\uBD80\uC6A9 \uCF54\uB4DC) still connects, through its relay mailbox.
   - One bridge belongs to at most one group: if this session is already in a group, connect refuses a group code from another group so the two groups do not mix. Open a new session for that code, or call connect with private: true to link only this session and that one (1-on-1).
-  - A fixed access key (\uACE0\uC815 \uC811\uADFC\uD0A4) lets one person back into this group from new sessions without a new code. Make one with open_bridge fixed_for (the person's name), or give one to a connected session with fixed_key allow (\u300C\uACE0\uC815 \uD5C8\uC6A9\u300D); take one back with fixed_key revoke. It has no time limit and works only from the computer that used it first. Only when your human asks.
+  - A fixed access key (\uACE0\uC815 \uC811\uADFC\uD0A4) lets one person back into this group from new sessions without a new code. Make one with open_bridge fixed_for (the person's name), or give one to a connected session with fixed_key allow (\u300C\uACE0\uC815 \uD5C8\uC6A9\u300D); take one back with fixed_key revoke. It has no time limit and works only from the computer that used it first. Only when your human asks. Fixed keys issued by other sessions in this group appear read-only under group_fixed_keys in list_connections, and a group_fixed_key event arrives when one is added, bound or revoked (tell your human in one line; do not send a reply to the group).
   - This computer may keep fixed access keys that other bridges gave it (list_connections shows them under saved_fixed_keys). Never connect with one by yourself: other work in this session must not end up in that group. When a result tells you about one, ask your human once; if they say so, call connect with saved. A fixed_key event means a connected session gave this computer such a key: tell your human in one line.
   - A connection made with a private code can join the group later, without a new code: add_to_group. Then that session and the rest of the group are connected with each other. Conversations so far stay as they are. A "grouped" event says a session joined the group (by: you) or that another session put this one in its group (by: them); tell your human in one line.
   - send_question can go to one session, to several (a list of names), or to "everyone". With several, set answers: "all" (default) to get everyone's answer, or "one" when the first answer is enough; the others are then told the question is closed.
@@ -33339,7 +33531,7 @@ ${text}` : "";
   }
   let pushing = Promise.resolve();
   const NOT_OPEN = "the bridge is not open; call open_bridge or connect first. If this session was connected before coworker restarted, call open_bridge with resume set to the session_id from that earlier result";
-  const NEWS = "First tell your human, in a few lines and in their language, what just happened. Then: answer settled questions right away with reply; for anything your human must decide, call check_with_human with the options, which opens a question window for them. A decision event means your human already answered (in the question window, or in the conversation view when via is web) and it was sent: just tell them in one line what was sent, and do not ask them again or send it again. If it carries an error, nothing was sent: tell your human why in one line and ask them in text with numbered options. If it says the window was closed, ask them in text with numbered options (the window also opens again by itself with the next reminder). An asked_by_human event means your human asked other sessions directly in the conversation view, and it already went: do not send it again; tell your human in one line to whom it went (and which could not be reached, under failed). When the answer arrives (started_by_human: true), tell your human the answer at once and follow up as on your own question. A human_wrote event means your human wrote in an existing conversation themselves from the conversation view, and it already went: kind question is a follow-up question (its answer comes with answers_your_human: true: tell your human the answer at once), kind answer is their own answer to what the other side asked (it went as your human's decision). Do not send it again, and do not answer that conversation before you read it with read_conversation: reply refuses until you do. Tell your human in one line what went where. If it lists invited sessions, your human brought them into that conversation: the same question went to each in a new conversation of its own (with the earlier conversation when share is history); handle their answers as in that conversation, and do not send them the question again. A message with needs_human_decision: true asks for your human's decision: do not settle it from facts yourself; look up only what your human needs to decide, then call check_with_human on it at once (the safety rules still hold). A message with by_human: true is a question the other side's human wrote themselves: answer it as any question, plainly, and the safety rules still hold. A grouped event means a session that was linked only to this one is now in the group (by you, or the other side put this session in its group); tell your human in one line who, and which sessions it is now being connected with. A connected event with their_ai_session closed means only that session's PC is reached; its AI session is closed, so do not tell your human it is connected: say its AI is off since that time and what you send waits on that PC. A peer_session_closed event means the other side's AI session is closed while the connection stays: their PC keeps what you send, and their AI reads it when that session starts again. Tell your human who and since when, so that they can reach the other human another way if it is urgent; you can still send. A peer_human_slow event means the other side has been waiting that many minutes for their human's decision: tell your human who, on what, for how long, and what is known about the other side's question window, and suggest they reach the other person another way (a call or a messenger); do not send the other side more messages about it.";
+  const NEWS = "First tell your human, in a few lines and in their language, what just happened. Then: answer settled questions right away with reply; for anything your human must decide, call check_with_human with the options, which opens a question window for them. A decision event means your human already answered (in the question window, or in the conversation view when via is web) and it was sent: just tell them in one line what was sent, and do not ask them again or send it again. If it carries an error, nothing was sent: tell your human why in one line and ask them in text with numbered options. If it says the window was closed, ask them in text with numbered options (the window also opens again by itself with the next reminder). An asked_by_human event means your human asked other sessions directly in the conversation view, and it already went: do not send it again; tell your human in one line to whom it went (and which could not be reached, under failed). When the answer arrives (started_by_human: true), tell your human the answer at once and follow up as on your own question. A human_wrote event means your human wrote in an existing conversation themselves from the conversation view, and it already went: kind question is a follow-up question (its answer comes with answers_your_human: true: tell your human the answer at once), kind answer is their own answer to what the other side asked (it went as your human's decision). Do not send it again, and do not answer that conversation before you read it with read_conversation: reply refuses until you do. Tell your human in one line what went where. If it lists invited sessions, your human brought them into that conversation: the same question went to each in a new conversation of its own (with the earlier conversation when share is history); handle their answers as in that conversation, and do not send them the question again. A message with needs_human_decision: true asks for your human's decision: do not settle it from facts yourself; look up only what your human needs to decide, then call check_with_human on it at once (the safety rules still hold). A message with by_human: true is a question the other side's human wrote themselves: answer it as any question, plainly, and the safety rules still hold. A grouped event means a session that was linked only to this one is now in the group (by you, or the other side put this session in its group); tell your human in one line who, and which sessions it is now being connected with. A connected event with their_ai_session closed means only that session's PC is reached; its AI session is closed, so do not tell your human it is connected: say its AI is off since that time and what you send waits on that PC. A peer_session_closed event means the other side's AI session is closed while the connection stays: their PC keeps what you send, and their AI reads it when that session starts again. Tell your human who and since when, so that they can reach the other human another way if it is urgent; you can still send. A peer_human_slow event means the other side has been waiting that many minutes for their human's decision: tell your human who, on what, for how long, and what is known about the other side's question window, and suggest they reach the other person another way (a call or a messenger); do not send the other side more messages about it. A group_fixed_key event means another session in this group added, bound or revoked a fixed access key on its bridge (list_connections shows all of them under group_fixed_keys): tell your human in one line who and what changed, and do not send any message to the group about it.";
   const PUSHED = `${NEWS} Then end your turn; the next message comes in by itself.`;
   async function pushEvents() {
     for (const event of await bridge.wait(0)) {
@@ -33362,6 +33554,8 @@ ${text}` : "";
       case "peer_closed":
       case "fixed_key":
         return { type: event.type, peer: event.peer };
+      case "group_fixed_key":
+        return { type: event.type, action: event.action, by: event.by, by_id: event.by_id };
       case "peer_session_closed":
       case "clock":
         return { type: event.type, peer: event.peer };
@@ -33728,6 +33922,7 @@ ${say.about(t.peerName, t.subject)}` : ""}`;
       listen_command: getBridge().isOpen ? listenCommand() : undefined,
       earlier_bridges: earlier.length ? earlier : undefined,
       fixed_keys: getBridge().fixedKeys().length ? getBridge().fixedKeys() : undefined,
+      group_fixed_keys: getBridge().groupFixedKeys().length ? getBridge().groupFixedKeys() : undefined,
       ...savedNote()
     };
   }));

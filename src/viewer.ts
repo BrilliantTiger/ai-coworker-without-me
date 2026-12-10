@@ -180,7 +180,7 @@ export class Viewer {
   // unread: 이쪽 AI가 아직 읽어 가지 않은 글이 있는 대화. 화면이 「아직 읽지 않은 질문」을 계속 눈에 띄게 둔다.
   // asking: AI가 이쪽 사람에게 넘긴 결정. 화면이 그 대화에 결정 상자를 보인다.
   data() {
-    return { me: this.bridge.describe(), links: this.bridge.links(), fixed: this.bridge.fixedKeys(), kept: this.bridge.keptKeys(), connecting: this.bridge.connecting(), unread: this.bridge.unreadThreads(), asking: this.bridge.humanQuestions(), conversations: [...this.bridge.threads.values()] }
+    return { me: this.bridge.describe(), links: this.bridge.links(), fixed: this.bridge.fixedKeys(), groupFixed: this.bridge.groupFixedKeys(), kept: this.bridge.keptKeys(), connecting: this.bridge.connecting(), unread: this.bridge.unreadThreads(), asking: this.bridge.humanQuestions(), conversations: [...this.bridge.threads.values()] }
   }
 
   // Claude Code 의 채팅창 위 띠(plugin/claude/band.tsx)가 몇 초마다 읽는 짧은 요약. 대화 전체는 넣지 않고, 수와 최근 글 몇 개의 앞부분만 넣는다.
@@ -701,6 +701,7 @@ const WHAT: Record<Exclude<BridgeEvent['type'], 'message'>, string> = {
   clock: 'clocks differ',
   peer_human_slow: 'their human is slow to decide',
   fixed_key: 'fixed access key received',
+  group_fixed_key: 'group fixed access key update',
 }
 
 // 두 글이 같은지, 걸린 시간으로 어디까지 맞았는지 드러나지 않게 견준다.
