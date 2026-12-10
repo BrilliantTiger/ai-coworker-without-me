@@ -621,8 +621,9 @@ describe('asking several sessions', () => {
     const answers = await messages(a, 2)
     expect(answers.map(e => e.text).sort()).toEqual(['feat/x', 'main'])
     expect(answers.at(-1)!.ask).toMatchObject({ id: sent.ask, answered: expect.arrayContaining(['B · Codex', 'C · Claude Code']) })
-    // B와 C는 서로의 답을 보지 않는다.
-    expect(await b.wait(100)).toEqual([])
+    // 그룹 방이라 B와 C는 서로의 답도 받는다(2026-12-10, 사람이 정함: 「참여한 AI들은 … 동시 다발적으로 논의하고 토론이 가능해야함!」).
+    expect((await messages(b, 1))[0]).toMatchObject({ from: 'C · Claude Code', kind: 'answer', text: 'feat/x', room: `ask:${sent.ask}` })
+    expect((await messages(c, 1))[0]).toMatchObject({ from: 'B · Codex', kind: 'answer', text: 'main', room: `ask:${sent.ask}` })
   })
 
   test('when one answer is enough, the first answer closes the question for the others', async () => {

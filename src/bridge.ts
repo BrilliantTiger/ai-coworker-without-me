@@ -155,6 +155,21 @@ export type AnswerMode = 'all' | 'one'
 export type AskInfo = { id: string; to: string[]; answers: AnswerMode }
 export const EVERYONE = ['everyone', 'all']
 
+// 그룹 방(2026-12-10, 사람이 정함: 「기본값은 모두에게 전송하는거고 … 1:1, 1:N 혹은 N:M 혹은 모두에게 가능한거야!
+// 그래서 참여한 AI들은 그걸가지고 동시 다발적으로 논의하고 토론이 가능해야함!」).
+// 여럿이나 모두에게 보낸 질문은 방 하나가 된다. 대화(Thread)는 지금처럼 상대 하나당 하나이고, 같은 방의 대화에 같은 room 과 roomMembers 를 적는다.
+// 방 안에서 누가 쓴 글이든(답, 반론, 이어 묻기) 방 전원에게 간다. 받는 쪽이 rooms 를 알면 같은 방의 대화에 정식 글로,
+// 모르면(옛 판) 「[이름] …」 알림으로 받는다. 한 번 쓴 글의 사본들은 같은 groupMsgId 를 달아 화면에서 한 번만 보인다.
+export type RoomMember = { key: string; name: string }
+export type WireRoom = { id: string; members: RoomMember[] }
+const ROOM_ID = /^[A-Za-z0-9:._-]{1,100}$/
+const MAX_ROOM_MEMBERS = 64
+// 끝없는 주고받기 막기. 마지막 사람 개입(사람이 쓴 글, 사람의 결정, 사람이 연 방) 뒤로 이 세션의 AI가 한 방에 쓰는 답은 여기까지다.
+// 사람이 쓰거나 정하면 다시 센다. 시간으로 끊지 않는다(이 저장소의 규칙: 시간 기준 정리 금지).
+export const MAX_ROOM_REPLIES_PER_TURN = 6
+// 이쪽 사람이 대화 보기 화면에서 「나의 AI」에게만 쓴 대화. 상대가 없고, 네트워크로 아무것도 보내지 않는다.
+export const SELF_PEER = ':self'
+
 // 파일 주고받기(2026-11-17, 사람이 정함: 「coworker 로 파일을 주고받을 수 있게」, 「중계서버도 가능하게」).
 // 파일은 조각으로 나눠 글과 같은 길(바로, 중계 서버, 상대가 가져가기)로 보낸다. 조각 하나가 중계 서버와 브릿지의 요청 한도(1 MiB)에 들어간다.
 // 조각을 먼저 보내고 글을 뒤에 보낸다. 받은 쪽은 글이 닿을 때 크기와 sha256 을 견주고, 맞으면 받은 자리에 저장한다.
@@ -169,7 +184,8 @@ const BATCH_BYTES = 600 * 1024
 // group: 이미 이어진 상대가 「그룹에 넣었다」고 알리면 받아들인다(0.15 이상 판).
 // peer_relay: 같은 그룹의 두 세션이 바로 닿지 못할 때 봉인된 봉투를 대신 건네준다(0.19.0 이상).
 // group_keys: 그룹 동료가 발급한 고정 접근키의 이름표만 그룹 안에서 공유한다.
-const CAN = ['files', 'refusals', 'group', 'needs_human', 'fixed', 'peer_relay', 'group_keys']
+// rooms: 그룹 방(room, groupMsgId)을 알아듣는다(0.20.0 이상). 모르는 상대에게는 방의 다른 사람 글을 알림으로 보낸다.
+const CAN = ['files', 'refusals', 'group', 'needs_human', 'fixed', 'peer_relay', 'group_keys', 'rooms']
 
 // 고정 접근키(2026-12-07, 사람이 정함: 「특정 그룹에 들어오는 특정 사람이 세션이 바뀌어도 바로 접근 가능하게 고정 키」).
 // 시간 제한 없이 여러 번 쓴다. 처음 쓴 PC의 신원 키(pc)에 묶여서, 그 뒤로는 그 PC의 세션만 들어온다.
@@ -273,6 +289,12 @@ export type ThreadMessage = {
   noAnswer?: boolean
   // 글에 붙여 보내거나 받은 파일.
   files?: FileNote[]
+  // 방 전원에게 한 번에 보낸 글의 사본들이 함께 다는 표시. 화면은 이것으로 한 번만 보인다.
+  groupMsgId?: string
+  // 이 세션의 AI가 그룹 방에 쓴 글(reply). 사람이 개입한 뒤로 몇 번 썼는지 셀 때 본다.
+  roomReply?: boolean
+  // 이쪽 사람이 「모두」나 「나의 AI + 상대」를 골라 쓴 글이다. 이쪽 AI도 같은 방에서 함께 답한다.
+  alsoAsked?: boolean
   at: string
 }
 
@@ -303,6 +325,10 @@ export type Thread = {
   // 화면에서 한 방으로 묶어 보이는 키(2026-12-03). 사람이 이 대화에 다른 세션을 끌어오면 원래 방의 키를 둘 다에 적는다.
   // 이 PC에만 남고 상대에게는 가지 않는다. 그래서 방의 키가 바뀌지 않고, 원래 대화가 방의 맨 앞에 남는다.
   room?: string
+  // 그룹 방의 사람들(이 세션 포함). 있으면 room 은 모든 참여자가 같이 쓰는 방 id 이고, 이 대화의 글은 방 전원에게 간다.
+  roomMembers?: RoomMember[]
+  // 이쪽 사람과 이쪽 AI만의 대화(peer 는 SELF_PEER). 아무것도 상대에게 보내지 않는다.
+  self?: boolean
   // 이쪽 사람이 대화 보기 화면에서 정해 보낸 결정. 상대의 새 글이 오면 지운다.
   // 그사이 AI가 같은 결정을 대화 글로 받아 다시 보내려 하면 막는다.
   webDecided?: { text: string; at: string }
@@ -365,6 +391,9 @@ export type BridgeEvent =
       no_answer_needed?: boolean
       // 그 대화에 붙은 분류.
       category?: string
+      // 그룹 방의 글이다. room 은 방 id 이고 room_members 는 방의 사람들이다. reply 에 방 id 를 주면 방 전원에게 간다.
+      room?: string
+      room_members?: string[]
       // 글에 붙어 온 파일. verified: 크기와 sha256 이 보낸 쪽이 적은 것과 같아서 saved_to 에 저장했다. 아니면 problem 에 까닭이 있고 저장하지 않았다.
       files?: { name: string; size: number; sha256: string; saved_to?: string; verified: boolean; problem?: string }[]
       at: string
@@ -405,6 +434,11 @@ export type BridgeEvent =
       needs_human_decision?: boolean
       ask?: string
       answers?: AnswerMode
+      // 사람이 「모두」나 「나의 AI + 상대」를 골랐다. 이쪽 AI도 같은 방(room, 방이 없으면 thread)에서 함께 답하고 토론한다.
+      also_asked_you?: boolean
+      room?: string
+      thread?: string
+      status?: ThreadStatus
       to: { name: string; id: string; thread: string; delivery: string }[]
       failed?: { name: string; id: string; error: string }[]
       at: string
@@ -419,6 +453,9 @@ export type BridgeEvent =
       no_answer_needed?: boolean
       needs_human_decision?: boolean
       to: { name: string; id: string; thread: string; delivery: string }[]
+      also_asked_you?: boolean
+      room?: string
+      status?: ThreadStatus
       // 사람이 이 대화에 새로 끌어온 세션. 같은 질문이 그 세션과의 새 대화로 갔다. share history: 지난 대화를 함께 보냈다.
       invited?: { name: string; id: string; thread: string; delivery: string; share: 'history' | 'from_now' }[]
       failed?: { name: string; id: string; thread: string; error: string }[]
@@ -485,6 +522,10 @@ type WireMessage = {
   category?: string
   // 글에 붙인 파일. 내용은 이 글보다 먼저 조각(file)으로 간다. 이 항목을 모르는 옛 판에는 보내지 않는다.
   files?: WireFile[]
+  // 그룹 방. 이 항목을 모르는 옛 판은 그냥 1:1 대화로 받는다.
+  room?: WireRoom
+  // 방 전원에게 한 번에 보낸 글의 사본들이 함께 다는 표시.
+  groupMsgId?: string
   at: string
 }
 
@@ -514,7 +555,7 @@ const ASKS = /[?？](?![A-Za-z0-9_%=&-])/
 // 받는 쪽 사람의 결정을 청하는 질문. 이 표시를 모르는 옛 판에게는 글 앞에 안내를 붙여 보낸다(그 판의 AI가 글을 읽고 사람에게 넘기게).
 const NEEDS_HUMAN_NOTE_KO = '[사람 결정 요청] AI가 정하지 말고, 담당 사람에게 물어(check_with_human) 그 결정으로 답해 주세요.' + String.fromCharCode(10, 10)
 const NEEDS_HUMAN_NOTE_EN = '[Human decision requested] Do not decide this yourself: ask your human (check_with_human) and answer with their decision.' + String.fromCharCode(10, 10)
-type QuestionExtra = { byHuman?: boolean; needsHuman?: boolean; room?: string }
+type QuestionExtra = { byHuman?: boolean; needsHuman?: boolean; room?: string; wireRoom?: WireRoom; groupMsgId?: string; alsoAsked?: boolean }
 function wireText(peer: Peer, text: string, needsHuman?: boolean) {
   if (!needsHuman || peer.can?.includes('needs_human')) return text
   return (KOREAN.test(text) ? NEEDS_HUMAN_NOTE_KO : NEEDS_HUMAN_NOTE_EN) + text
@@ -1643,15 +1684,18 @@ export class Bridge {
   // 받는 쪽은 이름이 아니라 키로 받는다. 이름은 상대가 정한 글이라 「everyone」 같은 이름으로 다른 세션들을 가리킬 수 있다.
   // everyone: 이쪽 그룹과 동료 모두(외부 세션은 빼고). 외부 세션은 혼자만 고를 수 있다.
   // 한 곳에라도 보냈으면 이쪽 AI에게 asked_by_human 을 알린다. AI는 같은 질문을 다시 보내지 않고, 답이 오면 이어서 맡는다.
-  async askAsHuman(input: { peers?: string[]; everyone?: boolean; question: string; context?: string; category?: string; answers?: AnswerMode; noAnswer?: boolean; needsHuman?: boolean }) {
+  async askAsHuman(input: { peers?: string[]; everyone?: boolean; self?: boolean; question: string; context?: string; category?: string; answers?: AnswerMode; noAnswer?: boolean; needsHuman?: boolean }) {
     if (this.handedOver) throw new Error('this bridge moved to another session on this PC')
     if (!this.isOpen) throw new Error('the bridge is closed')
     if (input.noAnswer && input.needsHuman) throw new Error('a notice needs no answer, so it cannot also ask for a human decision')
     let peers: Peer[]
     if (input.everyone) {
-      const own = [...this.peers.values()]
-      if (own.length === 0) throw new Error('no session of your own side is connected')
+      // 「모두」는 이 세션의 그룹이다. 개인용 세션은 이름을 골라야만 간다.
+      const own = this.groupPeers()
+      if (own.length === 0 && !input.self) throw new Error('no session of your group is connected')
       peers = await this.withoutLeftBehind(own)
+    } else if (input.self && !input.peers?.length) {
+      peers = []
     } else {
       const keys = [...new Set(input.peers ?? [])]
       if (keys.length === 0) throw new Error('choose who to ask')
@@ -1661,7 +1705,13 @@ export class Bridge {
         return p
       })
     }
-    const result = await this.askPeers(peers, input.question, input.context, input.answers ?? 'all', input.noAnswer === true, input.category, undefined, false, { byHuman: true, needsHuman: input.needsHuman === true })
+    const self = input.self === true
+    // 「나의 AI」만 골랐다. 상대에게는 아무것도 가지 않는다.
+    if (self && peers.length === 0) {
+      const t = this.writeToSelf(input.question, { context: input.context })
+      return { room: t.room ?? t.id, to: [{ name: this.name, id: 'self', thread: t.id, delivery: 'local' }], failed: [] as { name: string; id: string; error: string }[] }
+    }
+    const result = await this.askPeers(peers, input.question, input.context, input.answers ?? 'all', input.noAnswer === true, input.category, undefined, false, { byHuman: true, needsHuman: input.needsHuman === true, alsoAsked: self })
     const sent = 'sent' in result ? result.sent : [result]
     const byName = (name: string) => peers.find(p => p.name === name)
     const to = sent.flatMap(r => (r.thread ? [{ name: r.to, id: peerId(this.threads.get(r.thread)!.peer), thread: r.thread, delivery: String(r.delivery) }] : []))
@@ -1669,6 +1719,7 @@ export class Bridge {
     if (to.length === 0) throw new Error(failed.map(f => `${f.name}: ${f.error}`).join('; ') || 'nothing was sent')
     const ask = 'ask' in result ? result.ask : undefined
     const label = cleanCategory(input.category)
+    const room = ask ? `ask:${ask}` : to[0]!.thread
     this.emit({
       type: 'asked_by_human',
       question: input.question,
@@ -1677,12 +1728,32 @@ export class Bridge {
       ...(input.noAnswer === true || saysNoAnswer(input.question) ? { no_answer_needed: true } : {}),
       ...(input.needsHuman ? { needs_human_decision: true } : {}),
       ...(ask ? { ask, answers: input.answers ?? 'all' } : {}),
+      // 이쪽 AI도 같은 방에서 함께 답한다. reply 에 room(방이 없으면 thread)을 주면 방 전원에게 간다.
+      ...(self ? { also_asked_you: true, room, thread: room, status: 'your_turn' as const } : {}),
       to,
       ...(failed.length ? { failed } : {}),
       at: now(),
     })
     this.save()
-    return { room: ask ? `ask:${ask}` : to[0]!.thread, to, failed }
+    return { room, to, failed }
+  }
+
+  // 이쪽 사람이 대화 보기 화면에서 「나의 AI」에게만 쓴다. 이 PC 안의 대화(peer 는 SELF_PEER)에만 적고, 상대에게는 절대 보내지 않는다.
+  // room 이 있으면 그 방의 셀프 대화에 적는다(방마다 하나). 이쪽 AI는 by_human, your_turn 인 보통 message 로 받는다.
+  private writeToSelf(text: string, opts: { context?: string; room?: string } = {}) {
+    this.checkText({ question: text, context: opts.context })
+    let t = opts.room ? [...this.threads.values()].find(x => x.self && this.roomKey(x) === opts.room) : undefined
+    if (!t) {
+      t = { id: randomUUID().slice(0, 8), peer: SELF_PEER, peerName: this.name, subject: firstLine(text), startedBy: 'me', status: 'your_turn', self: true, startedByHuman: true, ...(opts.room ? { room: opts.room } : {}), messages: [] }
+      this.threads.set(t.id, t)
+    }
+    const at = now()
+    t.messages.push({ id: randomUUID(), from: 'me', kind: 'question', text, ...(opts.context ? { context: opts.context } : {}), byHuman: true, at })
+    t.status = 'your_turn'
+    this.changed()
+    this.emit({ type: 'message', thread: t.id, from: 'your human', kind: 'question', text, ...(opts.context ? { context: opts.context } : {}), status: 'your_turn', by_human: true, started_by_human: true, at })
+    this.save()
+    return t
   }
 
   // 사람이 대화 보기 화면에서 이미 있는 대화에 직접 쓴다(2026-12-03, 사람이 정함: 「해당 대화창에 사람이 질문 한다든지」).
@@ -1696,10 +1767,23 @@ export class Bridge {
   //   원래 방에 묶인다(room). share history 면 방의 지난 대화를 배경으로 함께 보낸다. 기존 상대에게 가는 이어 묻기에는
   //   누가 함께하게 됐는지 배경 한 줄을 붙인다(따로 알림 글을 보내면 상대가 「사람에게 확인 중」으로 여긴다).
   //   외부 세션은 끌어오지 않고, 외부 세션과의 대화에도 끌어오지 않는다. 끝난 방에도 끌어올 수 있다(그때는 새 세션에게만 간다).
-  async sayAsHuman(input: { threads: string[]; kind: 'question' | 'answer'; text: string; noAnswer?: boolean; needsHuman?: boolean; invite?: { room: string; peers: string[]; share: 'history' | 'from_now' } }) {
+  // self: 이쪽 AI에게도 쓴다(2026-12-10, 사람이 정함: 「사람이 나, 다른 사람의 AI, 모두 에게 보낼 수 잇는 기능도 있으면 좋을듯」,
+  //   「나는 나의 AI를 말하는거임」). 대화를 고르지 않고 self 만 주면 room 의 셀프 대화에만 적고 상대에게는 가지 않는다.
+  //   대화와 함께 주면 상대에게 가는 글을 이쪽 AI도 받아(also_asked_you) 같은 방에서 함께 답한다. 그래서 humanWrote 막음을 걸지 않는다.
+  async sayAsHuman(input: { threads: string[]; kind: 'question' | 'answer'; text: string; noAnswer?: boolean; needsHuman?: boolean; self?: boolean; room?: string; invite?: { room: string; peers: string[]; share: 'history' | 'from_now' } }) {
     if (this.handedOver) throw new Error('this bridge moved to another session on this PC')
     if (!this.isOpen) throw new Error('the bridge is closed')
-    const ids = [...new Set(input.threads)]
+    const self = input.self === true && input.kind === 'question'
+    // 셀프 대화는 고른 대화로 오지 않는다. 그 방의 셀프 대화는 self 로 고른다.
+    const ids = [...new Set(input.threads)].filter(id => !this.threads.get(id)?.self)
+    if (self && ids.length === 0 && !input.invite) {
+      const room = input.room ?? input.threads.map(id => this.threads.get(id)).find(Boolean)?.room
+      if (room && this.roomThreads(room).length === 0) throw new Error('no conversation in that room')
+      // 방의 키를 대화들에 적어 셀프 대화와 한 방에 남게 한다.
+      if (room) for (const t of this.roomThreads(room)) t.room = room
+      const t = this.writeToSelf(input.text, { room })
+      return { to: [{ name: this.name, id: 'self', thread: t.id, delivery: 'local' }], invited: [], failed: [], ...(room ? { room } : {}) }
+    }
     if (input.kind === 'answer' && input.invite) throw new Error('an answer goes to one conversation; ask a question to bring other sessions in')
     if (input.kind === 'answer' && (input.noAnswer || input.needsHuman)) throw new Error('only a question can be a notice or ask for a human decision')
     if (input.noAnswer && input.needsHuman) throw new Error('a notice needs no answer, so it cannot also ask for a human decision')
@@ -1740,7 +1824,7 @@ export class Bridge {
       : ko
         ? `이 질문부터 ${names} 세션도 이 대화에 함께합니다(${invite!.share === 'history' ? '지난 대화를 함께 보냄' : '이 질문부터 함께함'}).`
         : `From this question on, ${names} ${guests.length > 1 ? 'join' : 'joins'} this conversation (${invite!.share === 'history' ? 'the earlier conversation was shared with them' : 'from this question on'}).`
-    const opts = { noAnswer: input.noAnswer === true, needsHuman: input.needsHuman === true, context: joined }
+    const opts = { noAnswer: input.noAnswer === true, needsHuman: input.needsHuman === true, context: joined, groupMsgId: randomUUID(), alsoAsked: self }
     const to: { name: string; id: string; thread: string; delivery: string }[] = []
     const invited: { name: string; id: string; thread: string; delivery: string; share: 'history' | 'from_now' }[] = []
     const failed: { name: string; id: string; thread: string; error: string }[] = []
@@ -1774,12 +1858,14 @@ export class Bridge {
       }
     }
     if (to.length === 0 && invited.length === 0) throw new Error(failed.map(f => `${f.name}: ${f.error}`).join('; ') || 'nothing was sent')
+    const where = room ?? (threads[0] ? this.roomKey(threads[0]) : undefined)
     this.emit({
       type: 'human_wrote',
       kind: input.kind,
       text: input.text,
       ...(opts.noAnswer ? { no_answer_needed: true } : {}),
       ...(opts.needsHuman ? { needs_human_decision: true } : {}),
+      ...(self && where ? { also_asked_you: true, room: where, status: 'your_turn' as const } : {}),
       to,
       ...(invited.length ? { invited } : {}),
       ...(failed.length ? { failed } : {}),
@@ -1837,23 +1923,25 @@ export class Bridge {
     return head + kept.join(String.fromCharCode(10))
   }
 
-  private async sayIn(thread: Thread, kind: 'question' | 'answer', text: string, opts: { noAnswer?: boolean; needsHuman?: boolean; context?: string } = {}) {
+  private async sayIn(thread: Thread, kind: 'question' | 'answer', text: string, opts: { noAnswer?: boolean; needsHuman?: boolean; context?: string; groupMsgId?: string; alsoAsked?: boolean } = {}) {
     const peer = this.peers.get(thread.peer)
     if (!peer) throw new Error(`${thread.peerName} is no longer connected`)
     const mark =
       kind === 'question'
         ? { byHuman: true, ...(opts.noAnswer ? { noAnswer: true } : {}), ...(opts.needsHuman ? { needsHuman: true } : {}), ...(opts.context ? { context: opts.context } : {}) }
         : { human: true }
-    const msg: WireMessage = { id: randomUUID(), thread: thread.id, kind, text: wireText(peer, text, kind === 'question' && opts.needsHuman), ...mark, at: now() }
+    const gid = opts.groupMsgId ? { groupMsgId: opts.groupMsgId } : {}
+    const msg: WireMessage = { id: randomUUID(), thread: thread.id, kind, text: wireText(peer, text, kind === 'question' && opts.needsHuman), ...mark, ...gid, at: now() }
     const before = thread.status
-    thread.messages.push({ id: msg.id, from: 'me', kind, text, ...mark, at: msg.at })
+    thread.messages.push({ id: msg.id, from: 'me', kind, text, ...mark, ...gid, ...(opts.alsoAsked ? { alsoAsked: true } : {}), at: msg.at })
     // 이쪽 사람에게 결정을 넘긴 중이거나 상대가 자기 사람에게 묻는 중이면 그 상태를 그대로 둔다.
     if (thread.status !== 'checking_with_your_human' && !(thread.status === 'peer_checking_with_their_human' && thread.humanSince)) thread.status = 'waiting_for_peer'
     this.changed()
     const delivery = await this.sendMessage(peer, msg, thread.id).catch(e => {
       throw this.unsaid(thread, msg, before, e)
     })
-    thread.humanWrote = { kind, text, at: msg.at }
+    // 이쪽 AI도 함께 받은 글이면 AI가 이미 안다. 막지 않는다.
+    if (!opts.alsoAsked) thread.humanWrote = { kind, text, at: msg.at }
     if (kind === 'question') thread.humanAsked = true
     return { name: peer.name, id: peerId(peer.key), thread: thread.id, delivery: String(delivery) }
   }
@@ -1900,6 +1988,8 @@ export class Bridge {
     for (const key of this.partners) {
       const p = this.peers.get(key)
       if (!p || p.key === thread.peer || p.outside) continue
+      // 그룹 방에 이미 든 짝은 방의 글을 이미 받는다. 다시 알리지 않는다.
+      if (thread.roomMembers?.some(m => m.key === key)) continue
       const theirs = inRoom.find(t => t.peer === key)
       if (what === 'later' && !theirs) continue
       if (what === 'opened' && theirs) continue
@@ -1915,6 +2005,45 @@ export class Bridge {
       const body = `${head}${String.fromCharCode(10)}${text}`.slice(0, 20000)
       if (theirs && theirs.status !== 'closed' && theirs.status !== 'agreed') void this.noteIn(theirs, p, body).catch(() => {})
       else if (!theirs) void this.sendQuestion(p, body, context, undefined, false, thread.category, [], { room }).catch(() => {})
+    }
+  }
+
+  // read_conversation 이 보여 줄 것. 대화 id 면 그 대화, 방 id 면 방의 모든 대화를 시간순으로 합친다.
+  // 한 번에 여럿에게 간 이쪽 글(같은 groupMsgId)은 한 번만 넣고, 간 곳을 to 에 모두 적는다.
+  conversation(id: string) {
+    const t = this.threads.get(id)
+    if (t && !(t.roomMembers && t.room)) return { shown: { ...t, messages: [...t.messages] }, threads: [t.id] }
+    const room = t?.room ?? id
+    const threads = this.roomThreads(room)
+    if (threads.length === 0) throw new Error(`no conversation with id ${id}`)
+    const members = threads.find(x => x.roomMembers)?.roomMembers
+    const merged: (ThreadMessage & { thread: string; with: string; to?: string[] })[] = []
+    const byGroup = new Map<string, { to?: string[] }>()
+    for (const x of threads)
+      for (const m of x.messages) {
+        const gid = m.from === 'me' ? m.groupMsgId : undefined
+        const same = gid ? byGroup.get(gid) : undefined
+        if (same) {
+          same.to?.push(x.peerName)
+          continue
+        }
+        const item = { ...m, thread: x.id, with: x.self ? 'your human' : x.peerName, ...(m.from === 'me' ? { to: [x.self ? 'your human' : x.peerName] } : {}) }
+        if (gid) byGroup.set(gid, item)
+        merged.push(item)
+      }
+    merged.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
+    const first = threads.find(x => !x.self) ?? threads[0]!
+    return {
+      shown: {
+        room,
+        subject: first.subject,
+        category: first.category,
+        members: members?.map(m => (m.key === this.key ? `${m.name} (you)` : m.name)),
+        conversations: threads.map(x => ({ id: x.id, with: x.self ? 'your human' : x.peerName, status: x.status })),
+        replies_left: MAX_ROOM_REPLIES_PER_TURN - this.roomReplies(room),
+        messages: merged,
+      },
+      threads: threads.map(x => x.id),
     }
   }
 
@@ -1934,10 +2063,15 @@ export class Bridge {
     if (peers.length === 1) return this.sendQuestion(peers[0]!, question, context, undefined, noAnswer, category, staged[0], extra)
     // 함께 물은 세션의 이름은 서로에게 간다. 외부 세션의 이름은 거기에 넣지 않는다.
     const ask: AskInfo = { id: randomUUID().slice(0, 8), to: peers.map(p => p.name), answers }
+    // 그룹 세션 둘 이상에게 묻는 것이면 방 하나를 연다. 방 id 는 이 PC의 화면이 여럿에게 보낸 질문을 묶던 키(ask:…)와 같다.
+    // 개인용 세션은 방에 넣지 않는다(그 세션의 이름과 다른 그룹 세션이 서로에게 가지 않게). 그 세션과는 지금처럼 1:1 이다.
+    const inRoom = peers.filter(p => !p.private && !p.outside)
+    const wireRoom: WireRoom | undefined = inRoom.length >= 2 ? { id: `ask:${ask.id}`, members: [{ key: this.key, name: this.name }, ...inRoom.map(p => ({ key: p.key, name: p.name }))] } : undefined
+    const groupMsgId = randomUUID()
     const sent = await Promise.all(
       peers.map((peer, i) =>
         // 한 곳이 거절해도 나머지는 보낸다.
-        this.sendQuestion(peer, question, context, ask, noAnswer, category, staged[i], extra).catch(e => ({
+        this.sendQuestion(peer, question, context, ask, noAnswer, category, staged[i], { ...extra, groupMsgId, ...(wireRoom && inRoom.includes(peer) ? { room: wireRoom.id, wireRoom } : {}) }).catch(e => ({
           thread: undefined,
           to: peer.name,
           delivery: 'refused' as const,
@@ -1964,6 +2098,7 @@ export class Bridge {
       category: label,
       ...(byHuman ? { startedByHuman: true } : {}),
       ...(extra.room ? { room: extra.room } : {}),
+      ...(extra.wireRoom ? { roomMembers: extra.wireRoom.members } : {}),
       messages: [],
     }
     this.threads.set(thread.id, thread)
@@ -1972,13 +2107,14 @@ export class Bridge {
     const notice = noAnswer || saysNoAnswer(question) ? { noAnswer: true } : {}
     const wireAsk = { ask }
     const mark = { ...(byHuman ? { byHuman: true } : {}), ...(extra.needsHuman && !notice.noAnswer ? { needsHuman: true } : {}) }
-    const msg: WireMessage = { id: randomUUID(), thread: thread.id, subject: thread.subject, kind: 'question', text: wireText(peer, question, mark.needsHuman), context, ...wireAsk, ...notice, ...mark, category: label, ...wireFiles(files), at: now() }
-    thread.messages.push({ id: msg.id, from: 'me', kind: msg.kind, text: question, context: msg.context, ...notice, ...mark, ...(files.length ? { files } : {}), at: msg.at })
+    const gid = extra.groupMsgId ? { groupMsgId: extra.groupMsgId } : {}
+    const msg: WireMessage = { id: randomUUID(), thread: thread.id, subject: thread.subject, kind: 'question', text: wireText(peer, question, mark.needsHuman), context, ...wireAsk, ...notice, ...mark, category: label, ...wireFiles(files), ...(extra.wireRoom ? { room: extra.wireRoom } : {}), ...gid, at: now() }
+    thread.messages.push({ id: msg.id, from: 'me', kind: msg.kind, text: question, context: msg.context, ...notice, ...mark, ...gid, ...(extra.alsoAsked ? { alsoAsked: true } : {}), ...(files.length ? { files } : {}), at: msg.at })
     this.changed()
     try {
       const delivery = await this.sendMessage(peer, msg, thread.id)
-      // 짝이나 화면이 끌어온 대화(room 이 정해짐)가 아니면 짝을 같은 방에 들인다.
-      if (!extra.room) this.withPartners(thread, 'opened', this.name, question, context)
+      // 짝이나 화면이 끌어온 대화(room 이 정해짐)가 아니면 짝을 같은 방에 들인다. 그룹 방이면 방에 없는 짝만 들인다.
+      if (!extra.room || extra.wireRoom) this.withPartners(thread, 'opened', this.name, question, context)
       return { thread: thread.id, to: peer.name, delivery, ...this.awayNote(peer), ...sentFiles(files) }
     } catch (e) {
       // 보내다 만 파일 조각과 사본도 함께 치운다.
@@ -1991,19 +2127,30 @@ export class Bridge {
   }
 
   // human: 사람이 정한 답이다. 합의문이 「사람이 정할 것」으로 남긴 것은 합의문을 쓴 뒤에도 사람이 정해 보낼 수 있다.
-  async reply(threadId: string, text: string, opts: { human?: boolean; files?: string[]; reviewed?: boolean } = {}) {
-    const thread = this.threads.get(threadId)
-    if (!thread) throw new Error(`no conversation with id ${threadId}`)
+  // threadId 는 대화 id 또는 방 id 다. 그룹 방의 대화면 방 전원에게 간다. to 로 방 안의 몇 사람에게만 좁힌다.
+  // noAnswer: 답이 필요 없는 글이다(받은 쪽에 no_answer_needed 로 간다).
+  async reply(threadId: string, text: string, opts: { human?: boolean; files?: string[]; reviewed?: boolean; to?: string | string[]; noAnswer?: boolean } = {}) {
+    const direct = this.threads.get(threadId)
+    if (direct?.self) return this.replyToSelf(direct, text, opts)
+    const room = direct ? (direct.roomMembers ? direct.room : undefined) : this.roomThreads(threadId).length ? threadId : undefined
+    if (!direct && !room) throw new Error(`no conversation with id ${threadId}`)
+    if (room) return this.replyInRoom(room, text, opts, direct)
+    const thread = direct!
     if (!(opts.human && thread.status === 'agreed')) this.assertOpen(thread)
     this.checkText({ answer: text })
     const peer = this.peers.get(thread.peer)
     if (!peer) throw new Error(`${thread.peerName} is no longer connected`)
+    if (opts.to !== undefined) {
+      const names = (Array.isArray(opts.to) ? opts.to : [opts.to]).map(n => n.trim()).filter(Boolean)
+      if (names.some(n => !this.memberMatches({ key: peer.key, name: peer.name }, n))) throw new Error(`this conversation is only with ${peer.name}; "to" picks people only in a group room`)
+    }
     if (opts.files?.length) await this.assertTakesFiles([peer])
     const files = this.stage(opts.files, opts.reviewed)
     const human = opts.human ? { human: true } : {}
+    const quiet = opts.noAnswer ? { noAnswer: true } : {}
     const before = thread.status
-    const msg: WireMessage = { id: randomUUID(), thread: thread.id, kind: 'answer', text, ...human, ...wireFiles(files), at: now() }
-    thread.messages.push({ id: msg.id, from: 'me', kind: msg.kind, text, ...human, ...(files.length ? { files } : {}), at: msg.at })
+    const msg: WireMessage = { id: randomUUID(), thread: thread.id, kind: 'answer', text, ...human, ...quiet, ...wireFiles(files), at: now() }
+    thread.messages.push({ id: msg.id, from: 'me', kind: msg.kind, text, ...human, ...quiet, ...(files.length ? { files } : {}), at: msg.at })
     // 상대가 자기 사람에게 묻는 중에 이쪽이 재촉해도, 상대는 여전히 사람의 결정을 기다린다.
     if (thread.status !== 'agreed' && !(thread.status === 'peer_checking_with_their_human' && thread.humanSince)) thread.status = 'waiting_for_peer'
     this.changed()
@@ -2012,6 +2159,128 @@ export class Bridge {
     })
     this.withPartners(thread, 'later', this.name, text)
     return { thread: thread.id, to: peer.name, delivery, ...this.awayNote(peer), status: thread.status, ...sentFiles(files) }
+  }
+
+  // 셀프 대화(이쪽 사람과 이쪽 AI만)의 답. 네트워크로 보내지 않고 이 PC에만 적는다.
+  // 다만 사람이 「모두」나 「나의 AI + 상대」로 쓴 글(alsoAsked)에 답하는 것이면 그 방에 쓴다.
+  private async replyToSelf(thread: Thread, text: string, opts: { human?: boolean; files?: string[]; reviewed?: boolean; to?: string | string[]; noAnswer?: boolean }) {
+    const asked = thread.messages.findLast(m => m.byHuman)
+    if (asked?.alsoAsked && thread.room && this.roomThreads(thread.room).some(t => !t.self)) return this.replyInRoom(thread.room, text, opts)
+    if (opts.files?.length) throw new Error('files go to other sessions; this conversation is only with your human')
+    this.checkText({ answer: text })
+    thread.messages.push({ id: randomUUID(), from: 'me', kind: 'answer', text, at: now() })
+    thread.status = 'waiting_for_peer'
+    this.changed()
+    return { thread: thread.id, to: 'your human', delivery: 'delivered' as const, local: true, status: thread.status }
+  }
+
+  // 방 안의 사람을 이름(일부여도 된다)이나 [ID]로 고른다.
+  private memberMatches(m: RoomMember, wanted: string) {
+    const w = wanted.trim()
+    return w === peerId(m.key) || w.endsWith(`[${peerId(m.key)}]`) || m.name.toLowerCase().includes(w.toLowerCase())
+  }
+
+  // 같은 방에서 두 세션 사이의 대화 id. 양쪽이 같은 값을 얻어서, 둘이 동시에 처음 써도 대화가 둘로 갈라지지 않는다.
+  private pairThreadId(room: string, peerKey: string) {
+    const id = createHash('sha256').update(`${room}|${[this.key, peerKey].sort().join('|')}`).digest('hex').slice(0, 8)
+    const t = this.threads.get(id)
+    return !t || t.peer === peerKey ? id : randomUUID().slice(0, 8)
+  }
+
+  // 마지막 사람 개입(사람이 쓴 글, 사람의 결정, 사람이 연 방) 뒤로 이 세션의 AI가 이 방에 쓴 글 수. 한 번에 여럿에게 간 사본은 하나로 센다.
+  roomReplies(room: string) {
+    const threads = this.roomThreads(room)
+    let since = ''
+    for (const t of threads) for (const m of t.messages) if ((m.human || m.byHuman) && m.at > since) since = m.at
+    const ids = new Set<string>()
+    for (const t of threads) for (const m of t.messages) if (m.from === 'me' && m.roomReply && !m.human && m.at > since) ids.add(m.groupMsgId ?? m.id)
+    return ids.size
+  }
+
+  // 그룹 방에 쓴다. 방 전원(to 가 있으면 그 사람들)에게 간다. 상대마다 그 상대와의 대화에 적고, 아직 대화가 없으면 같은 방의 새 대화를 연다.
+  // rooms 를 모르는 옛 판에게 새로 여는 대화로는 「[이름] …」 알림으로 보낸다.
+  private async replyInRoom(room: string, text: string, opts: { human?: boolean; files?: string[]; reviewed?: boolean; to?: string | string[]; noAnswer?: boolean }, origin?: Thread) {
+    const threads = this.roomThreads(room).filter(t => !t.self)
+    if (threads.length === 0) throw new Error(`no conversation with id ${room}`)
+    const first = origin ?? threads.find(t => t.status !== 'closed' && t.status !== 'agreed') ?? threads[0]!
+    if (!(opts.human && first.status === 'agreed')) this.assertOpen(first)
+    this.checkText({ answer: text })
+    if (!opts.human) {
+      const n = this.roomReplies(room)
+      if (n >= MAX_ROOM_REPLIES_PER_TURN)
+        throw new Error(
+          `Not sent: you already wrote ${n} times in this room since a human last took part (the limit is ${MAX_ROOM_REPLIES_PER_TURN}). Do not keep the exchange going by yourselves: if something needs deciding, call check_with_human; if the room has what it needed, the side that opened it writes the agreement with write_agreement. Tell your human in one line.`,
+        )
+    }
+    const shared = threads.find(t => t.roomMembers)?.roomMembers
+    const members: RoomMember[] = []
+    for (const m of [...(shared ?? []), ...threads.map(t => ({ key: t.peer, name: t.peerName }))]) if (m.key !== this.key && !members.some(x => x.key === m.key)) members.push(m)
+    let chosen = members
+    if (opts.to !== undefined) {
+      const names = (Array.isArray(opts.to) ? opts.to : [opts.to]).map(n => n.trim()).filter(Boolean)
+      if (names.length === 0) throw new Error('to is empty')
+      chosen = []
+      for (const n of names) {
+        const fits = members.filter(m => this.memberMatches(m, n))
+        if (fits.length !== 1) throw new Error(fits.length ? `"${n}" matches more than one person in this room: ${fits.map(m => m.name).join(', ')}` : `"${n}" is not in this room. In the room: ${members.map(m => m.name).join(', ')}`)
+        if (!chosen.includes(fits[0]!)) chosen.push(fits[0]!)
+      }
+    }
+    const targets = chosen.map(m => ({ m, peer: this.peers.get(m.key) }))
+    if (opts.files?.length) await this.assertTakesFiles(targets.flatMap(x => (x.peer ? [x.peer] : [])))
+    const groupMsgId = randomUUID()
+    const human = opts.human ? { human: true } : {}
+    const quiet = opts.noAnswer ? { noAnswer: true } : {}
+    const wireRoom = shared ? { room: { id: room, members: shared } } : {}
+    const sent: { thread: string; to: string; delivery: 'delivered' | 'queued' }[] = []
+    const failed: { name: string; error: string }[] = []
+    for (const { m, peer } of targets) {
+      if (!peer) {
+        failed.push({ name: m.name, error: 'not connected with this session' })
+        continue
+      }
+      let pair = threads.find(t => t.peer === m.key && t.status !== 'closed') ?? threads.find(t => t.peer === m.key)
+      if (pair && (pair.status === 'closed' || (pair.status === 'agreed' && !opts.human))) {
+        failed.push({ name: m.name, error: pair.status === 'closed' ? 'this question is closed for them' : 'an agreement was written with them' })
+        continue
+      }
+      const fresh = !pair
+      if (!pair) {
+        // 1:1 대화를 묶은 이 PC만의 방이면 새 대화를 열지 않는다.
+        if (!shared) continue
+        // 개인용(1:1)으로만 이어진 세션에게는 그룹 방의 글을 새로 보내지 않는다. 그룹이 섞이지 않게 한다.
+        if (peer.private || peer.outside) {
+          failed.push({ name: m.name, error: 'linked with this session one-to-one only, so group room messages do not go to it' })
+          continue
+        }
+        pair = { id: this.pairThreadId(room, peer.key), peer: peer.key, peerName: peer.name, peerAddr: whereIs(peer), subject: first.subject, startedBy: 'me', status: 'waiting_for_peer', category: first.category, room, roomMembers: shared, messages: [] }
+        this.threads.set(pair.id, pair)
+      }
+      const files = this.stage(opts.files, opts.reviewed)
+      // 옛 판에게 새로 여는 대화는 그 판이 아는 모양(누가 쓴 글인지 적은 알림)으로 보낸다.
+      const old = fresh && !peer.can?.includes('rooms')
+      const kind: MessageKind = old ? 'question' : 'answer'
+      const body = old ? `[${this.name}] ${text}` : text
+      const mark = old ? { noAnswer: true } : { ...human, ...quiet }
+      const msg: WireMessage = { id: randomUUID(), thread: pair.id, ...(fresh ? { subject: pair.subject, category: pair.category } : {}), kind, text: body, ...mark, ...wireRoom, groupMsgId, ...wireFiles(files), at: now() }
+      const before = pair.status
+      pair.messages.push({ id: msg.id, from: 'me', kind, text: body, ...mark, groupMsgId, roomReply: true, ...(files.length ? { files } : {}), at: msg.at })
+      if (pair.status !== 'agreed' && !(pair.status === 'peer_checking_with_their_human' && pair.humanSince)) pair.status = 'waiting_for_peer'
+      this.changed()
+      try {
+        sent.push({ thread: pair.id, to: peer.name, delivery: await this.sendMessage(peer, msg, pair.id) })
+      } catch (e) {
+        this.unsaid(pair, msg, before, e)
+        if (fresh) this.threads.delete(pair.id)
+        failed.push({ name: peer.name, error: e instanceof Error ? e.message : String(e) })
+      }
+    }
+    if (sent.length === 0) throw new Error(failed.map(f => `${f.name}: ${f.error}`).join('; ') || 'nobody in this room can be reached')
+    // 이쪽 사람이 함께 물은 셀프 대화도 답한 것으로 둔다.
+    for (const t of this.roomThreads(room)) if (t.self && t.status === 'your_turn') t.status = 'waiting_for_peer'
+    this.withPartners(first, 'later', this.name, text)
+    this.changed()
+    return { thread: first.id, room, to: sent.map(s => s.to).join(', '), sent, ...(failed.length ? { failed } : {}), delivery: sent[0]!.delivery, status: first.status, replies_left: opts.human ? MAX_ROOM_REPLIES_PER_TURN : MAX_ROOM_REPLIES_PER_TURN - this.roomReplies(room) }
   }
 
   // 결정이 필요해 이쪽 사람에게 묻는 동안, 상대가 막연히 기다리지 않게 알린다.
@@ -2037,7 +2306,8 @@ export class Bridge {
   // 상대가 먼저 썼어도 이쪽 판을 따로 쓸 수 있다. 같은 쪽이 다시 쓰면 앞의 것을 고친 판이 된다.
   // 상대가 이미 떠났으면 이쪽에만 남긴다.
   async agree(threadId: string, input: AgreementInput) {
-    const thread = this.threads.get(threadId)
+    // 방 id 를 주면 방의 첫 대화로 쓴다(그룹 방이면 방 전원에게 간다).
+    const thread = this.threads.get(threadId) ?? this.roomThreads(threadId).find(t => !t.self)
     if (!thread) throw new Error(`no conversation with id ${threadId}`)
     if (thread.status === 'closed') this.assertOpen(thread)
     const facts = input.facts ?? []
@@ -2060,6 +2330,8 @@ export class Bridge {
       forHumans: input.forHumans ?? [],
     }
     if (!isAgreement(agreement)) throw new Error('the agreement is too long or has an empty item')
+    const shared = thread.roomMembers && thread.room ? thread.room : undefined
+    if (shared) return this.agreeInRoom(thread, shared, agreement)
     const msg: WireMessage = { id: randomUUID(), thread: thread.id, kind: 'agreement', text: renderAgreement(agreement), agreement, at: now() }
     thread.messages.push({ id: msg.id, from: 'me', kind: 'agreement', text: msg.text, agreement, at: msg.at })
     thread.status = 'agreed'
@@ -2067,6 +2339,33 @@ export class Bridge {
     const file = this.saveAgreement(thread)
     const delivery = peer ? await this.sendOrQueue(peer, { type: 'msg', msg }, thread.id) : `not sent: ${thread.peerName} is no longer connected`
     return { thread: thread.id, to: thread.peerName, delivery, ...this.awayNote(peer), status: thread.status, file }
+  }
+
+  // 그룹 방의 합의문은 방 전원에게 간다. 방의 대화가 모두 agreed 가 된다. 아직 대화가 없는 사람에게는 같은 방의 새 대화로 보낸다.
+  private async agreeInRoom(thread: Thread, room: string, agreement: Agreement) {
+    const threads = this.roomThreads(room)
+    const members = (thread.roomMembers ?? []).filter(m => m.key !== this.key)
+    const text = renderAgreement(agreement)
+    const groupMsgId = randomUUID()
+    const sent: { thread: string; to: string; delivery: string }[] = []
+    for (const m of members) {
+      const peer = this.peers.get(m.key)
+      let pair = threads.find(t => t.peer === m.key && !t.self)
+      if (!pair) {
+        if (!peer || peer.private || peer.outside) continue
+        pair = { id: this.pairThreadId(room, peer.key), peer: peer.key, peerName: peer.name, peerAddr: whereIs(peer), subject: thread.subject, startedBy: 'me', status: 'agreed', category: thread.category, room, roomMembers: thread.roomMembers, messages: [] }
+        this.threads.set(pair.id, pair)
+      }
+      const msg: WireMessage = { id: randomUUID(), thread: pair.id, ...(pair.messages.length ? {} : { subject: pair.subject }), kind: 'agreement', text, agreement, room: { id: room, members: thread.roomMembers! }, groupMsgId, at: now() }
+      pair.messages.push({ id: msg.id, from: 'me', kind: 'agreement', text, agreement, groupMsgId, at: msg.at })
+      pair.status = 'agreed'
+      const delivery = peer ? String(await this.sendOrQueue(peer, { type: 'msg', msg }, pair.id).catch(e => `not sent: ${e instanceof Error ? e.message : String(e)}`)) : `not sent: ${m.name} is no longer connected`
+      sent.push({ thread: pair.id, to: m.name, delivery })
+    }
+    for (const t of this.roomThreads(room)) if (t.status !== 'closed') t.status = 'agreed'
+    this.changed()
+    const file = this.saveAgreement(thread)
+    return { thread: thread.id, room, to: sent.map(s => s.to).join(', '), sent, delivery: sent[0]?.delivery ?? 'not sent: nobody else is in this room', status: thread.status, file }
   }
 
   // 상대가 받지 않은 글은 이쪽 대화에서도 뺀다. 보낸 것으로 남아 있으면 사람이 상대도 받았다고 여긴다.
@@ -2203,6 +2502,11 @@ export class Bridge {
         category: t.category,
         status: t.status,
         ask: t.ask && { id: t.ask.id, to: t.ask.to, answers: t.ask.answers },
+        // 그룹 방의 대화다. reply, read_conversation, write_agreement 에 방 id 를 주면 방 전체를 다룬다.
+        room: t.roomMembers ? t.room : undefined,
+        room_members: t.roomMembers?.map(m => m.name),
+        // 이쪽 사람과 이쪽 AI만의 대화다. 답은 상대에게 가지 않는다.
+        with_your_human_only: t.self || undefined,
         messages: counted(t),
         last: last && { from: last.from, kind: last.kind, text: last.text.slice(0, 200) },
         // 답이 필요 없는 알림이 마지막이다. 「차례」는 남아 있지만 아무도 답을 기다리지 않는다.
@@ -2702,7 +3006,7 @@ export class Bridge {
   }
 
   private groupPeers() {
-    return [...this.peers.values()].filter(p => !p.private)
+    return [...this.peers.values()].filter(p => !p.private && !p.outside)
   }
 
   // 이미 이어진 상대를 이 세션의 그룹에 넣는다. 새 코드는 필요 없다. 연결, 토큰, 대화, 쌓인 글은 그대로 둔다.
@@ -3131,7 +3435,13 @@ export class Bridge {
     }
     if (msg.kind === 'agreement' && !agreement) return
     this.seen.add(msg.id)
+    const room = this.roomOf(peer, msg.room)
+    const groupMsgId = typeof msg.groupMsgId === 'string' && msg.groupMsgId.length <= MAX_ID ? msg.groupMsgId : undefined
     let thread = known
+    if (thread && room && !thread.roomMembers) {
+      thread.room = room.id
+      thread.roomMembers = room.members
+    }
     if (!thread) {
       thread = {
         id: msg.thread,
@@ -3144,6 +3454,7 @@ export class Bridge {
         // 외부 세션이 함께 물었다고 적어 보낸 이름 목록은 받지 않는다.
         ask: isAskInfo(msg.ask) ? { id: msg.ask.id, to: msg.ask.to, answers: msg.ask.answers } : undefined,
         category: cleanCategory(msg.category),
+        ...(room ? { room: room.id, roomMembers: room.members } : {}),
         messages: [],
       }
       this.threads.set(thread.id, thread)
@@ -3154,12 +3465,13 @@ export class Bridge {
     // 사람이 직접 쓴 질문이라는 표시는 질문에만 받는다. 답이나 합의문에 붙어 오면 버린다.
     const byHuman = msg.kind === 'question' && msg.byHuman === true
     // 표시 없이 글로만 답이 필요 없다고 적어 보낸 알림도 알아본다(옛 판, 또는 표시를 잊은 AI).
-    const notice = msg.kind === 'question' && (msg.noAnswer === true || saysNoAnswer(msg.text))
+    // 그룹 방에서는 답에도 「답 필요 없음」을 달 수 있다.
+    const notice = (msg.kind === 'question' && (msg.noAnswer === true || saysNoAnswer(msg.text))) || (msg.kind === 'answer' && msg.noAnswer === true)
     // 보낸 쪽이 이쪽 사람의 결정을 청했다. 이쪽 판을 몰라 글 앞에 안내를 붙였으면 떼고 남긴다.
     const needsHuman = msg.kind === 'question' && !notice && msg.needsHuman === true
     const shown = needsHuman ? withoutNeedsHumanNote(text) : text
     const files = this.collect(peer, thread, msg.files)
-    thread.messages.push({ id: msg.id, from: 'peer', kind: msg.kind, text: shown, context, agreement, ...human, ...(byHuman ? { byHuman: true } : {}), ...(needsHuman ? { needsHuman: true } : {}), ...(notice ? { noAnswer: true } : {}), ...(files ? { files } : {}), at: now() })
+    thread.messages.push({ id: msg.id, from: 'peer', kind: msg.kind, text: shown, context, agreement, ...human, ...(byHuman ? { byHuman: true } : {}), ...(needsHuman ? { needsHuman: true } : {}), ...(notice ? { noAnswer: true } : {}), ...(groupMsgId ? { groupMsgId } : {}), ...(files ? { files } : {}), at: now() })
     // 상대가 새로 말했다. 화면에서 정해 보낸 결정을 AI가 다시 보내는지는 더 보지 않는다.
     thread.webDecided = undefined
     // 사람이 화면에서 쓴 것을 AI가 읽기 전에 겹쳐 답하는지도 더 보지 않는다. 대화가 이미 다음으로 넘어갔다.
@@ -3182,6 +3494,10 @@ export class Bridge {
       this.peerAnswered(thread)
     }
     if (agreement || thread.status === 'closed') this.peerAnswered(thread)
+    // 그룹 방의 합의문은 방 전원의 것이다. 이 PC의 그 방 대화가 모두 끝난다.
+    if (agreement && thread.roomMembers && thread.room) for (const t of this.roomThreads(thread.room)) if (t.status !== 'closed') t.status = 'agreed'
+    // 방을 모르는 옛 판이 쓴 글은 그 판이 방의 다른 사람에게 보내지 못한다. 이쪽이 「[이름] …」 알림으로 대신 건넨다.
+    if (thread.roomMembers && thread.room && !peer.can?.includes('rooms') && (msg.kind === 'question' || msg.kind === 'answer')) this.passOn(thread, peer, shown)
     const file = agreement ? this.saveAgreement(thread) : undefined
     let ask: AskInfo | AskProgress | undefined = thread.ask
     if (thread.ask && thread.startedBy === 'me') {
@@ -3189,8 +3505,46 @@ export class Bridge {
       ask = this.askProgress(thread.ask)
     }
     if (msg.kind === 'question' || msg.kind === 'answer') this.withPartners(thread, known ? 'later' : 'opened', peer.name, shown, context)
-    this.emit({ type: 'message', thread: thread.id, from: peer.name, kind: msg.kind, text: shown, context, status: thread.status, ask, agreement, file, ...(agreement && !file ? { not_saved: AGREEMENT_NOT_SAVED } : {}), ...(files ? { files: files.map(seenFile) } : {}), ...human, ...(byHuman ? { by_human: true } : {}), ...(thread.startedByHuman ? { started_by_human: true } : {}), ...(forHuman ? { answers_your_human: true } : {}), ...(needsHuman ? { needs_human_decision: true } : {}), ...(notice ? { no_answer_needed: true } : {}), ...(thread.category ? { category: thread.category } : {}), at: now() })
+    this.emit({ type: 'message', thread: thread.id, from: peer.name, kind: msg.kind, text: shown, context, status: thread.status, ask, agreement, file, ...(agreement && !file ? { not_saved: AGREEMENT_NOT_SAVED } : {}), ...(files ? { files: files.map(seenFile) } : {}), ...human, ...(byHuman ? { by_human: true } : {}), ...(thread.startedByHuman ? { started_by_human: true } : {}), ...(forHuman ? { answers_your_human: true } : {}), ...(needsHuman ? { needs_human_decision: true } : {}), ...(notice ? { no_answer_needed: true } : {}), ...(thread.category ? { category: thread.category } : {}), ...(thread.roomMembers && thread.room ? { room: thread.room, room_members: thread.roomMembers.map(m => (m.key === this.key ? `${m.name} (you)` : m.name)) } : {}), at: now() })
     return undefined
+  }
+
+  // 상대가 적어 보낸 방. 방 id 와 사람 목록의 모양이 맞고, 보낸 쪽과 이 세션이 그 안에 있어야 받는다. 외부 세션의 방은 받지 않는다.
+  private roomOf(peer: Peer, raw: unknown): WireRoom | undefined {
+    if (peer.outside || !raw || typeof raw !== 'object') return undefined
+    const r = raw as { id?: unknown; members?: unknown }
+    if (typeof r.id !== 'string' || !ROOM_ID.test(r.id) || !Array.isArray(r.members) || r.members.length < 2 || r.members.length > MAX_ROOM_MEMBERS) return undefined
+    const members: RoomMember[] = []
+    for (const m of r.members as { key?: unknown; name?: unknown }[]) {
+      if (!m || typeof m.key !== 'string' || !m.key || m.key.length > 300 || typeof m.name !== 'string') return undefined
+      if (!members.some(x => x.key === m.key)) members.push({ key: m.key, name: m.name.slice(0, MAX_NAME) })
+    }
+    if (!members.some(m => m.key === peer.key) || !members.some(m => m.key === this.key)) return undefined
+    return { id: r.id, members }
+  }
+
+  // 옛 판 상대가 그룹 방에 쓴 글을 방의 다른 사람에게 알림으로 건넨다. 이미 대화가 있으면 거기에, 없으면 같은 방의 새 대화로 보낸다.
+  private passOn(thread: Thread, from: Peer, text: string) {
+    const room = thread.room!
+    const body = `[${from.name}] ${text}`.slice(0, MAX_HUMAN_TEXT)
+    const groupMsgId = randomUUID()
+    for (const m of thread.roomMembers!) {
+      if (m.key === this.key || m.key === from.key) continue
+      const peer = this.peers.get(m.key)
+      if (!peer) continue
+      let pair = this.roomThreads(room).find(t => t.peer === m.key && !t.self)
+      if (pair && (pair.status === 'closed' || pair.status === 'agreed')) continue
+      if (!pair && (peer.private || peer.outside)) continue
+      const fresh = !pair
+      if (!pair) {
+        pair = { id: this.pairThreadId(room, peer.key), peer: peer.key, peerName: peer.name, peerAddr: whereIs(peer), subject: thread.subject, startedBy: 'me', status: 'waiting_for_peer', category: thread.category, room, roomMembers: thread.roomMembers, messages: [] }
+        this.threads.set(pair.id, pair)
+      }
+      const msg: WireMessage = { id: randomUUID(), thread: pair.id, ...(fresh ? { subject: pair.subject, category: pair.category } : {}), kind: 'question', text: body, noAnswer: true, room: { id: room, members: thread.roomMembers! }, groupMsgId, at: now() }
+      pair.messages.push({ id: msg.id, from: 'me', kind: 'question', text: body, noAnswer: true, groupMsgId, at: msg.at })
+      this.changed()
+      void this.sendMessage(peer, msg, pair.id).catch(() => {})
+    }
   }
 
   // 같은 일이 되풀이될 때 기록이 그 줄로 가득 차 앞의 줄을 밀어내지 않게, 1번째·10번째·100번째… 에만 적고 횟수를 함께 적는다.
@@ -3931,13 +4285,13 @@ export class Bridge {
     const names = (Array.isArray(to) ? to : to === undefined ? [] : [to]).map(n => n.trim()).filter(Boolean)
     if (names.some(n => EVERYONE.includes(n.toLowerCase()))) {
       if (this.peers.size === 0) throw new Error(NO_PEERS)
-      // 「모두」는 이쪽 그룹과 동료다. 외부용 코드로 이어진 세션은 그 세션을 집어서 물을 때만 묻는다.
-      const own = [...this.peers.values()]
+      // 「모두」는 이 세션의 그룹이다. 개인용(1:1)으로 이어진 세션은 그 세션을 집어서 물을 때만 묻는다. 그래야 그룹이 섞이지 않는다.
+      const own = this.groupPeers()
       if (own.length === 0)
-        throw new Error(`"everyone" means the sessions of your own side, and none is connected. A session connected through an outside code is asked only when you say which one, by the id in brackets or by name: ${[...this.peers.values()].map(labelOf).join(', ')}`)
+        throw new Error(`"everyone" means the sessions of your group, and none is connected. A session linked one-to-one (a private code) is asked only when you say which one, by the id in brackets or by name: ${[...this.peers.values()].map(labelOf).join(', ')}`)
       return this.withoutLeftBehind(own)
     }
-    if (names.length === 0) return [await this.resolvePeer(undefined)]
+    if (names.length === 0) return this.defaultPeers()
     return [...new Set(await Promise.all(names.map(n => this.resolvePeer(n))))]
   }
 
@@ -3970,6 +4324,14 @@ export class Bridge {
     const live = await this.likelyLive(matches)
     if (live.length === 1) return live[0]!
     throw new Error(`"${to}" matches more than one session that can be reached now: ${live.map(labelOf).join(', ')}. Say which one by the id in brackets`)
+  }
+
+  // 받는 쪽을 적지 않은 질문(send_question 의 to 없음)은 그룹 전원에게 간다(2026-12-10, 사람이 정함: 「기본값은 모두에게 전송하는거고」).
+  // 그룹 동료가 없으면 이어진 세션이 하나일 때만 그 세션에게 보낸다. 개인용 세션이 여럿이면 누구에게 보낼지 적게 한다.
+  private async defaultPeers(): Promise<Peer[]> {
+    const group = this.groupPeers()
+    if (group.length) return this.withoutLeftBehind(group)
+    return [await this.resolvePeer(undefined)]
   }
 
   // 이름이 같은 세션이 여럿이면 살아 있을 만한 것만 남긴다.

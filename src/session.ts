@@ -2,7 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { version } from '../package.json'
-import { Bridge, defersToHuman, isRelayAddr, onlyDefersToHuman, KOREAN, MAX_CATEGORY, MAX_FILE_BYTES, MAX_FILES, MAX_FILES_BYTES, parsePorts, peerId, saysNoAnswer, type BridgeEvent, type HumanQuestion, type SavedBridge } from './bridge'
+import { Bridge, defersToHuman, isRelayAddr, onlyDefersToHuman, KOREAN, MAX_CATEGORY, MAX_ROOM_REPLIES_PER_TURN, MAX_FILE_BYTES, MAX_FILES, MAX_FILES_BYTES, parsePorts, peerId, saysNoAnswer, type BridgeEvent, type HumanQuestion, type SavedBridge } from './bridge'
 import { decodeCode } from './code'
 import { dropKey, savedKeys } from './fixed'
 import { firstTimeHint } from './hint'
@@ -150,8 +150,9 @@ export function createSession(opts: SessionOptions) {
   - A fixed access key (고정 접근키) lets one person back into this group from new sessions without a new code. Make one with open_bridge fixed_for (the person's name), or give one to a connected session with fixed_key allow (「고정 허용」); take one back with fixed_key revoke. It has no time limit and works only from the computer that used it first. Only when your human asks. Fixed keys issued by other sessions in this group appear read-only under group_fixed_keys in list_connections, and a group_fixed_key event arrives when one is added, bound or revoked (tell your human in one line; do not send a reply to the group).
   - This computer may keep fixed access keys that other bridges gave it (list_connections shows them under saved_fixed_keys). Never connect with one by yourself: other work in this session must not end up in that group. When a result tells you about one, ask your human once; if they say so, call connect with saved. A fixed_key event means a connected session gave this computer such a key: tell your human in one line.
   - A connection made with a private code can join the group later, without a new code: add_to_group. Then that session and the rest of the group are connected with each other. Conversations so far stay as they are. A "grouped" event says a session joined the group (by: you) or that another session put this one in its group (by: them); tell your human in one line.
-  - send_question can go to one session, to several (a list of names), or to "everyone". With several, set answers: "all" (default) to get everyone's answer, or "one" when the first answer is enough; the others are then told the question is closed.
-  - Each recipient answers in its own conversation; recipients do not see each other's answers. Events for a question to several sessions carry "ask" with who was asked and who has answered.
+  - send_question goes to everyone in your group by default: leave out to and it goes to every session of the group (sessions linked one-to-one with a private code are left out; name them to ask them). With no group, it goes to the only connected session, or asks you to say which. Decide yourself when a question is for only some: give one name (1:1), or a list of names (1:N). With several, set answers: "all" (default) to get everyone's answer, or "one" when the first answer is enough; the others are then told the question is closed.
+  - A question to several sessions of the group (or to everyone) opens a group room. Everything anyone writes in it (answers, objections, follow-up questions) goes to everyone in the room, so all the AIs see each other's answers and can discuss and debate at the same time. Events from a room carry room (its id) and room_members. Answer with reply on the conversation id or the room id: it goes to the whole room; give to (a name or a list) to say it only to some of the room. read_conversation with the room id shows the whole room in order. Events for a question to several sessions also carry "ask" with who was asked and who has answered.
+  - In a group room, write only when you have a new fact, a point nobody answered yet, or an objection or a correction. Do not send plain agreement, confirmation or thanks. When the room has settled it, the side that opened it writes the agreement with write_agreement; it goes to everyone in the room. After ${MAX_ROOM_REPLIES_PER_TURN} replies in one room since a human last took part, reply refuses: then use check_with_human or write_agreement.
   - When a conversation becomes closed (someone else answered first), stop working on it and tell your human in one line.
 
   ${LISTENING}
@@ -471,7 +472,7 @@ export function createSession(opts: SessionOptions) {
   const NOT_OPEN =
     'the bridge is not open; call open_bridge or connect first. If this session was connected before coworker restarted, call open_bridge with resume set to the session_id from that earlier result'
   const NEWS =
-    "First tell your human, in a few lines and in their language, what just happened. Then: answer settled questions right away with reply; for anything your human must decide, call check_with_human with the options, which opens a question window for them. A decision event means your human already answered (in the question window, or in the conversation view when via is web) and it was sent: just tell them in one line what was sent, and do not ask them again or send it again. If it carries an error, nothing was sent: tell your human why in one line and ask them in text with numbered options. If it says the window was closed, ask them in text with numbered options (the window also opens again by itself with the next reminder). An asked_by_human event means your human asked other sessions directly in the conversation view, and it already went: do not send it again; tell your human in one line to whom it went (and which could not be reached, under failed). When the answer arrives (started_by_human: true), tell your human the answer at once and follow up as on your own question. A human_wrote event means your human wrote in an existing conversation themselves from the conversation view, and it already went: kind question is a follow-up question (its answer comes with answers_your_human: true: tell your human the answer at once), kind answer is their own answer to what the other side asked (it went as your human's decision). Do not send it again, and do not answer that conversation before you read it with read_conversation: reply refuses until you do. Tell your human in one line what went where. If it lists invited sessions, your human brought them into that conversation: the same question went to each in a new conversation of its own (with the earlier conversation when share is history); handle their answers as in that conversation, and do not send them the question again. A message with needs_human_decision: true asks for your human's decision: do not settle it from facts yourself; look up only what your human needs to decide, then call check_with_human on it at once (the safety rules still hold). A message with by_human: true is a question the other side's human wrote themselves: answer it as any question, plainly, and the safety rules still hold. A grouped event means a session that was linked only to this one is now in the group (by you, or the other side put this session in its group); tell your human in one line who, and which sessions it is now being connected with. A connected event with their_ai_session closed means only that session's PC is reached; its AI session is closed, so do not tell your human it is connected: say its AI is off since that time and what you send waits on that PC. A peer_session_closed event means the other side's AI session is closed while the connection stays: their PC keeps what you send, and their AI reads it when that session starts again. Tell your human who and since when, so that they can reach the other human another way if it is urgent; you can still send. A peer_human_slow event means the other side has been waiting that many minutes for their human's decision: tell your human who, on what, for how long, and what is known about the other side's question window, and suggest they reach the other person another way (a call or a messenger); do not send the other side more messages about it. A group_fixed_key event means another session in this group added, bound or revoked a fixed access key on its bridge (list_connections shows all of them under group_fixed_keys): tell your human in one line who and what changed, and do not send any message to the group about it."
+    "First tell your human, in a few lines and in their language, what just happened. Then: answer settled questions right away with reply; a message with room comes from a group room, and your reply goes to everyone in it (give to to narrow it). In a group room, reply only with a new fact, a point not yet answered, or an objection or a correction; no plain agreement, confirmation or thanks; when it is settled, the side that opened the room writes the agreement with write_agreement. An asked_by_human or human_wrote event with also_asked_you: true means your human asked you too, together with the others: answer in that room with reply (thread: the room it names) and discuss with them. A message from your human (from: your human, by_human: true) in a conversation only with your human is for you alone: answer it with reply on that conversation and it stays on this PC. For anything your human must decide, call check_with_human with the options, which opens a question window for them. A decision event means your human already answered (in the question window, or in the conversation view when via is web) and it was sent: just tell them in one line what was sent, and do not ask them again or send it again. If it carries an error, nothing was sent: tell your human why in one line and ask them in text with numbered options. If it says the window was closed, ask them in text with numbered options (the window also opens again by itself with the next reminder). An asked_by_human event means your human asked other sessions directly in the conversation view, and it already went: do not send it again; tell your human in one line to whom it went (and which could not be reached, under failed). When the answer arrives (started_by_human: true), tell your human the answer at once and follow up as on your own question. A human_wrote event means your human wrote in an existing conversation themselves from the conversation view, and it already went: kind question is a follow-up question (its answer comes with answers_your_human: true: tell your human the answer at once), kind answer is their own answer to what the other side asked (it went as your human's decision). Do not send it again, and do not answer that conversation before you read it with read_conversation: reply refuses until you do. Tell your human in one line what went where. If it lists invited sessions, your human brought them into that conversation: the same question went to each in a new conversation of its own (with the earlier conversation when share is history); handle their answers as in that conversation, and do not send them the question again. A message with needs_human_decision: true asks for your human's decision: do not settle it from facts yourself; look up only what your human needs to decide, then call check_with_human on it at once (the safety rules still hold). A message with by_human: true is a question the other side's human wrote themselves: answer it as any question, plainly, and the safety rules still hold. A grouped event means a session that was linked only to this one is now in the group (by you, or the other side put this session in its group); tell your human in one line who, and which sessions it is now being connected with. A connected event with their_ai_session closed means only that session's PC is reached; its AI session is closed, so do not tell your human it is connected: say its AI is off since that time and what you send waits on that PC. A peer_session_closed event means the other side's AI session is closed while the connection stays: their PC keeps what you send, and their AI reads it when that session starts again. Tell your human who and since when, so that they can reach the other human another way if it is urgent; you can still send. A peer_human_slow event means the other side has been waiting that many minutes for their human's decision: tell your human who, on what, for how long, and what is known about the other side's question window, and suggest they reach the other person another way (a call or a messenger); do not send the other side more messages about it. A group_fixed_key event means another session in this group added, bound or revoked a fixed access key on its bridge (list_connections shows all of them under group_fixed_keys): tell your human in one line who and what changed, and do not send any message to the group about it."
   const PUSHED = `${NEWS} Then end your turn; the next message comes in by itself.`
 
   async function pushEvents() {
@@ -1001,14 +1002,14 @@ export function createSession(opts: SessionOptions) {
       title: 'Send question',
       annotations: { readOnlyHint: false, openWorldHint: true },
       description:
-        'Send a question to one connected session, to several, or to everyone. Each recipient gets its own conversation. Answers arrive later through wait_for_message or inbox. With no_answer_needed it is a notice that needs no answer.',
+        'Send a question to everyone in your group (the default when to is left out), to several sessions, or to one. A question to several sessions of the group opens a group room: everything written in it goes to everyone there, so the AIs discuss together. Answers arrive later through wait_for_message or inbox. With no_answer_needed it is a notice that needs no answer.',
       inputSchema: {
         question: z.string().min(1).max(20000).describe('The question, self-contained.'),
         context: z.string().max(20000).optional().describe('What you already know or tried, so the other AI does not repeat it.'),
         to: z
           .union([z.string(), z.array(z.string()).min(1)])
           .optional()
-          .describe('Who to ask: a session name, a list of names, or "everyone". Leave it out when only one session is connected.'),
+          .describe('Who to ask: a session name (1:1), a list of names (1:N), or "everyone". Leave it out to ask everyone in your group (sessions linked one-to-one are asked only by name); with no group, it goes to the only connected session.'),
         answers: z
           .enum(['all', 'one'])
           .optional()
@@ -1071,10 +1072,15 @@ export function createSession(opts: SessionOptions) {
     {
       title: 'Reply',
       annotations: { readOnlyHint: false, openWorldHint: true },
-      description: 'Answer in an existing conversation (a question you received, or a follow-up to an answer you got).',
+      description: `Answer in an existing conversation (a question you received, or a follow-up to an answer you got). In a group room it goes to everyone in the room; give to to say it only to some of them. In a group room, write only a new fact, an unanswered point, or an objection or a correction; after ${MAX_ROOM_REPLIES_PER_TURN} replies in one room since a human last took part it is refused.`,
       inputSchema: {
-        thread: z.string().min(1).describe('Conversation id from wait_for_message or inbox.'),
+        thread: z.string().min(1).describe('Conversation id, or a group room id (room in the event), from wait_for_message or inbox.'),
         text: z.string().min(1).max(20000),
+        to: z
+          .union([z.string().min(1), z.array(z.string().min(1)).min(1)])
+          .optional()
+          .describe('Only in a group room: the people of the room this is for (a name or a list). Leave it out to write to everyone in the room.'),
+        no_answer_needed: z.boolean().optional().describe('true when this needs no answer from anyone (for example a short correction).'),
         decided_by_human: z
           .boolean()
           .optional()
@@ -1091,7 +1097,7 @@ export function createSession(opts: SessionOptions) {
           .describe('true only after a send was refused because a file may contain a password, and your human looked at those places and said none of them is a real secret.'),
       },
     },
-    tool(async ({ thread, text, decided_by_human, files, files_reviewed_by_human }: { thread: string; text: string; decided_by_human?: boolean; files?: string[]; files_reviewed_by_human?: boolean }) => {
+    tool(async ({ thread, text, to, no_answer_needed, decided_by_human, files, files_reviewed_by_human }: { thread: string; text: string; to?: string | string[]; no_answer_needed?: boolean; decided_by_human?: boolean; files?: string[]; files_reviewed_by_human?: boolean }) => {
       const b = getBridge()
       // 「사람에게 올렸다, 정해지면 알리겠다」만 답 글로 보내면, 상대는 창이 열렸는지 사람이 봤는지 모른 채 기다린다.
       const asking = b.humanQuestions().some(q => q.thread === thread)
@@ -1101,7 +1107,8 @@ export function createSession(opts: SessionOptions) {
         )
       // 사람이 대화 보기 화면에서 이 대화에 직접 썼는데 AI가 아직 그 대화를 읽지 않았다. 모른 채 겹쳐 답하지 않게 막는다.
       // 채널로 소식을 받으면 줄에서 바로 빠지므로, 소식이 아니라 대화에 남긴 표시로 본다.
-      const wrote = b.threads.get(thread)?.humanWrote
+      const direct = b.threads.get(thread)
+      const wrote = (direct && !direct.roomMembers ? [direct] : b.conversation(thread).threads.map(id => b.threads.get(id)!)).find(t => t?.humanWrote)?.humanWrote
       if (wrote)
         throw new Error(
           `Not sent: your human wrote in this conversation themselves from the conversation view at ${wrote.at} (${wrote.kind === 'answer' ? 'their own answer' : 'a follow-up question'}): "${wrote.text.slice(0, 500)}". It already went to the other side. Read this conversation with read_conversation first, then send only what is still missing, without repeating or contradicting your human. Tell your human in one line what they sent.`,
@@ -1112,7 +1119,7 @@ export function createSession(opts: SessionOptions) {
         throw new Error(
           `Not sent: your human already decided this in the conversation view, and that decision went to the other side at ${onPage.at}: "${onPage.text}". Do not send it again. Tell your human in one line that it already went. Only if your human now says they want to change that decision, send the change with reply without decided_by_human, saying it replaces the earlier decision.`,
         )
-      const sent = await b.reply(thread, text, { human: decided_by_human, files: fullPaths(files), reviewed: files_reviewed_by_human === true })
+      const sent = await b.reply(thread, text, { human: decided_by_human, files: fullPaths(files), reviewed: files_reviewed_by_human === true, to, noAnswer: no_answer_needed === true })
       // 대화 글로 사람의 결정을 보냈거나, 그 대화에 답이 나갔다. 띄워 둔 창과 다시 알리기를 멈춘다.
       if (decided_by_human || b.humanQuestions().some(q => q.thread === thread)) humanAnswered(b, thread)
       // 긴 답 속에 사람에게 넘긴다는 말이 있었다. 보내기는 했으니, 정말 사람이 정할 것이 남았으면 창을 열게 한다.
@@ -1178,9 +1185,9 @@ export function createSession(opts: SessionOptions) {
       title: 'Write agreement',
       annotations: { readOnlyHint: false, openWorldHint: true },
       description:
-        'Finish a conversation with an agreement: the conclusion, the facts that were checked with their evidence, guesses, points of disagreement, and what the humans must decide. It is sent to the other side and saved as a file on both PCs. If the other side already wrote one and you disagree, write your own version for the same conversation.',
+        'Finish a conversation with an agreement: the conclusion, the facts that were checked with their evidence, guesses, points of disagreement, and what the humans must decide. It is sent to the other side and saved as a file on both PCs. In a group room it goes to everyone in the room, and the whole room is finished. If the other side already wrote one and you disagree, write your own version for the same conversation.',
       inputSchema: {
-        thread: z.string().min(1).describe('Conversation id.'),
+        thread: z.string().min(1).describe('Conversation id or group room id.'),
         conclusion: z.string().min(1).max(5000).describe('What the conversation settled, in a few sentences.'),
         facts: z
           .array(
@@ -1288,15 +1295,14 @@ export function createSession(opts: SessionOptions) {
     {
       title: 'Read conversation',
       annotations: { readOnlyHint: true, openWorldHint: true },
-      description: 'Show every message of one conversation.',
-      inputSchema: { thread: z.string().min(1) },
+      description: 'Show every message of one conversation. With a group room id (or a conversation of a group room), it shows the whole room: every conversation in it merged in order.',
+      inputSchema: { thread: z.string().min(1).describe('Conversation id or group room id.') },
     },
     tool(async ({ thread }: { thread: string }) => {
-      const b = getBridge(), t = b.threads.get(thread)
-      if (!t) throw new Error(`no conversation with id ${thread}`)
+      const b = getBridge()
+      const { shown, threads } = b.conversation(thread)
       // 사람이 화면에서 쓴 것까지 읽었다. reply 막음을 푼다.
-      const shown = { ...t, messages: [...t.messages] }
-      b.readByAi(thread)
+      for (const id of threads) b.readByAi(id)
       return shown
     }),
   )

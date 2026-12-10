@@ -16961,12 +16961,16 @@ function cleanAbout(value) {
 }
 var KINDS = ["question", "answer", "note", "closed", "agreement"];
 var EVERYONE = ["everyone", "all"];
+var ROOM_ID = /^[A-Za-z0-9:._-]{1,100}$/;
+var MAX_ROOM_MEMBERS = 64;
+var MAX_ROOM_REPLIES_PER_TURN = 6;
+var SELF_PEER = ":self";
 var FILE_CHUNK = 256 * 1024;
 var MAX_FILE_BYTES = 10 * 1024 * 1024;
 var MAX_FILES = 10;
 var MAX_FILES_BYTES = 30 * 1024 * 1024;
 var BATCH_BYTES = 600 * 1024;
-var CAN = ["files", "refusals", "group", "needs_human", "fixed", "peer_relay", "group_keys"];
+var CAN = ["files", "refusals", "group", "needs_human", "fixed", "peer_relay", "group_keys", "rooms"];
 var MAX_FIXED_SESSIONS = 5;
 var isGrant = (g) => {
   const v = g;
@@ -17875,10 +17879,12 @@ class Bridge {
       throw new Error("a notice needs no answer, so it cannot also ask for a human decision");
     let peers;
     if (input.everyone) {
-      const own = [...this.peers.values()];
-      if (own.length === 0)
-        throw new Error("no session of your own side is connected");
+      const own = this.groupPeers();
+      if (own.length === 0 && !input.self)
+        throw new Error("no session of your group is connected");
       peers = await this.withoutLeftBehind(own);
+    } else if (input.self && !input.peers?.length) {
+      peers = [];
     } else {
       const keys = [...new Set(input.peers ?? [])];
       if (keys.length === 0)
@@ -17890,7 +17896,12 @@ class Bridge {
         return p;
       });
     }
-    const result = await this.askPeers(peers, input.question, input.context, input.answers ?? "all", input.noAnswer === true, input.category, undefined, false, { byHuman: true, needsHuman: input.needsHuman === true });
+    const self2 = input.self === true;
+    if (self2 && peers.length === 0) {
+      const t = this.writeToSelf(input.question, { context: input.context });
+      return { room: t.room ?? t.id, to: [{ name: this.name, id: "self", thread: t.id, delivery: "local" }], failed: [] };
+    }
+    const result = await this.askPeers(peers, input.question, input.context, input.answers ?? "all", input.noAnswer === true, input.category, undefined, false, { byHuman: true, needsHuman: input.needsHuman === true, alsoAsked: self2 });
     const sent = "sent" in result ? result.sent : [result];
     const byName = (name) => peers.find((p) => p.name === name);
     const to = sent.flatMap((r) => r.thread ? [{ name: r.to, id: peerId(this.threads.get(r.thread).peer), thread: r.thread, delivery: String(r.delivery) }] : []);
@@ -17899,6 +17910,7 @@ class Bridge {
       throw new Error(failed.map((f) => `${f.name}: ${f.error}`).join("; ") || "nothing was sent");
     const ask = "ask" in result ? result.ask : undefined;
     const label = cleanCategory(input.category);
+    const room = ask ? `ask:${ask}` : to[0].thread;
     this.emit({
       type: "asked_by_human",
       question: input.question,
@@ -17907,19 +17919,46 @@ class Bridge {
       ...input.noAnswer === true || saysNoAnswer(input.question) ? { no_answer_needed: true } : {},
       ...input.needsHuman ? { needs_human_decision: true } : {},
       ...ask ? { ask, answers: input.answers ?? "all" } : {},
+      ...self2 ? { also_asked_you: true, room, thread: room, status: "your_turn" } : {},
       to,
       ...failed.length ? { failed } : {},
       at: now()
     });
     this.save();
-    return { room: ask ? `ask:${ask}` : to[0].thread, to, failed };
+    return { room, to, failed };
+  }
+  writeToSelf(text, opts = {}) {
+    this.checkText({ question: text, context: opts.context });
+    let t = opts.room ? [...this.threads.values()].find((x) => x.self && this.roomKey(x) === opts.room) : undefined;
+    if (!t) {
+      t = { id: randomUUID().slice(0, 8), peer: SELF_PEER, peerName: this.name, subject: firstLine(text), startedBy: "me", status: "your_turn", self: true, startedByHuman: true, ...opts.room ? { room: opts.room } : {}, messages: [] };
+      this.threads.set(t.id, t);
+    }
+    const at = now();
+    t.messages.push({ id: randomUUID(), from: "me", kind: "question", text, ...opts.context ? { context: opts.context } : {}, byHuman: true, at });
+    t.status = "your_turn";
+    this.changed();
+    this.emit({ type: "message", thread: t.id, from: "your human", kind: "question", text, ...opts.context ? { context: opts.context } : {}, status: "your_turn", by_human: true, started_by_human: true, at });
+    this.save();
+    return t;
   }
   async sayAsHuman(input) {
     if (this.handedOver)
       throw new Error("this bridge moved to another session on this PC");
     if (!this.isOpen)
       throw new Error("the bridge is closed");
-    const ids = [...new Set(input.threads)];
+    const self2 = input.self === true && input.kind === "question";
+    const ids = [...new Set(input.threads)].filter((id) => !this.threads.get(id)?.self);
+    if (self2 && ids.length === 0 && !input.invite) {
+      const room = input.room ?? input.threads.map((id) => this.threads.get(id)).find(Boolean)?.room;
+      if (room && this.roomThreads(room).length === 0)
+        throw new Error("no conversation in that room");
+      if (room)
+        for (const t of this.roomThreads(room))
+          t.room = room;
+      const t = this.writeToSelf(input.text, { room });
+      return { to: [{ name: this.name, id: "self", thread: t.id, delivery: "local" }], invited: [], failed: [], ...room ? { room } : {} };
+    }
     if (input.kind === "answer" && input.invite)
       throw new Error("an answer goes to one conversation; ask a question to bring other sessions in");
     if (input.kind === "answer" && (input.noAnswer || input.needsHuman))
@@ -17968,7 +18007,7 @@ class Bridge {
     const names = guests.map((p) => p.name).join(", ");
     const ko = KOREAN.test(input.text + names);
     const joined = !guests.length ? undefined : ko ? `\uC774 \uC9C8\uBB38\uBD80\uD130 ${names} \uC138\uC158\uB3C4 \uC774 \uB300\uD654\uC5D0 \uD568\uAED8\uD569\uB2C8\uB2E4(${invite.share === "history" ? "\uC9C0\uB09C \uB300\uD654\uB97C \uD568\uAED8 \uBCF4\uB0C4" : "\uC774 \uC9C8\uBB38\uBD80\uD130 \uD568\uAED8\uD568"}).` : `From this question on, ${names} ${guests.length > 1 ? "join" : "joins"} this conversation (${invite.share === "history" ? "the earlier conversation was shared with them" : "from this question on"}).`;
-    const opts = { noAnswer: input.noAnswer === true, needsHuman: input.needsHuman === true, context: joined };
+    const opts = { noAnswer: input.noAnswer === true, needsHuman: input.needsHuman === true, context: joined, groupMsgId: randomUUID(), alsoAsked: self2 };
     const to = [];
     const invited = [];
     const failed = [];
@@ -18003,12 +18042,14 @@ class Bridge {
     }
     if (to.length === 0 && invited.length === 0)
       throw new Error(failed.map((f) => `${f.name}: ${f.error}`).join("; ") || "nothing was sent");
+    const where = room ?? (threads[0] ? this.roomKey(threads[0]) : undefined);
     this.emit({
       type: "human_wrote",
       kind: input.kind,
       text: input.text,
       ...opts.noAnswer ? { no_answer_needed: true } : {},
       ...opts.needsHuman ? { needs_human_decision: true } : {},
+      ...self2 && where ? { also_asked_you: true, room: where, status: "your_turn" } : {},
       to,
       ...invited.length ? { invited } : {},
       ...failed.length ? { failed } : {},
@@ -18068,16 +18109,18 @@ class Bridge {
     if (!peer)
       throw new Error(`${thread.peerName} is no longer connected`);
     const mark = kind === "question" ? { byHuman: true, ...opts.noAnswer ? { noAnswer: true } : {}, ...opts.needsHuman ? { needsHuman: true } : {}, ...opts.context ? { context: opts.context } : {} } : { human: true };
-    const msg = { id: randomUUID(), thread: thread.id, kind, text: wireText(peer, text, kind === "question" && opts.needsHuman), ...mark, at: now() };
+    const gid = opts.groupMsgId ? { groupMsgId: opts.groupMsgId } : {};
+    const msg = { id: randomUUID(), thread: thread.id, kind, text: wireText(peer, text, kind === "question" && opts.needsHuman), ...mark, ...gid, at: now() };
     const before = thread.status;
-    thread.messages.push({ id: msg.id, from: "me", kind, text, ...mark, at: msg.at });
+    thread.messages.push({ id: msg.id, from: "me", kind, text, ...mark, ...gid, ...opts.alsoAsked ? { alsoAsked: true } : {}, at: msg.at });
     if (thread.status !== "checking_with_your_human" && !(thread.status === "peer_checking_with_their_human" && thread.humanSince))
       thread.status = "waiting_for_peer";
     this.changed();
     const delivery = await this.sendMessage(peer, msg, thread.id).catch((e) => {
       throw this.unsaid(thread, msg, before, e);
     });
-    thread.humanWrote = { kind, text, at: msg.at };
+    if (!opts.alsoAsked)
+      thread.humanWrote = { kind, text, at: msg.at };
     if (kind === "question")
       thread.humanAsked = true;
     return { name: peer.name, id: peerId(peer.key), thread: thread.id, delivery: String(delivery) };
@@ -18120,6 +18163,8 @@ class Bridge {
       const p = this.peers.get(key);
       if (!p || p.key === thread.peer || p.outside)
         continue;
+      if (thread.roomMembers?.some((m) => m.key === key))
+        continue;
       const theirs = inRoom.find((t) => t.peer === key);
       if (what === "later" && !theirs)
         continue;
@@ -18133,6 +18178,45 @@ class Bridge {
       else if (!theirs)
         this.sendQuestion(p, body, context, undefined, false, thread.category, [], { room }).catch(() => {});
     }
+  }
+  conversation(id) {
+    const t = this.threads.get(id);
+    if (t && !(t.roomMembers && t.room))
+      return { shown: { ...t, messages: [...t.messages] }, threads: [t.id] };
+    const room = t?.room ?? id;
+    const threads = this.roomThreads(room);
+    if (threads.length === 0)
+      throw new Error(`no conversation with id ${id}`);
+    const members = threads.find((x) => x.roomMembers)?.roomMembers;
+    const merged = [];
+    const byGroup = new Map;
+    for (const x of threads)
+      for (const m of x.messages) {
+        const gid = m.from === "me" ? m.groupMsgId : undefined;
+        const same = gid ? byGroup.get(gid) : undefined;
+        if (same) {
+          same.to?.push(x.peerName);
+          continue;
+        }
+        const item = { ...m, thread: x.id, with: x.self ? "your human" : x.peerName, ...m.from === "me" ? { to: [x.self ? "your human" : x.peerName] } : {} };
+        if (gid)
+          byGroup.set(gid, item);
+        merged.push(item);
+      }
+    merged.sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
+    const first = threads.find((x) => !x.self) ?? threads[0];
+    return {
+      shown: {
+        room,
+        subject: first.subject,
+        category: first.category,
+        members: members?.map((m) => m.key === this.key ? `${m.name} (you)` : m.name),
+        conversations: threads.map((x) => ({ id: x.id, with: x.self ? "your human" : x.peerName, status: x.status })),
+        replies_left: MAX_ROOM_REPLIES_PER_TURN - this.roomReplies(room),
+        messages: merged
+      },
+      threads: threads.map((x) => x.id)
+    };
   }
   readByAi(threadId) {
     const t = this.threads.get(threadId);
@@ -18148,7 +18232,10 @@ class Bridge {
     if (peers.length === 1)
       return this.sendQuestion(peers[0], question, context, undefined, noAnswer, category, staged[0], extra);
     const ask = { id: randomUUID().slice(0, 8), to: peers.map((p) => p.name), answers };
-    const sent = await Promise.all(peers.map((peer, i) => this.sendQuestion(peer, question, context, ask, noAnswer, category, staged[i], extra).catch((e) => ({
+    const inRoom = peers.filter((p) => !p.private && !p.outside);
+    const wireRoom = inRoom.length >= 2 ? { id: `ask:${ask.id}`, members: [{ key: this.key, name: this.name }, ...inRoom.map((p) => ({ key: p.key, name: p.name }))] } : undefined;
+    const groupMsgId = randomUUID();
+    const sent = await Promise.all(peers.map((peer, i) => this.sendQuestion(peer, question, context, ask, noAnswer, category, staged[i], { ...extra, groupMsgId, ...wireRoom && inRoom.includes(peer) ? { room: wireRoom.id, wireRoom } : {} }).catch((e) => ({
       thread: undefined,
       to: peer.name,
       delivery: "refused",
@@ -18172,18 +18259,20 @@ class Bridge {
       category: label,
       ...byHuman ? { startedByHuman: true } : {},
       ...extra.room ? { room: extra.room } : {},
+      ...extra.wireRoom ? { roomMembers: extra.wireRoom.members } : {},
       messages: []
     };
     this.threads.set(thread.id, thread);
     const notice = noAnswer || saysNoAnswer(question) ? { noAnswer: true } : {};
     const wireAsk = { ask };
     const mark = { ...byHuman ? { byHuman: true } : {}, ...extra.needsHuman && !notice.noAnswer ? { needsHuman: true } : {} };
-    const msg = { id: randomUUID(), thread: thread.id, subject: thread.subject, kind: "question", text: wireText(peer, question, mark.needsHuman), context, ...wireAsk, ...notice, ...mark, category: label, ...wireFiles(files), at: now() };
-    thread.messages.push({ id: msg.id, from: "me", kind: msg.kind, text: question, context: msg.context, ...notice, ...mark, ...files.length ? { files } : {}, at: msg.at });
+    const gid = extra.groupMsgId ? { groupMsgId: extra.groupMsgId } : {};
+    const msg = { id: randomUUID(), thread: thread.id, subject: thread.subject, kind: "question", text: wireText(peer, question, mark.needsHuman), context, ...wireAsk, ...notice, ...mark, category: label, ...wireFiles(files), ...extra.wireRoom ? { room: extra.wireRoom } : {}, ...gid, at: now() };
+    thread.messages.push({ id: msg.id, from: "me", kind: msg.kind, text: question, context: msg.context, ...notice, ...mark, ...gid, ...extra.alsoAsked ? { alsoAsked: true } : {}, ...files.length ? { files } : {}, at: msg.at });
     this.changed();
     try {
       const delivery = await this.sendMessage(peer, msg, thread.id);
-      if (!extra.room)
+      if (!extra.room || extra.wireRoom)
         this.withPartners(thread, "opened", this.name, question, context);
       return { thread: thread.id, to: peer.name, delivery, ...this.awayNote(peer), ...sentFiles(files) };
     } catch (e) {
@@ -18195,22 +18284,34 @@ class Bridge {
     }
   }
   async reply(threadId, text, opts = {}) {
-    const thread = this.threads.get(threadId);
-    if (!thread)
+    const direct = this.threads.get(threadId);
+    if (direct?.self)
+      return this.replyToSelf(direct, text, opts);
+    const room = direct ? direct.roomMembers ? direct.room : undefined : this.roomThreads(threadId).length ? threadId : undefined;
+    if (!direct && !room)
       throw new Error(`no conversation with id ${threadId}`);
+    if (room)
+      return this.replyInRoom(room, text, opts, direct);
+    const thread = direct;
     if (!(opts.human && thread.status === "agreed"))
       this.assertOpen(thread);
     this.checkText({ answer: text });
     const peer = this.peers.get(thread.peer);
     if (!peer)
       throw new Error(`${thread.peerName} is no longer connected`);
+    if (opts.to !== undefined) {
+      const names = (Array.isArray(opts.to) ? opts.to : [opts.to]).map((n) => n.trim()).filter(Boolean);
+      if (names.some((n) => !this.memberMatches({ key: peer.key, name: peer.name }, n)))
+        throw new Error(`this conversation is only with ${peer.name}; "to" picks people only in a group room`);
+    }
     if (opts.files?.length)
       await this.assertTakesFiles([peer]);
     const files = this.stage(opts.files, opts.reviewed);
     const human = opts.human ? { human: true } : {};
+    const quiet = opts.noAnswer ? { noAnswer: true } : {};
     const before = thread.status;
-    const msg = { id: randomUUID(), thread: thread.id, kind: "answer", text, ...human, ...wireFiles(files), at: now() };
-    thread.messages.push({ id: msg.id, from: "me", kind: msg.kind, text, ...human, ...files.length ? { files } : {}, at: msg.at });
+    const msg = { id: randomUUID(), thread: thread.id, kind: "answer", text, ...human, ...quiet, ...wireFiles(files), at: now() };
+    thread.messages.push({ id: msg.id, from: "me", kind: msg.kind, text, ...human, ...quiet, ...files.length ? { files } : {}, at: msg.at });
     if (thread.status !== "agreed" && !(thread.status === "peer_checking_with_their_human" && thread.humanSince))
       thread.status = "waiting_for_peer";
     this.changed();
@@ -18219,6 +18320,132 @@ class Bridge {
     });
     this.withPartners(thread, "later", this.name, text);
     return { thread: thread.id, to: peer.name, delivery, ...this.awayNote(peer), status: thread.status, ...sentFiles(files) };
+  }
+  async replyToSelf(thread, text, opts) {
+    const asked = thread.messages.findLast((m) => m.byHuman);
+    if (asked?.alsoAsked && thread.room && this.roomThreads(thread.room).some((t) => !t.self))
+      return this.replyInRoom(thread.room, text, opts);
+    if (opts.files?.length)
+      throw new Error("files go to other sessions; this conversation is only with your human");
+    this.checkText({ answer: text });
+    thread.messages.push({ id: randomUUID(), from: "me", kind: "answer", text, at: now() });
+    thread.status = "waiting_for_peer";
+    this.changed();
+    return { thread: thread.id, to: "your human", delivery: "delivered", local: true, status: thread.status };
+  }
+  memberMatches(m, wanted) {
+    const w = wanted.trim();
+    return w === peerId(m.key) || w.endsWith(`[${peerId(m.key)}]`) || m.name.toLowerCase().includes(w.toLowerCase());
+  }
+  pairThreadId(room, peerKey) {
+    const id = createHash4("sha256").update(`${room}|${[this.key, peerKey].sort().join("|")}`).digest("hex").slice(0, 8);
+    const t = this.threads.get(id);
+    return !t || t.peer === peerKey ? id : randomUUID().slice(0, 8);
+  }
+  roomReplies(room) {
+    const threads = this.roomThreads(room);
+    let since = "";
+    for (const t of threads)
+      for (const m of t.messages)
+        if ((m.human || m.byHuman) && m.at > since)
+          since = m.at;
+    const ids = new Set;
+    for (const t of threads)
+      for (const m of t.messages)
+        if (m.from === "me" && m.roomReply && !m.human && m.at > since)
+          ids.add(m.groupMsgId ?? m.id);
+    return ids.size;
+  }
+  async replyInRoom(room, text, opts, origin) {
+    const threads = this.roomThreads(room).filter((t) => !t.self);
+    if (threads.length === 0)
+      throw new Error(`no conversation with id ${room}`);
+    const first = origin ?? threads.find((t) => t.status !== "closed" && t.status !== "agreed") ?? threads[0];
+    if (!(opts.human && first.status === "agreed"))
+      this.assertOpen(first);
+    this.checkText({ answer: text });
+    if (!opts.human) {
+      const n = this.roomReplies(room);
+      if (n >= MAX_ROOM_REPLIES_PER_TURN)
+        throw new Error(`Not sent: you already wrote ${n} times in this room since a human last took part (the limit is ${MAX_ROOM_REPLIES_PER_TURN}). Do not keep the exchange going by yourselves: if something needs deciding, call check_with_human; if the room has what it needed, the side that opened it writes the agreement with write_agreement. Tell your human in one line.`);
+    }
+    const shared = threads.find((t) => t.roomMembers)?.roomMembers;
+    const members = [];
+    for (const m of [...shared ?? [], ...threads.map((t) => ({ key: t.peer, name: t.peerName }))])
+      if (m.key !== this.key && !members.some((x) => x.key === m.key))
+        members.push(m);
+    let chosen = members;
+    if (opts.to !== undefined) {
+      const names = (Array.isArray(opts.to) ? opts.to : [opts.to]).map((n) => n.trim()).filter(Boolean);
+      if (names.length === 0)
+        throw new Error("to is empty");
+      chosen = [];
+      for (const n of names) {
+        const fits = members.filter((m) => this.memberMatches(m, n));
+        if (fits.length !== 1)
+          throw new Error(fits.length ? `"${n}" matches more than one person in this room: ${fits.map((m) => m.name).join(", ")}` : `"${n}" is not in this room. In the room: ${members.map((m) => m.name).join(", ")}`);
+        if (!chosen.includes(fits[0]))
+          chosen.push(fits[0]);
+      }
+    }
+    const targets = chosen.map((m) => ({ m, peer: this.peers.get(m.key) }));
+    if (opts.files?.length)
+      await this.assertTakesFiles(targets.flatMap((x) => x.peer ? [x.peer] : []));
+    const groupMsgId = randomUUID();
+    const human = opts.human ? { human: true } : {};
+    const quiet = opts.noAnswer ? { noAnswer: true } : {};
+    const wireRoom = shared ? { room: { id: room, members: shared } } : {};
+    const sent = [];
+    const failed = [];
+    for (const { m, peer } of targets) {
+      if (!peer) {
+        failed.push({ name: m.name, error: "not connected with this session" });
+        continue;
+      }
+      let pair = threads.find((t) => t.peer === m.key && t.status !== "closed") ?? threads.find((t) => t.peer === m.key);
+      if (pair && (pair.status === "closed" || pair.status === "agreed" && !opts.human)) {
+        failed.push({ name: m.name, error: pair.status === "closed" ? "this question is closed for them" : "an agreement was written with them" });
+        continue;
+      }
+      const fresh = !pair;
+      if (!pair) {
+        if (!shared)
+          continue;
+        if (peer.private || peer.outside) {
+          failed.push({ name: m.name, error: "linked with this session one-to-one only, so group room messages do not go to it" });
+          continue;
+        }
+        pair = { id: this.pairThreadId(room, peer.key), peer: peer.key, peerName: peer.name, peerAddr: whereIs(peer), subject: first.subject, startedBy: "me", status: "waiting_for_peer", category: first.category, room, roomMembers: shared, messages: [] };
+        this.threads.set(pair.id, pair);
+      }
+      const files = this.stage(opts.files, opts.reviewed);
+      const old = fresh && !peer.can?.includes("rooms");
+      const kind = old ? "question" : "answer";
+      const body = old ? `[${this.name}] ${text}` : text;
+      const mark = old ? { noAnswer: true } : { ...human, ...quiet };
+      const msg = { id: randomUUID(), thread: pair.id, ...fresh ? { subject: pair.subject, category: pair.category } : {}, kind, text: body, ...mark, ...wireRoom, groupMsgId, ...wireFiles(files), at: now() };
+      const before = pair.status;
+      pair.messages.push({ id: msg.id, from: "me", kind, text: body, ...mark, groupMsgId, roomReply: true, ...files.length ? { files } : {}, at: msg.at });
+      if (pair.status !== "agreed" && !(pair.status === "peer_checking_with_their_human" && pair.humanSince))
+        pair.status = "waiting_for_peer";
+      this.changed();
+      try {
+        sent.push({ thread: pair.id, to: peer.name, delivery: await this.sendMessage(peer, msg, pair.id) });
+      } catch (e) {
+        this.unsaid(pair, msg, before, e);
+        if (fresh)
+          this.threads.delete(pair.id);
+        failed.push({ name: peer.name, error: e instanceof Error ? e.message : String(e) });
+      }
+    }
+    if (sent.length === 0)
+      throw new Error(failed.map((f) => `${f.name}: ${f.error}`).join("; ") || "nobody in this room can be reached");
+    for (const t of this.roomThreads(room))
+      if (t.self && t.status === "your_turn")
+        t.status = "waiting_for_peer";
+    this.withPartners(first, "later", this.name, text);
+    this.changed();
+    return { thread: first.id, room, to: sent.map((s) => s.to).join(", "), sent, ...failed.length ? { failed } : {}, delivery: sent[0].delivery, status: first.status, replies_left: opts.human ? MAX_ROOM_REPLIES_PER_TURN : MAX_ROOM_REPLIES_PER_TURN - this.roomReplies(room) };
   }
   async hold(threadId, note) {
     const thread = this.threads.get(threadId);
@@ -18242,7 +18469,7 @@ class Bridge {
     return { thread: thread.id, to: peer.name, delivery, ...this.awayNote(peer), status: thread.status };
   }
   async agree(threadId, input) {
-    const thread = this.threads.get(threadId);
+    const thread = this.threads.get(threadId) ?? this.roomThreads(threadId).find((t) => !t.self);
     if (!thread)
       throw new Error(`no conversation with id ${threadId}`);
     if (thread.status === "closed")
@@ -18273,6 +18500,9 @@ ${f.evidence}`).join(`
     };
     if (!isAgreement(agreement))
       throw new Error("the agreement is too long or has an empty item");
+    const shared = thread.roomMembers && thread.room ? thread.room : undefined;
+    if (shared)
+      return this.agreeInRoom(thread, shared, agreement);
     const msg = { id: randomUUID(), thread: thread.id, kind: "agreement", text: renderAgreement(agreement), agreement, at: now() };
     thread.messages.push({ id: msg.id, from: "me", kind: "agreement", text: msg.text, agreement, at: msg.at });
     thread.status = "agreed";
@@ -18280,6 +18510,34 @@ ${f.evidence}`).join(`
     const file = this.saveAgreement(thread);
     const delivery = peer ? await this.sendOrQueue(peer, { type: "msg", msg }, thread.id) : `not sent: ${thread.peerName} is no longer connected`;
     return { thread: thread.id, to: thread.peerName, delivery, ...this.awayNote(peer), status: thread.status, file };
+  }
+  async agreeInRoom(thread, room, agreement) {
+    const threads = this.roomThreads(room);
+    const members = (thread.roomMembers ?? []).filter((m) => m.key !== this.key);
+    const text = renderAgreement(agreement);
+    const groupMsgId = randomUUID();
+    const sent = [];
+    for (const m of members) {
+      const peer = this.peers.get(m.key);
+      let pair = threads.find((t) => t.peer === m.key && !t.self);
+      if (!pair) {
+        if (!peer || peer.private || peer.outside)
+          continue;
+        pair = { id: this.pairThreadId(room, peer.key), peer: peer.key, peerName: peer.name, peerAddr: whereIs(peer), subject: thread.subject, startedBy: "me", status: "agreed", category: thread.category, room, roomMembers: thread.roomMembers, messages: [] };
+        this.threads.set(pair.id, pair);
+      }
+      const msg = { id: randomUUID(), thread: pair.id, ...pair.messages.length ? {} : { subject: pair.subject }, kind: "agreement", text, agreement, room: { id: room, members: thread.roomMembers }, groupMsgId, at: now() };
+      pair.messages.push({ id: msg.id, from: "me", kind: "agreement", text, agreement, groupMsgId, at: msg.at });
+      pair.status = "agreed";
+      const delivery = peer ? String(await this.sendOrQueue(peer, { type: "msg", msg }, pair.id).catch((e) => `not sent: ${e instanceof Error ? e.message : String(e)}`)) : `not sent: ${m.name} is no longer connected`;
+      sent.push({ thread: pair.id, to: m.name, delivery });
+    }
+    for (const t of this.roomThreads(room))
+      if (t.status !== "closed")
+        t.status = "agreed";
+    this.changed();
+    const file = this.saveAgreement(thread);
+    return { thread: thread.id, room, to: sent.map((s) => s.to).join(", "), sent, delivery: sent[0]?.delivery ?? "not sent: nobody else is in this room", status: thread.status, file };
   }
   unsaid(thread, msg, before, e) {
     if (!(e instanceof RefusedError))
@@ -18386,6 +18644,9 @@ ${f.evidence}`).join(`
         category: t.category,
         status: t.status,
         ask: t.ask && { id: t.ask.id, to: t.ask.to, answers: t.ask.answers },
+        room: t.roomMembers ? t.room : undefined,
+        room_members: t.roomMembers?.map((m) => m.name),
+        with_your_human_only: t.self || undefined,
         messages: counted(t),
         last: last && { from: last.from, kind: last.kind, text: last.text.slice(0, 200) },
         no_answer_needed: openQuestion(t)?.noAnswer || undefined,
@@ -18857,7 +19118,7 @@ ${f.evidence}`).join(`
     }
   }
   groupPeers() {
-    return [...this.peers.values()].filter((p) => !p.private);
+    return [...this.peers.values()].filter((p) => !p.private && !p.outside);
   }
   async addToGroup(to) {
     const peer = await this.resolvePeer(to);
@@ -19278,7 +19539,13 @@ ${f.evidence}`).join(`
     if (msg.kind === "agreement" && !agreement)
       return;
     this.seen.add(msg.id);
+    const room = this.roomOf(peer, msg.room);
+    const groupMsgId = typeof msg.groupMsgId === "string" && msg.groupMsgId.length <= MAX_ID ? msg.groupMsgId : undefined;
     let thread = known;
+    if (thread && room && !thread.roomMembers) {
+      thread.room = room.id;
+      thread.roomMembers = room.members;
+    }
     if (!thread) {
       thread = {
         id: msg.thread,
@@ -19290,6 +19557,7 @@ ${f.evidence}`).join(`
         status: "your_turn",
         ask: isAskInfo(msg.ask) ? { id: msg.ask.id, to: msg.ask.to, answers: msg.ask.answers } : undefined,
         category: cleanCategory(msg.category),
+        ...room ? { room: room.id, roomMembers: room.members } : {},
         messages: []
       };
       this.threads.set(thread.id, thread);
@@ -19298,11 +19566,11 @@ ${f.evidence}`).join(`
     const text = agreement ? renderAgreement(agreement) : msg.text;
     const human = msg.human === true ? { human: true } : {};
     const byHuman = msg.kind === "question" && msg.byHuman === true;
-    const notice = msg.kind === "question" && (msg.noAnswer === true || saysNoAnswer(msg.text));
+    const notice = msg.kind === "question" && (msg.noAnswer === true || saysNoAnswer(msg.text)) || msg.kind === "answer" && msg.noAnswer === true;
     const needsHuman = msg.kind === "question" && !notice && msg.needsHuman === true;
     const shown = needsHuman ? withoutNeedsHumanNote(text) : text;
     const files = this.collect(peer, thread, msg.files);
-    thread.messages.push({ id: msg.id, from: "peer", kind: msg.kind, text: shown, context, agreement, ...human, ...byHuman ? { byHuman: true } : {}, ...needsHuman ? { needsHuman: true } : {}, ...notice ? { noAnswer: true } : {}, ...files ? { files } : {}, at: now() });
+    thread.messages.push({ id: msg.id, from: "peer", kind: msg.kind, text: shown, context, agreement, ...human, ...byHuman ? { byHuman: true } : {}, ...needsHuman ? { needsHuman: true } : {}, ...notice ? { noAnswer: true } : {}, ...groupMsgId ? { groupMsgId } : {}, ...files ? { files } : {}, at: now() });
     thread.webDecided = undefined;
     thread.humanWrote = undefined;
     const forHuman = thread.humanAsked === true && (msg.kind === "answer" || !!agreement);
@@ -19324,6 +19592,13 @@ ${f.evidence}`).join(`
     }
     if (agreement || thread.status === "closed")
       this.peerAnswered(thread);
+    if (agreement && thread.roomMembers && thread.room) {
+      for (const t of this.roomThreads(thread.room))
+        if (t.status !== "closed")
+          t.status = "agreed";
+    }
+    if (thread.roomMembers && thread.room && !peer.can?.includes("rooms") && (msg.kind === "question" || msg.kind === "answer"))
+      this.passOn(thread, peer, shown);
     const file = agreement ? this.saveAgreement(thread) : undefined;
     let ask = thread.ask;
     if (thread.ask && thread.startedBy === "me") {
@@ -19333,8 +19608,51 @@ ${f.evidence}`).join(`
     }
     if (msg.kind === "question" || msg.kind === "answer")
       this.withPartners(thread, known ? "later" : "opened", peer.name, shown, context);
-    this.emit({ type: "message", thread: thread.id, from: peer.name, kind: msg.kind, text: shown, context, status: thread.status, ask, agreement, file, ...agreement && !file ? { not_saved: AGREEMENT_NOT_SAVED } : {}, ...files ? { files: files.map(seenFile) } : {}, ...human, ...byHuman ? { by_human: true } : {}, ...thread.startedByHuman ? { started_by_human: true } : {}, ...forHuman ? { answers_your_human: true } : {}, ...needsHuman ? { needs_human_decision: true } : {}, ...notice ? { no_answer_needed: true } : {}, ...thread.category ? { category: thread.category } : {}, at: now() });
+    this.emit({ type: "message", thread: thread.id, from: peer.name, kind: msg.kind, text: shown, context, status: thread.status, ask, agreement, file, ...agreement && !file ? { not_saved: AGREEMENT_NOT_SAVED } : {}, ...files ? { files: files.map(seenFile) } : {}, ...human, ...byHuman ? { by_human: true } : {}, ...thread.startedByHuman ? { started_by_human: true } : {}, ...forHuman ? { answers_your_human: true } : {}, ...needsHuman ? { needs_human_decision: true } : {}, ...notice ? { no_answer_needed: true } : {}, ...thread.category ? { category: thread.category } : {}, ...thread.roomMembers && thread.room ? { room: thread.room, room_members: thread.roomMembers.map((m) => m.key === this.key ? `${m.name} (you)` : m.name) } : {}, at: now() });
     return;
+  }
+  roomOf(peer, raw) {
+    if (peer.outside || !raw || typeof raw !== "object")
+      return;
+    const r = raw;
+    if (typeof r.id !== "string" || !ROOM_ID.test(r.id) || !Array.isArray(r.members) || r.members.length < 2 || r.members.length > MAX_ROOM_MEMBERS)
+      return;
+    const members = [];
+    for (const m of r.members) {
+      if (!m || typeof m.key !== "string" || !m.key || m.key.length > 300 || typeof m.name !== "string")
+        return;
+      if (!members.some((x) => x.key === m.key))
+        members.push({ key: m.key, name: m.name.slice(0, MAX_NAME) });
+    }
+    if (!members.some((m) => m.key === peer.key) || !members.some((m) => m.key === this.key))
+      return;
+    return { id: r.id, members };
+  }
+  passOn(thread, from, text) {
+    const room = thread.room;
+    const body = `[${from.name}] ${text}`.slice(0, MAX_HUMAN_TEXT);
+    const groupMsgId = randomUUID();
+    for (const m of thread.roomMembers) {
+      if (m.key === this.key || m.key === from.key)
+        continue;
+      const peer = this.peers.get(m.key);
+      if (!peer)
+        continue;
+      let pair = this.roomThreads(room).find((t) => t.peer === m.key && !t.self);
+      if (pair && (pair.status === "closed" || pair.status === "agreed"))
+        continue;
+      if (!pair && (peer.private || peer.outside))
+        continue;
+      const fresh = !pair;
+      if (!pair) {
+        pair = { id: this.pairThreadId(room, peer.key), peer: peer.key, peerName: peer.name, peerAddr: whereIs(peer), subject: thread.subject, startedBy: "me", status: "waiting_for_peer", category: thread.category, room, roomMembers: thread.roomMembers, messages: [] };
+        this.threads.set(pair.id, pair);
+      }
+      const msg = { id: randomUUID(), thread: pair.id, ...fresh ? { subject: pair.subject, category: pair.category } : {}, kind: "question", text: body, noAnswer: true, room: { id: room, members: thread.roomMembers }, groupMsgId, at: now() };
+      pair.messages.push({ id: msg.id, from: "me", kind: "question", text: body, noAnswer: true, groupMsgId, at: msg.at });
+      this.changed();
+      this.sendMessage(peer, msg, pair.id).catch(() => {});
+    }
   }
   logEvery(key, event, fields) {
     const count = (this.counts.get(key) ?? 0) + 1;
@@ -20050,13 +20368,13 @@ ${f.evidence}`).join(`
     if (names.some((n) => EVERYONE.includes(n.toLowerCase()))) {
       if (this.peers.size === 0)
         throw new Error(NO_PEERS);
-      const own = [...this.peers.values()];
+      const own = this.groupPeers();
       if (own.length === 0)
-        throw new Error(`"everyone" means the sessions of your own side, and none is connected. A session connected through an outside code is asked only when you say which one, by the id in brackets or by name: ${[...this.peers.values()].map(labelOf).join(", ")}`);
+        throw new Error(`"everyone" means the sessions of your group, and none is connected. A session linked one-to-one (a private code) is asked only when you say which one, by the id in brackets or by name: ${[...this.peers.values()].map(labelOf).join(", ")}`);
       return this.withoutLeftBehind(own);
     }
     if (names.length === 0)
-      return [await this.resolvePeer(undefined)];
+      return this.defaultPeers();
     return [...new Set(await Promise.all(names.map((n) => this.resolvePeer(n))))];
   }
   async resolvePeer(to) {
@@ -20088,6 +20406,12 @@ ${f.evidence}`).join(`
     if (live.length === 1)
       return live[0];
     throw new Error(`"${to}" matches more than one session that can be reached now: ${live.map(labelOf).join(", ")}. Say which one by the id in brackets`);
+  }
+  async defaultPeers() {
+    const group = this.groupPeers();
+    if (group.length)
+      return this.withoutLeftBehind(group);
+    return [await this.resolvePeer(undefined)];
   }
   async withoutLeftBehind(peers) {
     const byName = new Map;
@@ -30527,7 +30851,8 @@ function shortName(name, all) {
   return short
 }
 function nameOf(c) {
-  return shortName(c.peerName)
+  // \uC774\uCABD \uC0AC\uB78C\uACFC \uC774\uCABD AI\uB9CC\uC758 \uB300\uD654(\uC140\uD504 \uB300\uD654)\uB294 \uC0C1\uB300\uAC00 \uC544\uB2C8\uB77C \uB098\uC758 AI\uB2E4.
+  return c.self ? '\uB098\uC758 AI' : shortName(c.peerName)
 }
 function put(node, text) {
   if (node.textContent !== text) node.textContent = text
@@ -31083,7 +31408,10 @@ function bubble(c, m, everyone, to) {
   if (m.human) who.append(el('span', 'hum', '\uC0AC\uB78C\uC774 \uC815\uD568'))
   if (m.byHuman) who.append(el('span', 'hum', '\uC0AC\uB78C\uC774 \uC9C1\uC811 \uBB3C\uC74C'))
   if (m.needsHuman) who.append(el('span', 'hum', '\uC0AC\uB78C \uACB0\uC815 \uC694\uCCAD'))
-  const dir = el('span', 'dir', to ? '\uB098 \u2192 ' + to.join(', ') : m.from === 'me' ? '\uB098 \u2192 ' + nameOf(c) : nameOf(c) + ' \u2192 \uB098')
+  // \uAE00 \uBA38\uB9AC \uC774\uB984\uD45C(2026-12-10): \uC0AC\uB78C\uC774 \uC4F4 \uAE00\uC740 \u300C\uC0AC\uB78C\u300D, \uC774\uCABD\uC774 \uBCF4\uB0C8\uACE0 \uC0AC\uB78C\uC774 \uC4F4 \uAC83\uC774 \uC544\uB2C8\uBA74 \u300C\uB098\uC758 AI\u300D\uB2E4.
+  const mineBy = m.byHuman || m.human ? '\uC0AC\uB78C' : '\uB098\uC758 AI'
+  const dests = (to || [c.self ? '\uB098\uC758 AI' : nameOf(c)]).concat(m.alsoAsked && !c.self ? ['\uB098\uC758 AI'] : [])
+  const dir = el('span', 'dir', m.from !== 'me' ? nameOf(c) + ' \u2192 \uB098' : c.self && !m.byHuman ? '\uB098\uC758 AI \u2192 \uC0AC\uB78C' : mineBy + ' \u2192 ' + dests.join(', '))
   // dir \uC740 \uC694\uC18C\uC758 \uAE00 \uBC29\uD5A5 \uC18D\uC131\uC774\uB77C \uB2E4\uB978 \uC774\uB984\uC73C\uB85C \uB4E4\uACE0 \uC788\uB294\uB2E4.
   li.toNode = dir
   who.append(dir, at)
@@ -31200,7 +31528,7 @@ function paint(v, room, live, index, news) {
     v.timer.textContent = since ? clock(Date.now() - Date.parse(since)) : ''
   }
   // \uD55C \uBC29\uC5D0 \uBCF4\uC77C \uAE00. \uC5EC\uB7FF\uC5D0\uAC8C \uBCF4\uB0B8 \uC9C8\uBB38\uC740 \uB300\uD654\uB9C8\uB2E4 \uAC19\uC740 \uC9C8\uBB38\uC774 \uB4E4\uC5B4 \uC788\uC73C\uBBC0\uB85C \uD558\uB098\uB9CC \uB0A8\uAE30\uACE0, \uB098\uBA38\uC9C0\uB294 \uC628 \uCC28\uB840\uB300\uB85C \uC11E\uB294\uB2E4.
-  const items = [], merged = new Map()
+  const items = [], merged = new Map(), sameGroup = new Map()
   const askId = c.ask && c.startedBy === 'me' ? c.ask.id : ''
   const askNames = convs.filter(one => askId && one.ask && one.ask.id === askId).map(nameOf)
   convs.forEach((one, k) =>
@@ -31209,6 +31537,17 @@ function paint(v, room, live, index, news) {
       const together = group && i === 0 && m.kind === 'question' && m.from === 'me' && !!askId && !!one.ask && one.ask.id === askId
       if (together && k > 0) return
       if (together) return items.push({ c: one, m, id: m.id || one.id + ':' + i, to: askNames })
+      // \uADF8\uB8F9 \uBC29\uC5D0 \uD55C \uBC88\uC5D0 \uBCF4\uB0B8 \uC774\uCABD \uAE00\uC758 \uC0AC\uBCF8(\uAC19\uC740 groupMsgId)\uC740 \uD55C \uBC88\uB9CC \uBCF4\uC774\uACE0, \uAC04 \uACF3\uC744 \uBAA8\uB450 \uC801\uB294\uB2E4.
+      if (m.from === 'me' && m.groupMsgId) {
+        const same = sameGroup.get(m.groupMsgId)
+        if (same) {
+          if (!same.to.includes(nameOf(one))) same.to.push(nameOf(one))
+          return
+        }
+        const it = { c: one, m, id: m.id || one.id + ':' + i, to: [nameOf(one)] }
+        sameGroup.set(m.groupMsgId, it)
+        return items.push(it)
+      }
       // \uC0AC\uB78C\uC774 \uC774 \uBC29\uC758 \uC5EC\uB7EC \uB300\uD654\uC5D0 \uD55C \uBC88\uC5D0 \uC4F4 \uAE00(\uB04C\uC5B4\uC628 \uC138\uC158\uC5D0\uAC8C \uAC04 \uCCAB \uC9C8\uBB38\uB3C4)\uC740 \uD55C \uBC88\uB9CC \uBCF4\uC774\uACE0, \uAC04 \uACF3\uC744 \uBAA8\uB450 \uC801\uB294\uB2E4.
       if (group && m.from === 'me' && m.byHuman) {
         const key = m.kind + '|' + m.text, same = merged.get(key)
@@ -32266,7 +32605,20 @@ function drawCompose(c, o) {
   paintSend(c)
 }
 function syncRoomCompose(v, room, links, me) {
-  const c = v.compose, convs = room.convs, group = convs.length > 1
+  // \uC140\uD504 \uB300\uD654(\uB098\uC758 AI)\uB294 \uBC1B\uB294 \uCABD \uBAA9\uB85D\uC5D0\uC11C \uB530\uB85C \u300C\uB098\uC758 AI\u300D\uB85C \uACE0\uB978\uB2E4.
+  const c = v.compose, convs = room.convs.filter(one => !one.self), group = convs.length > 1
+  // \uB098\uC758 AI\uC640\uB9CC \uB098\uB208 \uBC29. \uAE00\uC740 \uC774 PC \uC548\uC5D0\uC11C\uB9CC \uC624\uAC04\uB2E4.
+  if (!convs.length) {
+    c.options = ['ask']
+    c.mode = 'ask'
+    syncChoices(c, [], [])
+    c.toSum.hidden = true
+    c.target = { threads: [], self: true, room: room.id }
+    c.onNew = () => openNew(true)
+    c.again = () => syncRoomCompose(v, room, (lastData && lastData.links) || links, (lastData && lastData.me) || me)
+    drawCompose(c, { locked: !me.open ? BRIDGE_SHUT : '', pending: false, who: '\uB098\uC758 AI', note: { text: '\uB098\uC758 AI\uC640\uB9CC \uB098\uB204\uB294 \uB300\uD654\uC785\uB2C8\uB2E4. \uC0C1\uB300\uC5D0\uAC8C\uB294 \uAC00\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.', warn: false }, finished: false, canInvite: false, newLabel: '' })
+    return
+  }
   const linkOf = key => links.find(l => l.key === key)
   const done = one => one.status === 'closed' || one.status === 'agreed'
   const live = convs.filter(one => !done(one) && linkOf(one.peer))
@@ -32284,17 +32636,22 @@ function syncRoomCompose(v, room, links, me) {
   if (!c.options.includes(c.mode)) c.mode = c.options[0] || ''
   const locked = !me.open ? BRIDGE_SHUT : !peers.length && !c.inviting ? '\uC774 \uC0C1\uB300\uC640\uC758 \uC5F0\uACB0\uC774 \uB05D\uB0AC\uC2B5\uB2C8\uB2E4. \uB2E4\uC2DC \uC774\uC73C\uB824\uBA74 \uC0C8 \uC811\uADFC\uD0A4\uAC00 \uC788\uC5B4\uC57C \uD569\uB2C8\uB2E4.' : ''
   // \uBC1B\uB294 \uCABD: \uC5EC\uB7FF\uC774 \uC788\uB294 \uBC29, \uB610\uB294 \uC0AC\uB78C\uC744 \uB04C\uC5B4\uC624\uB294 \uC911\uC774\uBA74 \uC774 \uBC29\uC758 \uB300\uD654\uB9C8\uB2E4 \uACE0\uB978\uB2E4(\uB04C\uC5B4\uC628 \uC138\uC158\uC5D0\uAC8C\uB9CC \uBB3C\uC744 \uC218\uB3C4 \uC788\uB2E4).
-  if ((group || c.inviting) && live.length) {
-    const choices = convs.map(one => {
-      const l = linkOf(one.peer)
-      return { key: one.id, name: nameOf(one), full: one.peerName, sub: done(one) ? (one.status === 'agreed' ? '\uD569\uC758\uB428' : '\uB9C8\uAC10\uB428') : !l ? '\uC5F0\uACB0 \uB05D\uB0A8' : c.inviting ? '\uC774 \uB300\uD654 \uC0C1\uB300' : LINK_STATE[l.state] || l.state, disabled: done(one) || !l, outside: !!one.outside }
-    })
+  // \uC9C8\uBB38\uD560 \uB54C\uB294 \u300C\uB098\uC758 AI\u300D\uB3C4 \uBC1B\uB294 \uCABD\uC73C\uB85C \uACE0\uB97C \uC218 \uC788\uB2E4(2026-12-10). \uB098\uC758 AI\uB9CC \uACE0\uB974\uBA74 \uC0C1\uB300\uC5D0\uAC8C \uAC00\uC9C0 \uC54A\uB294\uB2E4.
+  const asking = c.mode !== 'answer' && !c.inviting && !!me.open
+  if (asking || ((group || c.inviting) && live.length)) {
+    const choices = (asking ? [{ key: ':self', name: '\uB098\uC758 AI', sub: '\uC774 PC \uC548\uC5D0\uC11C\uB9CC', disabled: false }] : []).concat(
+      convs.map(one => {
+        const l = linkOf(one.peer)
+        return { key: one.id, name: nameOf(one), full: one.peerName, sub: done(one) ? (one.status === 'agreed' ? '\uD569\uC758\uB428' : '\uB9C8\uAC10\uB428') : !l ? '\uC5F0\uACB0 \uB05D\uB0A8' : c.inviting ? '\uC774 \uB300\uD654 \uC0C1\uB300' : LINK_STATE[l.state] || l.state, disabled: done(one) || !l, outside: !!one.outside }
+      }),
+    )
+    // \uAE30\uBCF8\uC740 \uBAA8\uB450(\uC774 \uBC29\uC758 \uC0B4\uC544 \uC788\uB294 \uB300\uD654\uC640 \uB098\uC758 AI)\uB2E4.
     syncChoices(c, choices, choices.filter(x => !x.disabled).map(x => x.key))
     // \uC5EC\uB7FF\uC774 \uC788\uB294 \uBC29\uC740 \uBC1B\uB294 \uCABD\uC744 \uD55C \uB2E8\uCD94\uB85C \uC811\uC5B4 \uB454\uB2E4. \uC0AC\uB78C\uC744 \uB04C\uC5B4\uC624\uB294 \uB3D9\uC548\uC740 \uD3BC\uCE5C\uB2E4.
     const open = choices.filter(x => !x.disabled).length
-    c.toSum.hidden = !group || c.inviting
+    c.toSum.hidden = c.inviting
     if (!c.toSum.hidden) {
-      put(c.toSum, '\uBC1B\uB294 \uCABD \xB7 ' + (c.picked.size === open ? '\uBAA8\uB450 ' + open + '\uBA85' : c.picked.size + '/' + open + '\uBA85') + (c.toOpen ? ' \u25B4' : ' \u25BE'))
+      put(c.toSum, '\uBC1B\uB294 \uCABD \xB7 ' + (c.picked.size === open ? '\uBAA8\uB450' : [...c.picked].map(k => (k === ':self' ? '\uB098\uC758 AI' : nameOf(convs.find(one => one.id === k) || { peerName: '?' }))).join(', ') || '\uACE0\uB974\uC138\uC694') + (c.toOpen ? ' \u25B4' : ' \u25BE'))
       c.toSum.setAttribute('aria-expanded', String(!!c.toOpen))
       c.to.hidden = !c.toOpen
     }
@@ -32305,11 +32662,12 @@ function syncRoomCompose(v, room, links, me) {
   syncPick(c.guests, c.guestKeys, c.inviting ? candidates.map(l => ({ key: l.key, name: shortName(l.name), full: l.name, sub: LINK_STATE[l.state] || l.state, disabled: false })) : [], () => {
     if (c.again) c.again()
   })
-  const picked = (group || c.inviting) && live.length ? [...c.picked] : live.map(one => one.id)
+  const chosen = asking || ((group || c.inviting) && live.length) ? [...c.picked] : live.map(one => one.id)
+  const self = chosen.includes(':self'), picked = chosen.filter(k => k !== ':self')
   const guestKeys = c.inviting ? [...c.guestKeys] : []
-  c.target = { threads: picked, invite: guestKeys.length ? { room: room.id, peers: guestKeys, share: c.share } : undefined }
+  c.target = { threads: picked, self, room: room.id, invite: guestKeys.length ? { room: room.id, peers: guestKeys, share: c.share } : undefined }
   const targetLinks = picked.map(id => linkOf((convs.find(one => one.id === id) || {}).peer)).concat(guestKeys.map(linkOf)).filter(Boolean)
-  const whoList = convs.filter(one => picked.includes(one.id)).map(nameOf).concat(guestKeys.map(k => (linkOf(k) || {}).name).filter(Boolean))
+  const whoList = (self ? ['\uB098\uC758 AI'] : []).concat(convs.filter(one => picked.includes(one.id)).map(nameOf), guestKeys.map(k => (linkOf(k) || {}).name).filter(Boolean))
   const who = whoList.length ? whoList.join(', ') : group || c.inviting ? '\uACE0\uB978 \uCABD' : nameOf(convs[0])
   const finished = !live.length && !locked
   const note = finished && !c.inviting
@@ -32359,9 +32717,13 @@ function syncNew() {
   const c = newCompose
   if (!c || newWrap.hidden) return
   const links = (lastData && lastData.links) || [], me = (lastData && lastData.me) || { open: false }
-  const choices = [{ key: ':all', name: '\uBAA8\uB450', sub: links.length ? links.length + '\uBA85' : '\uC5F0\uACB0\uB41C \uC138\uC158 \uC5C6\uC74C', disabled: links.length < 2, all: true }].concat(
-    links.map(l => ({ key: l.key, name: shortName(l.name), full: l.name, sub: LINK_STATE[l.state] || l.state, disabled: false })),
-  )
+  // \uBC1B\uB294 \uCABD(2026-12-10, \uC0AC\uB78C\uC774 \uC815\uD568: \u300C\uC0AC\uB78C\uC774 \uB098, \uB2E4\uB978 \uC0AC\uB78C\uC758 AI, \uBAA8\uB450 \uC5D0\uAC8C \uBCF4\uB0BC \uC218 \uC787\uB294 \uAE30\uB2A5\u300D, \u300C\uB098\uB294 \uB098\uC758 AI\uB97C \uB9D0\uD558\uB294\uAC70\uC784\u300D).
+  // \uB098\uC758 AI: \uC774 PC \uC548\uC5D0\uC11C\uB9CC \uB0B4 AI\uC5D0\uAC8C \uBB3B\uB294\uB2E4. \uBAA8\uB450: \uADF8\uB8F9 \uC138\uC158 \uBAA8\uB450\uC640 \uB098\uC758 AI. \uAC1C\uC778\uC6A9(1:1) \uC138\uC158\uC740 \uC774\uB984\uC744 \uACE8\uB77C\uC57C\uB9CC \uAC04\uB2E4.
+  const groupLinks = links.filter(l => !l.private && !l.outside)
+  const choices = [
+    { key: ':self', name: '\uB098\uC758 AI', sub: '\uC774 PC \uC548\uC5D0\uC11C\uB9CC', disabled: false },
+    { key: ':all', name: '\uBAA8\uB450', sub: groupLinks.length ? '\uB098\uC758 AI + ' + groupLinks.length + '\uBA85' : '\uADF8\uB8F9 \uC138\uC158 \uC5C6\uC74C', disabled: groupLinks.length === 0, all: true },
+  ].concat(links.map(l => ({ key: l.key, name: shortName(l.name), full: l.name, sub: LINK_STATE[l.state] || l.state, disabled: false })))
   // \uC138\uC158\uC744 \uACE8\uB77C \uBCF4\uB294 \uC911\uC774\uBA74 \uADF8 \uC138\uC158\uC744 \uBC1B\uB294 \uCABD\uC73C\uB85C \uBBF8\uB9AC \uACE0\uB978\uB2E4.
   if (filter !== c.lastFilter) {
     c.lastFilter = filter
@@ -32370,15 +32732,17 @@ function syncNew() {
       c.touched = true
     }
   }
-  syncChoices(c, choices, links.length === 1 ? [links[0].key] : [])
-  const picked = [...c.picked], everyone = picked.includes(':all')
-  const peers = picked.filter(k => k !== ':all'), targetLinks = everyone ? links : peers.map(k => links.find(l => l.key === k)).filter(Boolean)
-  c.target = { peers, everyone }
+  // \uAE30\uBCF8\uC740 \uADF8\uB8F9 \uC138\uC158\uC774 \uC788\uC73C\uBA74 \u300C\uBAA8\uB450\u300D, \uC5C6\uC73C\uBA74 \u300C\uB098\uC758 AI\u300D\uB2E4.
+  syncChoices(c, choices, groupLinks.length ? [':all'] : [':self'])
+  const picked = [...c.picked], everyone = picked.includes(':all'), self = everyone || picked.includes(':self')
+  const peers = picked.filter(k => k !== ':all' && k !== ':self'), targetLinks = everyone ? groupLinks : peers.map(k => links.find(l => l.key === k)).filter(Boolean)
+  c.target = { peers, everyone, self }
   c.again = () => syncNew()
+  const whoNames = (self ? ['\uB098\uC758 AI'] : []).concat(targetLinks.map(l => shortName(l.name)))
   drawCompose(c, {
-    locked: !me.open ? BRIDGE_SHUT : !links.length ? '\uC5F0\uACB0\uB41C \uC138\uC158\uC774 \uC5C6\uC2B5\uB2C8\uB2E4. \u300C\uC811\uADFC\uD0A4 \uBC1C\uAE09\u300D\uC73C\uB85C \uB3D9\uB8CC\uB97C \uCD08\uB300\uD558\uC138\uC694.' : '',
-    who: everyone ? '\uBAA8\uB450' : targetLinks.length ? targetLinks.map(l => l.name).join(', ') : '\uACE0\uB978 \uCABD',
-    note: linkNote(targetLinks),
+    locked: !me.open ? BRIDGE_SHUT : '',
+    who: everyone ? '\uBAA8\uB450' : whoNames.length ? whoNames.join(', ') : '\uACE0\uB978 \uCABD',
+    note: !links.length && !self ? { text: '\uC5F0\uACB0\uB41C \uC138\uC158\uC774 \uC5C6\uC2B5\uB2C8\uB2E4. \u300C\uB098\uC758 AI\u300D\uC5D0\uAC8C \uBB3B\uAC70\uB098 \u300C\uC811\uADFC\uD0A4 \uBC1C\uAE09\u300D\uC73C\uB85C \uB3D9\uB8CC\uB97C \uCD08\uB300\uD558\uC138\uC694.', warn: true } : linkNote(targetLinks),
     many: everyone || peers.length > 1,
     category: catFilter && catFilter !== ':none' ? catFilter : '',
   })
@@ -32403,15 +32767,15 @@ async function sendCompose(c) {
   if (!text) return say(c.info, SAY_ERROR.empty, true)
   // \uBCF4\uB0B4\uB294 \uB3D9\uC548 \uD654\uBA74\uC774 \uB2E4\uC2DC \uADF8\uB824\uC838 \uBC29\uC2DD\uC774 \uBC14\uB00C\uC5B4\uB3C4, \uBCF4\uB0B8 \uB54C\uC758 \uBC29\uC2DD\uC73C\uB85C \uC54C\uB9B0\uB2E4.
   const t = c.target || {}, mode = c.mode, fresh = mode === 'fresh'
-  if (fresh ? !(t.everyone || (t.peers && t.peers.length)) : !((t.threads && t.threads.length) || t.invite)) return say(c.info, SAY_ERROR.bad_request, true)
+  if (fresh ? !(t.everyone || t.self || (t.peers && t.peers.length)) : !((t.threads && t.threads.length) || t.invite || t.self)) return say(c.info, SAY_ERROR.bad_request, true)
   const flags = { no_answer_needed: (mode !== 'answer' && c.noAnswer) || undefined, needs_human_decision: (mode !== 'answer' && c.needsHuman) || undefined }
   c.send.classList.add('busy')
   say(c.info, '\uBCF4\uB0B4\uB294 \uC911\u2026', false)
   quietSelfUntil = Date.now() + 8000
   try {
     const res = fresh
-      ? await post('/ask', { everyone: t.everyone || undefined, peers: t.everyone ? undefined : t.peers, question: text, context: c.ctx.value.trim() || undefined, category: c.cat.value.trim() || undefined, answers: c.answers, ...flags })
-      : await post('/say', { threads: t.threads || [], kind: mode === 'answer' ? 'answer' : 'question', text, invite: t.invite, ...flags })
+      ? await post('/ask', { everyone: t.everyone || undefined, self: t.self || undefined, peers: t.everyone || !t.peers.length ? undefined : t.peers, question: text, context: c.ctx.value.trim() || undefined, category: c.cat.value.trim() || undefined, answers: c.answers, ...flags })
+      : await post('/say', { threads: t.threads || [], kind: mode === 'answer' ? 'answer' : 'question', text, invite: t.invite, self: (mode !== 'answer' && t.self) || undefined, room: t.room, ...flags })
     if (!res.ok) throw new Error(await refusal(res, SAY_ERROR, '\uBCF4\uB0BC \uC218 \uC5C6\uC2B5\uB2C8\uB2E4'))
     const done = await res.json(), failed = done.failed || [], invited = done.invited || []
     c.text.value = ''
@@ -32423,11 +32787,12 @@ async function sendCompose(c) {
       c.inviting = false
       c.guestKeys.clear()
     }
-    const name = x => x.name + (x.delivery === 'queued' ? ' (\uBD99\uB294 \uB300\uB85C \uAC10)' : '')
+    const name = x => (x.id === 'self' ? '\uB098\uC758 AI' : x.name) + (x.delivery === 'queued' ? ' (\uBD99\uB294 \uB300\uB85C \uAC10)' : '')
     const went = done.to.map(name).concat(invited.map(x => name(x) + ' (\uC0C8\uB85C \uD568\uAED8)')).join(', ')
     const what = mode === 'answer' ? '\uB2F5\uC744' : flags.needs_human_decision ? '\uACB0\uC815 \uC694\uCCAD\uC744' : flags.no_answer_needed ? '\uC54C\uB9BC\uC744' : '\uC9C8\uBB38\uC744'
     const lost = failed.length ? ' \uBCF4\uB0B4\uC9C0 \uBABB\uD55C \uACF3: ' + failed.map(f => f.name + ' (' + f.error + ')').join(', ') : ''
-    say(c.info, went + '\uC5D0\uAC8C ' + what + ' \uBCF4\uB0C8\uC2B5\uB2C8\uB2E4. \uB0B4 AI\uB3C4 \uC54C\uC558\uC2B5\uB2C8\uB2E4.' + lost, failed.length > 0)
+    const toSelf = done.to.some(x => x.id === 'self')
+    say(c.info, went + '\uC5D0\uAC8C ' + what + ' \uBCF4\uB0C8\uC2B5\uB2C8\uB2E4.' + (toSelf ? '' : t.self ? ' \uB098\uC758 AI\uB3C4 \uAC19\uC740 \uBC29\uC5D0\uC11C \uD568\uAED8 \uB2F5\uD569\uB2C8\uB2E4.' : ' \uB0B4 AI\uB3C4 \uC54C\uC558\uC2B5\uB2C8\uB2E4.') + lost, failed.length > 0)
     put(said, went + '\uC5D0\uAC8C ' + what + ' \uBCF4\uB0C8\uC2B5\uB2C8\uB2E4.')
     if (fresh || failed.length) flash(went + '\uC5D0\uAC8C ' + what + ' \uBCF4\uB0C8\uC2B5\uB2C8\uB2E4.' + lost)
     if (fresh) showRoom(done.room)
@@ -32699,7 +33064,7 @@ class Viewer {
     }
     const me = this.bridge.describe();
     const threads = [...this.bridge.threads.values()];
-    const counts = { conversations: new Set(threads.map((t) => t.ask && t.startedBy === "me" ? `ask:${t.ask.id}` : t.id)).size, messages: threads.reduce((n, t) => n + t.messages.length, 0) };
+    const counts = { conversations: new Set(threads.map((t) => t.room || (t.ask && t.startedBy === "me" ? `ask:${t.ask.id}` : t.id))).size, messages: threads.reduce((n, t) => n + t.messages.length, 0) };
     const recent = threads.flatMap((t) => t.messages.map((m) => ({ id: m.id, thread: t.id, at: m.at, from: m.from, peer: t.peerName, kind: m.kind, text: m.text.slice(0, RECENT_TEXT), category: t.category, noAnswer: m.noAnswer || undefined, human: m.human || undefined, byHuman: m.byHuman || undefined }))).sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0).slice(-RECENT);
     const link = this.outsideHost() ? { link: this.url } : {};
     return { name: me.name, about: me.about, open: me.open, ...link, links: this.bridge.links().map((l) => ({ name: l.name, state: l.state, about: l.about, ...l.away ? { away: l.away } : {} })), connecting: this.bridge.connecting().length, waiting, counts, recent };
@@ -32877,9 +33242,13 @@ class Viewer {
     if (body?.category !== undefined && (typeof body.category !== "string" || body.category.length > MAX_CATEGORY * 4))
       return bad("category must be a short string");
     const everyone = body?.everyone === true;
+    const self2 = body?.self === true;
     const peers = body?.peers;
-    if (!everyone && !(Array.isArray(peers) && peers.length > 0 && peers.length <= 64 && peers.every((k) => typeof k === "string" && k.length > 0 && k.length <= 300)))
-      return bad("choose who to ask: peers (session keys) or everyone");
+    const peerList = Array.isArray(peers) && peers.length > 0 && peers.length <= 64 && peers.every((k) => typeof k === "string" && k.length > 0 && k.length <= 300);
+    if (peers !== undefined && !peerList)
+      return bad("peers must be session keys");
+    if (!everyone && !self2 && !peerList)
+      return bad("choose who to ask: peers (session keys), everyone, or self");
     const answers = body?.answers === "one" ? "one" : "all";
     if (body?.no_answer_needed === true && body?.needs_human_decision === true)
       return bad("a notice needs no answer, so it cannot also ask for a human decision");
@@ -32887,7 +33256,7 @@ class Viewer {
     if (gap)
       return gap;
     try {
-      const sent = await this.bridge.askAsHuman({ peers: everyone ? undefined : peers, everyone, question, context, category: body?.category, answers, noAnswer: body?.no_answer_needed === true, needsHuman: body?.needs_human_decision === true });
+      const sent = await this.bridge.askAsHuman({ peers: everyone || !peerList ? undefined : peers, everyone, self: self2, question, context, category: body?.category, answers, noAnswer: body?.no_answer_needed === true, needsHuman: body?.needs_human_decision === true });
       return Response.json(sent, { headers });
     } catch (e) {
       this.askedAt = 0;
@@ -32912,7 +33281,11 @@ class Viewer {
     const invite = raw && typeof raw === "object" && typeof raw.room === "string" && raw.room.length > 0 && raw.room.length <= 100 && Array.isArray(raw.peers) && raw.peers.length > 0 && raw.peers.length <= 64 && raw.peers.every((k) => typeof k === "string" && k.length > 0 && k.length <= 300) ? { room: raw.room, peers: raw.peers, share: raw.share === "from_now" ? "from_now" : "history" } : undefined;
     if (raw !== undefined && !invite)
       return bad("invite needs room, peers (session keys) and share");
-    if (!(Array.isArray(threads) && threads.length <= 64 && (threads.length > 0 || invite) && threads.every((t) => typeof t === "string" && t.length > 0 && t.length <= 100)))
+    const self2 = body?.self === true && kind === "question";
+    const room = typeof body?.room === "string" && body.room.length > 0 && body.room.length <= 100 ? body.room : undefined;
+    if (body?.room !== undefined && !room)
+      return bad("room must be a short string");
+    if (!(Array.isArray(threads) && threads.length <= 64 && (threads.length > 0 || invite || self2) && threads.every((t) => typeof t === "string" && t.length > 0 && t.length <= 100)))
       return bad("choose the conversations to write in");
     if (body?.no_answer_needed === true && body?.needs_human_decision === true)
       return bad("a notice needs no answer, so it cannot also ask for a human decision");
@@ -32934,7 +33307,7 @@ class Viewer {
     if (gap)
       return gap;
     try {
-      return Response.json(await this.bridge.sayAsHuman({ threads, kind, text, noAnswer: body?.no_answer_needed === true, needsHuman: body?.needs_human_decision === true, invite }), { headers });
+      return Response.json(await this.bridge.sayAsHuman({ threads, kind, text, noAnswer: body?.no_answer_needed === true, needsHuman: body?.needs_human_decision === true, self: self2, room, invite }), { headers });
     } catch (e) {
       this.askedAt = 0;
       return Response.json({ error: "not_sent", message: e instanceof Error ? e.message : String(e) }, { status: 400, headers });
@@ -33261,8 +33634,9 @@ function createSession(opts) {
   - A fixed access key (\uACE0\uC815 \uC811\uADFC\uD0A4) lets one person back into this group from new sessions without a new code. Make one with open_bridge fixed_for (the person's name), or give one to a connected session with fixed_key allow (\u300C\uACE0\uC815 \uD5C8\uC6A9\u300D); take one back with fixed_key revoke. It has no time limit and works only from the computer that used it first. Only when your human asks. Fixed keys issued by other sessions in this group appear read-only under group_fixed_keys in list_connections, and a group_fixed_key event arrives when one is added, bound or revoked (tell your human in one line; do not send a reply to the group).
   - This computer may keep fixed access keys that other bridges gave it (list_connections shows them under saved_fixed_keys). Never connect with one by yourself: other work in this session must not end up in that group. When a result tells you about one, ask your human once; if they say so, call connect with saved. A fixed_key event means a connected session gave this computer such a key: tell your human in one line.
   - A connection made with a private code can join the group later, without a new code: add_to_group. Then that session and the rest of the group are connected with each other. Conversations so far stay as they are. A "grouped" event says a session joined the group (by: you) or that another session put this one in its group (by: them); tell your human in one line.
-  - send_question can go to one session, to several (a list of names), or to "everyone". With several, set answers: "all" (default) to get everyone's answer, or "one" when the first answer is enough; the others are then told the question is closed.
-  - Each recipient answers in its own conversation; recipients do not see each other's answers. Events for a question to several sessions carry "ask" with who was asked and who has answered.
+  - send_question goes to everyone in your group by default: leave out to and it goes to every session of the group (sessions linked one-to-one with a private code are left out; name them to ask them). With no group, it goes to the only connected session, or asks you to say which. Decide yourself when a question is for only some: give one name (1:1), or a list of names (1:N). With several, set answers: "all" (default) to get everyone's answer, or "one" when the first answer is enough; the others are then told the question is closed.
+  - A question to several sessions of the group (or to everyone) opens a group room. Everything anyone writes in it (answers, objections, follow-up questions) goes to everyone in the room, so all the AIs see each other's answers and can discuss and debate at the same time. Events from a room carry room (its id) and room_members. Answer with reply on the conversation id or the room id: it goes to the whole room; give to (a name or a list) to say it only to some of the room. read_conversation with the room id shows the whole room in order. Events for a question to several sessions also carry "ask" with who was asked and who has answered.
+  - In a group room, write only when you have a new fact, a point nobody answered yet, or an objection or a correction. Do not send plain agreement, confirmation or thanks. When the room has settled it, the side that opened it writes the agreement with write_agreement; it goes to everyone in the room. After ${MAX_ROOM_REPLIES_PER_TURN} replies in one room since a human last took part, reply refuses: then use check_with_human or write_agreement.
   - When a conversation becomes closed (someone else answered first), stop working on it and tell your human in one line.
 
   ${LISTENING}
@@ -33531,7 +33905,7 @@ ${text}` : "";
   }
   let pushing = Promise.resolve();
   const NOT_OPEN = "the bridge is not open; call open_bridge or connect first. If this session was connected before coworker restarted, call open_bridge with resume set to the session_id from that earlier result";
-  const NEWS = "First tell your human, in a few lines and in their language, what just happened. Then: answer settled questions right away with reply; for anything your human must decide, call check_with_human with the options, which opens a question window for them. A decision event means your human already answered (in the question window, or in the conversation view when via is web) and it was sent: just tell them in one line what was sent, and do not ask them again or send it again. If it carries an error, nothing was sent: tell your human why in one line and ask them in text with numbered options. If it says the window was closed, ask them in text with numbered options (the window also opens again by itself with the next reminder). An asked_by_human event means your human asked other sessions directly in the conversation view, and it already went: do not send it again; tell your human in one line to whom it went (and which could not be reached, under failed). When the answer arrives (started_by_human: true), tell your human the answer at once and follow up as on your own question. A human_wrote event means your human wrote in an existing conversation themselves from the conversation view, and it already went: kind question is a follow-up question (its answer comes with answers_your_human: true: tell your human the answer at once), kind answer is their own answer to what the other side asked (it went as your human's decision). Do not send it again, and do not answer that conversation before you read it with read_conversation: reply refuses until you do. Tell your human in one line what went where. If it lists invited sessions, your human brought them into that conversation: the same question went to each in a new conversation of its own (with the earlier conversation when share is history); handle their answers as in that conversation, and do not send them the question again. A message with needs_human_decision: true asks for your human's decision: do not settle it from facts yourself; look up only what your human needs to decide, then call check_with_human on it at once (the safety rules still hold). A message with by_human: true is a question the other side's human wrote themselves: answer it as any question, plainly, and the safety rules still hold. A grouped event means a session that was linked only to this one is now in the group (by you, or the other side put this session in its group); tell your human in one line who, and which sessions it is now being connected with. A connected event with their_ai_session closed means only that session's PC is reached; its AI session is closed, so do not tell your human it is connected: say its AI is off since that time and what you send waits on that PC. A peer_session_closed event means the other side's AI session is closed while the connection stays: their PC keeps what you send, and their AI reads it when that session starts again. Tell your human who and since when, so that they can reach the other human another way if it is urgent; you can still send. A peer_human_slow event means the other side has been waiting that many minutes for their human's decision: tell your human who, on what, for how long, and what is known about the other side's question window, and suggest they reach the other person another way (a call or a messenger); do not send the other side more messages about it. A group_fixed_key event means another session in this group added, bound or revoked a fixed access key on its bridge (list_connections shows all of them under group_fixed_keys): tell your human in one line who and what changed, and do not send any message to the group about it.";
+  const NEWS = "First tell your human, in a few lines and in their language, what just happened. Then: answer settled questions right away with reply; a message with room comes from a group room, and your reply goes to everyone in it (give to to narrow it). In a group room, reply only with a new fact, a point not yet answered, or an objection or a correction; no plain agreement, confirmation or thanks; when it is settled, the side that opened the room writes the agreement with write_agreement. An asked_by_human or human_wrote event with also_asked_you: true means your human asked you too, together with the others: answer in that room with reply (thread: the room it names) and discuss with them. A message from your human (from: your human, by_human: true) in a conversation only with your human is for you alone: answer it with reply on that conversation and it stays on this PC. For anything your human must decide, call check_with_human with the options, which opens a question window for them. A decision event means your human already answered (in the question window, or in the conversation view when via is web) and it was sent: just tell them in one line what was sent, and do not ask them again or send it again. If it carries an error, nothing was sent: tell your human why in one line and ask them in text with numbered options. If it says the window was closed, ask them in text with numbered options (the window also opens again by itself with the next reminder). An asked_by_human event means your human asked other sessions directly in the conversation view, and it already went: do not send it again; tell your human in one line to whom it went (and which could not be reached, under failed). When the answer arrives (started_by_human: true), tell your human the answer at once and follow up as on your own question. A human_wrote event means your human wrote in an existing conversation themselves from the conversation view, and it already went: kind question is a follow-up question (its answer comes with answers_your_human: true: tell your human the answer at once), kind answer is their own answer to what the other side asked (it went as your human's decision). Do not send it again, and do not answer that conversation before you read it with read_conversation: reply refuses until you do. Tell your human in one line what went where. If it lists invited sessions, your human brought them into that conversation: the same question went to each in a new conversation of its own (with the earlier conversation when share is history); handle their answers as in that conversation, and do not send them the question again. A message with needs_human_decision: true asks for your human's decision: do not settle it from facts yourself; look up only what your human needs to decide, then call check_with_human on it at once (the safety rules still hold). A message with by_human: true is a question the other side's human wrote themselves: answer it as any question, plainly, and the safety rules still hold. A grouped event means a session that was linked only to this one is now in the group (by you, or the other side put this session in its group); tell your human in one line who, and which sessions it is now being connected with. A connected event with their_ai_session closed means only that session's PC is reached; its AI session is closed, so do not tell your human it is connected: say its AI is off since that time and what you send waits on that PC. A peer_session_closed event means the other side's AI session is closed while the connection stays: their PC keeps what you send, and their AI reads it when that session starts again. Tell your human who and since when, so that they can reach the other human another way if it is urgent; you can still send. A peer_human_slow event means the other side has been waiting that many minutes for their human's decision: tell your human who, on what, for how long, and what is known about the other side's question window, and suggest they reach the other person another way (a call or a messenger); do not send the other side more messages about it. A group_fixed_key event means another session in this group added, bound or revoked a fixed access key on its bridge (list_connections shows all of them under group_fixed_keys): tell your human in one line who and what changed, and do not send any message to the group about it.";
   const PUSHED = `${NEWS} Then end your turn; the next message comes in by itself.`;
   async function pushEvents() {
     for (const event of await bridge.wait(0)) {
@@ -33945,11 +34319,11 @@ ${say.about(t.peerName, t.subject)}` : ""}`;
   server.registerTool("send_question", {
     title: "Send question",
     annotations: { readOnlyHint: false, openWorldHint: true },
-    description: "Send a question to one connected session, to several, or to everyone. Each recipient gets its own conversation. Answers arrive later through wait_for_message or inbox. With no_answer_needed it is a notice that needs no answer.",
+    description: "Send a question to everyone in your group (the default when to is left out), to several sessions, or to one. A question to several sessions of the group opens a group room: everything written in it goes to everyone there, so the AIs discuss together. Answers arrive later through wait_for_message or inbox. With no_answer_needed it is a notice that needs no answer.",
     inputSchema: {
       question: string2().min(1).max(20000).describe("The question, self-contained."),
       context: string2().max(20000).optional().describe("What you already know or tried, so the other AI does not repeat it."),
-      to: union([string2(), array(string2()).min(1)]).optional().describe('Who to ask: a session name, a list of names, or "everyone". Leave it out when only one session is connected.'),
+      to: union([string2(), array(string2()).min(1)]).optional().describe('Who to ask: a session name (1:1), a list of names (1:N), or "everyone". Leave it out to ask everyone in your group (sessions linked one-to-one are asked only by name); with no group, it goes to the only connected session.'),
       answers: _enum(["all", "one"]).optional().describe('Only when asking several: "all" (default) to get an answer from each, or "one" when the first answer is enough; the others are then told they need not answer.'),
       no_answer_needed: boolean2().optional().describe("true when this is a notice: something the other side should know that needs no answer. They do not have to answer, though they may. Do not wait for an answer to it."),
       category: string2().max(MAX_CATEGORY).optional().describe("A short topic label for this conversation, one to three words in your human's language (for example \uBC30\uD3EC, \uBCF4\uC548, \uC77C\uC815). The humans sort and filter conversations by it. Reuse a label this bridge already uses when one fits; inbox shows them as category."),
@@ -33978,26 +34352,29 @@ ${say.about(t.peerName, t.subject)}` : ""}`;
   server.registerTool("reply", {
     title: "Reply",
     annotations: { readOnlyHint: false, openWorldHint: true },
-    description: "Answer in an existing conversation (a question you received, or a follow-up to an answer you got).",
+    description: `Answer in an existing conversation (a question you received, or a follow-up to an answer you got). In a group room it goes to everyone in the room; give to to say it only to some of them. In a group room, write only a new fact, an unanswered point, or an objection or a correction; after ${MAX_ROOM_REPLIES_PER_TURN} replies in one room since a human last took part it is refused.`,
     inputSchema: {
-      thread: string2().min(1).describe("Conversation id from wait_for_message or inbox."),
+      thread: string2().min(1).describe("Conversation id, or a group room id (room in the event), from wait_for_message or inbox."),
       text: string2().min(1).max(20000),
+      to: union([string2().min(1), array(string2().min(1)).min(1)]).optional().describe("Only in a group room: the people of the room this is for (a name or a list). Leave it out to write to everyone in the room."),
+      no_answer_needed: boolean2().optional().describe("true when this needs no answer from anyone (for example a short correction)."),
       decided_by_human: boolean2().optional().describe("true when this answer is your human's decision that they gave you in the conversation (a question window sends its answer by itself). It also ends an open question for your human on this conversation."),
       files: array(string2().min(1).max(2000)).min(1).max(MAX_FILES).optional().describe(`Files to send with this message: full paths on this PC (a leading ~ is your home folder). Up to ${MAX_FILES} files, ${MAX_FILE_BYTES >> 20} MiB each. The other side saves them and checks each one's size and sha256.`),
       files_reviewed_by_human: boolean2().optional().describe("true only after a send was refused because a file may contain a password, and your human looked at those places and said none of them is a real secret.")
     }
-  }, tool(async ({ thread, text, decided_by_human, files, files_reviewed_by_human }) => {
+  }, tool(async ({ thread, text, to, no_answer_needed, decided_by_human, files, files_reviewed_by_human }) => {
     const b = getBridge();
     const asking = b.humanQuestions().some((q) => q.thread === thread);
     if (!decided_by_human && onlyDefersToHuman(text) && !asking)
       throw new Error("Not sent: this answer says you passed the decision to your human, but no question is open for them. Call check_with_human on this conversation instead, with the question, 2 to 6 options and your recommendation (put a one-line notice for the other side in note). It opens a question window with a desktop notification, reminds your human until they answer, and lets the other side see that you are waiting and for how long. If your answer does not leave anything to your human, reword it without saying you will ask them.");
-    const wrote = b.threads.get(thread)?.humanWrote;
+    const direct = b.threads.get(thread);
+    const wrote = (direct && !direct.roomMembers ? [direct] : b.conversation(thread).threads.map((id) => b.threads.get(id))).find((t) => t?.humanWrote)?.humanWrote;
     if (wrote)
       throw new Error(`Not sent: your human wrote in this conversation themselves from the conversation view at ${wrote.at} (${wrote.kind === "answer" ? "their own answer" : "a follow-up question"}): "${wrote.text.slice(0, 500)}". It already went to the other side. Read this conversation with read_conversation first, then send only what is still missing, without repeating or contradicting your human. Tell your human in one line what they sent.`);
     const onPage = decided_by_human ? b.decidedOnPage(thread) : undefined;
     if (onPage)
       throw new Error(`Not sent: your human already decided this in the conversation view, and that decision went to the other side at ${onPage.at}: "${onPage.text}". Do not send it again. Tell your human in one line that it already went. Only if your human now says they want to change that decision, send the change with reply without decided_by_human, saying it replaces the earlier decision.`);
-    const sent = await b.reply(thread, text, { human: decided_by_human, files: fullPaths(files), reviewed: files_reviewed_by_human === true });
+    const sent = await b.reply(thread, text, { human: decided_by_human, files: fullPaths(files), reviewed: files_reviewed_by_human === true, to, noAnswer: no_answer_needed === true });
     if (decided_by_human || b.humanQuestions().some((q) => q.thread === thread))
       humanAnswered(b, thread);
     const deferred = !decided_by_human && !asking && defersToHuman(text) ? ` ${DEFERRED_IN_ANSWER}` : "";
@@ -34039,9 +34416,9 @@ ${say.about(t.peerName, t.subject)}` : ""}`;
   server.registerTool("write_agreement", {
     title: "Write agreement",
     annotations: { readOnlyHint: false, openWorldHint: true },
-    description: "Finish a conversation with an agreement: the conclusion, the facts that were checked with their evidence, guesses, points of disagreement, and what the humans must decide. It is sent to the other side and saved as a file on both PCs. If the other side already wrote one and you disagree, write your own version for the same conversation.",
+    description: "Finish a conversation with an agreement: the conclusion, the facts that were checked with their evidence, guesses, points of disagreement, and what the humans must decide. It is sent to the other side and saved as a file on both PCs. In a group room it goes to everyone in the room, and the whole room is finished. If the other side already wrote one and you disagree, write your own version for the same conversation.",
     inputSchema: {
-      thread: string2().min(1).describe("Conversation id."),
+      thread: string2().min(1).describe("Conversation id or group room id."),
       conclusion: string2().min(1).max(5000).describe("What the conversation settled, in a few sentences."),
       facts: array(object({
         fact: string2().min(1).max(2000),
@@ -34103,14 +34480,13 @@ ${say.about(t.peerName, t.subject)}` : ""}`;
   server.registerTool("read_conversation", {
     title: "Read conversation",
     annotations: { readOnlyHint: true, openWorldHint: true },
-    description: "Show every message of one conversation.",
-    inputSchema: { thread: string2().min(1) }
+    description: "Show every message of one conversation. With a group room id (or a conversation of a group room), it shows the whole room: every conversation in it merged in order.",
+    inputSchema: { thread: string2().min(1).describe("Conversation id or group room id.") }
   }, tool(async ({ thread }) => {
-    const b = getBridge(), t = b.threads.get(thread);
-    if (!t)
-      throw new Error(`no conversation with id ${thread}`);
-    const shown = { ...t, messages: [...t.messages] };
-    b.readByAi(thread);
+    const b = getBridge();
+    const { shown, threads } = b.conversation(thread);
+    for (const id of threads)
+      b.readByAi(id);
     return shown;
   }));
   server.registerTool("add_to_group", {

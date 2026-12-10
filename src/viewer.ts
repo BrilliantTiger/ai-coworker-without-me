@@ -211,7 +211,7 @@ export class Viewer {
     const me = this.bridge.describe()
     const threads = [...this.bridge.threads.values()]
     // 대화 수는 화면과 같게 센다: 여럿에게 한 번에 보낸 질문은 하나다.
-    const counts = { conversations: new Set(threads.map(t => (t.ask && t.startedBy === 'me' ? `ask:${t.ask.id}` : t.id))).size, messages: threads.reduce((n, t) => n + t.messages.length, 0) }
+    const counts = { conversations: new Set(threads.map(t => t.room || (t.ask && t.startedBy === 'me' ? `ask:${t.ask.id}` : t.id))).size, messages: threads.reduce((n, t) => n + t.messages.length, 0) }
     // 가장 최근에 오간 글 몇 개. 띠가 새로 받은 질문과 답을 펼쳐 보인다(2026-11-17). 글은 앞부분만 준다.
     const recent = threads
       .flatMap(t => t.messages.map(m => ({ id: m.id, thread: t.id, at: m.at, from: m.from, peer: t.peerName, kind: m.kind, text: m.text.slice(0, RECENT_TEXT), category: t.category, noAnswer: m.noAnswer || undefined, human: m.human || undefined, byHuman: m.byHuman || undefined })))
@@ -399,14 +399,18 @@ export class Viewer {
     if (context && context.length > MAX_HUMAN_TEXT) return Response.json({ error: 'too_long', message: `write at most ${MAX_HUMAN_TEXT} characters` }, { status: 400, headers })
     if (body?.category !== undefined && (typeof body.category !== 'string' || body.category.length > MAX_CATEGORY * 4)) return bad('category must be a short string')
     const everyone = body?.everyone === true
+    // self: 이쪽 AI에게도 쓴다(「나의 AI」). 이것만 고르면 상대에게는 아무것도 가지 않는다.
+    const self = body?.self === true
     const peers = body?.peers
-    if (!everyone && !(Array.isArray(peers) && peers.length > 0 && peers.length <= 64 && peers.every(k => typeof k === 'string' && k.length > 0 && k.length <= 300))) return bad('choose who to ask: peers (session keys) or everyone')
+    const peerList = Array.isArray(peers) && peers.length > 0 && peers.length <= 64 && peers.every(k => typeof k === 'string' && k.length > 0 && k.length <= 300)
+    if (peers !== undefined && !peerList) return bad('peers must be session keys')
+    if (!everyone && !self && !peerList) return bad('choose who to ask: peers (session keys), everyone, or self')
     const answers = body?.answers === 'one' ? 'one' : 'all'
     if (body?.no_answer_needed === true && body?.needs_human_decision === true) return bad('a notice needs no answer, so it cannot also ask for a human decision')
     const gap = this.gap(headers)
     if (gap) return gap
     try {
-      const sent = await this.bridge.askAsHuman({ peers: everyone ? undefined : (peers as string[]), everyone, question, context, category: body?.category as string | undefined, answers, noAnswer: body?.no_answer_needed === true, needsHuman: body?.needs_human_decision === true })
+      const sent = await this.bridge.askAsHuman({ peers: everyone || !peerList ? undefined : (peers as string[]), everyone, self, question, context, category: body?.category as string | undefined, answers, noAnswer: body?.no_answer_needed === true, needsHuman: body?.needs_human_decision === true })
       return Response.json(sent, { headers })
     } catch (e) {
       // 보내지 못했으면 고쳐서 바로 다시 보낼 수 있다.
@@ -435,7 +439,11 @@ export class Viewer {
         ? { room: raw.room, peers: raw.peers as string[], share: raw.share === 'from_now' ? ('from_now' as const) : ('history' as const) }
         : undefined
     if (raw !== undefined && !invite) return bad('invite needs room, peers (session keys) and share')
-    if (!(Array.isArray(threads) && threads.length <= 64 && (threads.length > 0 || invite) && threads.every(t => typeof t === 'string' && t.length > 0 && t.length <= 100))) return bad('choose the conversations to write in')
+    // self: 이쪽 AI에게도 쓴다. 대화를 고르지 않고 self 만 주면 room 의 셀프 대화에만 적는다(상대에게 가지 않는다).
+    const self = body?.self === true && kind === 'question'
+    const room = typeof body?.room === 'string' && body.room.length > 0 && body.room.length <= 100 ? body.room : undefined
+    if (body?.room !== undefined && !room) return bad('room must be a short string')
+    if (!(Array.isArray(threads) && threads.length <= 64 && (threads.length > 0 || invite || self) && threads.every(t => typeof t === 'string' && t.length > 0 && t.length <= 100))) return bad('choose the conversations to write in')
     if (body?.no_answer_needed === true && body?.needs_human_decision === true) return bad('a notice needs no answer, so it cannot also ask for a human decision')
     const text = typeof body?.text === 'string' ? body.text.trim() : ''
     if (!text) return Response.json({ error: 'empty', message: 'write something' }, { status: 400, headers })
@@ -449,7 +457,7 @@ export class Viewer {
     const gap = this.gap(headers)
     if (gap) return gap
     try {
-      return Response.json(await this.bridge.sayAsHuman({ threads: threads as string[], kind, text, noAnswer: body?.no_answer_needed === true, needsHuman: body?.needs_human_decision === true, invite }), { headers })
+      return Response.json(await this.bridge.sayAsHuman({ threads: threads as string[], kind, text, noAnswer: body?.no_answer_needed === true, needsHuman: body?.needs_human_decision === true, self, room, invite }), { headers })
     } catch (e) {
       this.askedAt = 0
       return Response.json({ error: 'not_sent', message: e instanceof Error ? e.message : String(e) }, { status: 400, headers })
