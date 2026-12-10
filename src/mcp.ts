@@ -3,6 +3,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { homedir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { autostart } from './autostart'
+import { isRelayOnly } from './bridge'
 import { detectChannel } from './channel'
 import { keep, keepsBridges, reviveKept, startKeeper } from './keep'
 import { findSession, pruneSaved } from './resume'
@@ -45,6 +46,7 @@ async function stdio() {
     portsText: process.env.COWORKER_PORTS,
     relay: process.env.COWORKER_RELAY || undefined,
     relayKey: process.env.COWORKER_RELAY_KEY || undefined,
+    relayOnly: isRelayOnly(process.env.COWORKER_RELAY_ONLY),
     viewerAddress: process.env.COWORKER_VIEWER_ADDRESS || undefined,
     folder: projectFolder,
     folderPath: projectFolderPath,

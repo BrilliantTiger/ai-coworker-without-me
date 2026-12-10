@@ -2,7 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { version } from '../package.json'
-import { Bridge, defersToHuman, onlyDefersToHuman, KOREAN, MAX_CATEGORY, MAX_FILE_BYTES, MAX_FILES, MAX_FILES_BYTES, parsePorts, peerId, saysNoAnswer, type BridgeEvent, type HumanQuestion, type SavedBridge } from './bridge'
+import { Bridge, defersToHuman, isRelayAddr, onlyDefersToHuman, KOREAN, MAX_CATEGORY, MAX_FILE_BYTES, MAX_FILES, MAX_FILES_BYTES, parsePorts, peerId, saysNoAnswer, type BridgeEvent, type HumanQuestion, type SavedBridge } from './bridge'
 import { decodeCode } from './code'
 import { dropKey, savedKeys } from './fixed'
 import { firstTimeHint } from './hint'
@@ -49,6 +49,8 @@ export type SessionOptions = {
   // VPN 없이 다른 네트워크의 동료와 이으려면 중계 서버 주소를 정한다. 키는 그 서버를 띄운 사람이 정한 것이다.
   relay?: string
   relayKey?: string
+  // 중계 전용 모드(COWORKER_RELAY_ONLY=on). 켜면 코드와 인사에 중계 우편함만 넣고, 기본 이름에서 "@ 컴퓨터이름"을 뺀다.
+  relayOnly?: boolean
   // 이 PC의 주인이 자기 다른 기기에서 이 PC에 닿는 주소(COWORKER_VIEWER_ADDRESS). 정하면 대화 보기 화면이 그 주소에서도 열린다.
   viewerAddress?: string
   // 세션 이름에 붙일 프로젝트 폴더를 알아내는 방법. stdio 는 실행 환경에서, 앱은 클라이언트가 알려 주는 폴더(roots)에서 찾는다.
@@ -143,7 +145,8 @@ export function createSession(opts: SessionOptions) {
   const INSTRUCTIONS = `${RESTORED}Coworker links this AI session to coworkers' AI sessions (Claude Code, Codex or any other AI tool that uses MCP, on other PCs or this one). The AIs ask and answer each other directly; the humans watch and make the decisions.
 
   Groups and codes
-  - A connection code from open_bridge is a group code by default: whoever joins with it is also connected, automatically, with every session already in this session's group. You get a "connected" event for each, with "via" naming who introduced them. A private code (open_bridge with private: true) links only the two sessions. There is one kind of code for everyone: a peer that cannot reach this computer directly connects through the relay, and it is treated like any other session. open_bridge with outside: true (from older habits) makes the same code. A code from an older version that is an outside code (외부용 코드) still connects, through its relay mailbox.
+  - A connection code from open_bridge is a group code by default: whoever joins with it is also connected, automatically, with every session already in this session's group. You get a "connected" event for each, with "via" naming who introduced them. A private code (open_bridge with private: true) links only the two sessions. There is one kind of code for everyone: a peer that cannot reach this computer directly connects through the relay, and it is treated like any other session. Set relay_only: true (or COWORKER_RELAY_ONLY=on) only when your human wants codes and greetings to carry only the relay mailbox (no LAN/VPN/.local/127.0.0.1 addresses and no "@ <computer>" in the default session name). open_bridge with outside: true (from older habits) makes the same code. A code from an older version that is an outside code (외부용 코드) still connects, through its relay mailbox.
+  - One bridge belongs to at most one group: if this session is already in a group, connect refuses a group code from another group so the two groups do not mix. Open a new session for that code, or call connect with private: true to link only this session and that one (1-on-1).
   - A fixed access key (고정 접근키) lets one person back into this group from new sessions without a new code. Make one with open_bridge fixed_for (the person's name), or give one to a connected session with fixed_key allow (「고정 허용」); take one back with fixed_key revoke. It has no time limit and works only from the computer that used it first. Only when your human asks.
   - This computer may keep fixed access keys that other bridges gave it (list_connections shows them under saved_fixed_keys). Never connect with one by yourself: other work in this session must not end up in that group. When a result tells you about one, ask your human once; if they say so, call connect with saved. A fixed_key event means a connected session gave this computer such a key: tell your human in one line.
   - A connection made with a private code can join the group later, without a new code: add_to_group. Then that session and the rest of the group are connected with each other. Conversations so far stay as they are. A "grouped" event says a session joined the group (by: you) or that another session put this one in its group (by: them); tell your human in one line.
@@ -286,6 +289,7 @@ export function createSession(opts: SessionOptions) {
     ports: parsePorts(portsText),
     relay,
     relayKey,
+    relayOnly: opts.relayOnly,
     saveTo: savedPath(home, identity),
     nudgeMs: NUDGE_MS,
     tickMs: TICK_MS,
@@ -293,9 +297,12 @@ export function createSession(opts: SessionOptions) {
   })
   const notify = opts.notify ?? osNotify
   const normalDefaultName = () => `${folder ? `${folder} · ` : ''}${clientLabel()} @ ${shortHostname()}`
+  const relayOnlyDefaultName = () => `${folder ? `${folder} · ` : ''}${clientLabel()}`
+  const defaultName = (relayOnly: boolean) => (relayOnly ? relayOnlyDefaultName() : normalDefaultName())
+  let customName = !!opts.restore
 
   function getBridge() {
-    if (!bridge) adopt(new Bridge({ name: normalDefaultName(), ...bridgeOptions() }))
+    if (!bridge) adopt(new Bridge({ name: defaultName(!!opts.relayOnly), ...bridgeOptions() }))
     return bridge!
   }
 
@@ -379,6 +386,7 @@ export function createSession(opts: SessionOptions) {
     if (!moved) return
     switchTo(randomUUID())
     moved = false
+    customName = false
   }
 
   // 이어받을 브릿지를 session_id 나 이름(일부여도 된다)으로 찾는다.
@@ -721,6 +729,12 @@ export function createSession(opts: SessionOptions) {
           ),
         outside: z.boolean().optional().describe('No longer used: there is one kind of code. Kept so that older callers still work; it makes the same code as without it.'),
         outside_files: z.boolean().optional().describe('No longer used: files are taken from every connected session alike.'),
+        relay_only: z
+          .boolean()
+          .optional()
+          .describe(
+            'true: put only the relay mailbox in connection codes and greetings from this bridge, and omit "@ <computer>" from the default session name. Requires a relay server (COWORKER_RELAY). Leave empty for the default, which includes this computer\'s addresses so peers on the same network or VPN connect directly.',
+          ),
         model: z.string().min(1).max(60).optional().describe('The model you are running as, as you know it (for example Fable 5.2 or GPT-5.5). The other side sees it. Leave it out if you do not know; do not guess.'),
         effort: z.string().min(1).max(60).optional().describe('Your reasoning effort setting, if you know it (for example low, medium, high, max). Leave it out if you do not know; do not guess.'),
         expires_minutes: z
@@ -746,6 +760,7 @@ export function createSession(opts: SessionOptions) {
         name,
         private: only,
         fixed_for: fixedFor,
+        relay_only: relayOnly,
         expires_minutes: minutes = DEFAULT_CODE_MINUTES,
         resume,
         model,
@@ -757,6 +772,7 @@ export function createSession(opts: SessionOptions) {
         fixed_for?: string
         outside?: boolean
         outside_files?: boolean
+        relay_only?: boolean
         expires_minutes?: number
         resume?: string
         model?: string
@@ -786,10 +802,22 @@ export function createSession(opts: SessionOptions) {
         await resolveFolder()
         freshIfMoved()
         const b = getBridge()
-        if (name) b.name = name
+        const wantRelayOnly = relayOnly ?? (b.relayOnly || !!opts.relayOnly)
+        if (wantRelayOnly && !relay)
+          throw new Error('relay_only requires a relay server: set COWORKER_RELAY (or Relay server in the plugin settings) first, so connection codes carry a relay mailbox instead of this computer\'s network addresses')
+        const wasOpen = b.isOpen
+        b.setRelayOnly(wantRelayOnly)
+        if (name) {
+          b.name = name
+          customName = true
+        } else if (!customName) b.name = defaultName(wantRelayOnly)
         introduce(b, model, effort)
         b.open(port)
         const { relay: relayInfo, warn = '' } = await relayStatus(b)
+        if (wantRelayOnly && relayInfo?.status !== 'ok') {
+          if (!wasOpen) await b.close()
+          throw new Error(`relay_only bridge could not open its relay mailbox at ${relay} (${typeof relayInfo?.status === 'object' ? relayInfo.status.error : (relayInfo?.status ?? 'not ready')}); nothing was exposed`)
+        }
         if (fixedFor) {
           const fixed = b.makeFixedKey(fixedFor)
           return {
@@ -842,28 +870,55 @@ export function createSession(opts: SessionOptions) {
           .optional()
           .describe('Instead of code: a fixed access key this computer keeps (list_connections shows them under saved_fixed_keys), by the name of that bridge (or part of it) or its [id]. Only when your human says to connect to it.'),
         name: z.string().min(1).max(80).optional().describe('Name the other side will see for this session. Defaults to "<folder> · <tool> @ <computer>".'),
+        private: z
+          .boolean()
+          .optional()
+          .describe('true: link only this session and that one (1-on-1), without joining its group or mixing it with a group this session is already in.'),
+        relay_only: z
+          .boolean()
+          .optional()
+          .describe(
+            'true: connect only through the relay mailbox in the code, omit this computer\'s local network addresses from greetings, and omit "@ <computer>" from the default session name.',
+          ),
         model: z.string().min(1).max(60).optional().describe('The model you are running as, as you know it (for example Fable 5.2 or GPT-5.5). The other side sees it. Leave it out if you do not know; do not guess.'),
         effort: z.string().min(1).max(60).optional().describe('Your reasoning effort setting, if you know it (for example low, medium, high, max). Leave it out if you do not know; do not guess.'),
       },
     },
-    tool(async ({ code: given, saved, name, model, effort }: { code?: string; saved?: string; name?: string; model?: string; effort?: string }) => {
+    tool(async ({ code: given, saved, name, private: only, relay_only: relayOnly, model, effort }: { code?: string; saved?: string; name?: string; private?: boolean; relay_only?: boolean; model?: string; effort?: string }) => {
       await resolveFolder()
       freshIfMoved()
       const kept = saved ? pickSaved(saved) : undefined
       const code = kept?.code ?? given
       if (!code) throw new Error('give the connection code, or saved with the name of a fixed access key this computer keeps')
       // 0.17 이하가 만든 외부용 코드도 받는다. 그 코드의 우편함으로 오갈 뿐, 이쪽이 숨기는 것은 없다.
-      decodeCode(code)
+      const decoded = decodeCode(code)
       const b = getBridge()
-      if (name) b.name = name
+      const wantRelayOnly = relayOnly ?? (b.relayOnly || !!opts.relayOnly)
+      if (wantRelayOnly && !decoded.addrs.some(isRelayAddr))
+        throw new Error('cannot connect with relay_only: that connection code has no relay mailbox (only direct network addresses), so connecting would expose this computer\'s network address')
+      const prevRelayOnly = b.relayOnly
+      const prevName = b.name
+      const prevCustomName = customName
+      const wasOpen = b.isOpen
+      b.setRelayOnly(wantRelayOnly)
+      if (name) {
+        b.name = name
+        customName = true
+      } else if (!customName) b.name = defaultName(wantRelayOnly)
       introduce(b, model, effort)
       if (!b.isOpen) b.open()
       const { relay: relayInfo, warn = '' } = await relayStatus(b)
       const before = new Set(b.peers.keys())
       let peer
       try {
-        peer = await b.connect(code)
+        peer = await b.connect(code, { private: only })
       } catch (e) {
+        if (!before.has(decoded.key)) {
+          b.setRelayOnly(prevRelayOnly)
+          b.name = prevName
+          customName = prevCustomName
+          if (!wasOpen && b.peers.size === 0) await b.close()
+        }
         // 받아 둔 고정 키를 그쪽이 거뒀거나, 그 브릿지가 닫혔다. 다시 쓰지 않게 지운다.
         if (kept && e instanceof Error && /refused this code/.test(e.message)) {
           dropKey(home, kept.key)
@@ -875,6 +930,7 @@ export function createSession(opts: SessionOptions) {
       const joining = b.connecting().map(c => c.name)
       return {
         connected: peer.name,
+        private: peer.private || undefined,
         already_connected: again || undefined,
         joining,
         session_id: identity,
@@ -883,7 +939,7 @@ export function createSession(opts: SessionOptions) {
         relay: relayInfo,
         viewer: await viewerUrl(),
         listen_command: listenCommand(),
-        next: `${again ? `Tell your human this session was already connected to ${peer.name}; it keeps reconnecting by itself until a human closes it, so no new code is needed, and list_connections shows whether it can be reached now.` : `Tell your human you are connected to ${peer.name}${joining.length ? ` and are being connected with the rest of its group (${joining.join(', ')})` : ''}.`}${decodeCode(code).fixed ? ` It was a fixed access key: this computer keeps it, so a new session here can get back in later without a new code (connect with saved).` : ''}${warn}${savedHint()} ${viewerNote(viewerOf().start())}${channelHint()}${tellFirst()} ${listen()}`,
+        next: `${again ? `Tell your human this session was already connected to ${peer.name}; it keeps reconnecting by itself until a human closes it, so no new code is needed, and list_connections shows whether it can be reached now.` : `Tell your human you are connected to ${peer.name}${peer.private ? ' (1-on-1 only, not in the group)' : joining.length ? ` and are being connected with the rest of its group (${joining.join(', ')})` : ''}.`}${decoded.fixed ? ` It was a fixed access key: this computer keeps it, so a new session here can get back in later without a new code (connect with saved).` : ''}${warn}${savedHint()} ${viewerNote(viewerOf().start())}${channelHint()}${tellFirst()} ${listen()}`,
       }
     }),
   )

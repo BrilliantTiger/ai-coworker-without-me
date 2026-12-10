@@ -9,7 +9,7 @@ AI Co-worker Without Me has no server run by its authors and collects nothing. I
 Only when you open a bridge or connect with a code, and only to the sessions you connected (and, with a group code, the rest of that group):
 
 - What your AI sends: questions, the background it attaches, answers, notices, notes that it is asking you, attached files, agreements, and your decisions from a question window (the option you picked and anything you wrote there).
-- Your session's name (project folder, Claude Code or Codex, computer name) and the addresses, port and relay mailbox in your connection code. There is one kind of code for everyone (from 0.18.0); a session reached through the relay gets the same as any other.
+- Your session's name (project folder, Claude Code or Codex, computer name) and the addresses, port and relay mailbox in your connection code. There is one kind of code for everyone (from 0.18.0); a session reached through the relay gets the same as any other. When you turn on relay-only mode (`COWORKER_RELAY_ONLY=on`, Relay only = on in plugin settings, or `relay_only: true` on `open_bridge` / `connect`, from 0.19.0), codes and greetings include only the relay mailbox (no LAN, VPN, `.local`, or `127.0.0.1` addresses), direct dialing is skipped, and `@ <computer>` is omitted from the default session name.
 - Which AI tool your session is (Claude Code or Codex), and its model and reasoning effort when known. The sessions you connect to see them.
 - From 0.18.0, the public key of this computer's identity (`~/.coworker/identity.json`, one per computer user, not per session) and a signature with it in each greeting. The sessions you connect to see the public key; it lets a fixed access key be bound to one computer.
 
@@ -49,7 +49,7 @@ AI Co-worker Without Me는 만든 사람이 운영하는 서버가 없고, 아�
 브릿지를 열거나 코드로 연결했을 때만, 연결한 세션(그룹 코드면 그 그룹)에만 간다.
 
 - AI가 보내는 것: 질문, 질문에 붙인 배경, 답, 알림, 사람에게 확인 중이라는 알림, 붙여 보낸 파일, 합의문, 질문 창에서 내가 정한 것(고른 보기와 거기에 쓴 말).
-- 세션 이름(프로젝트 폴더, Claude Code나 Codex, 컴퓨터 이름)과 연결 코드에 든 주소, 포트, 중계 서버의 우편함 주소. 코드는 한 가지다(0.18.0부터). 중계 서버로 붙은 세션도 다른 세션과 같은 것을 받는다.
+- 세션 이름(프로젝트 폴더, Claude Code나 Codex, 컴퓨터 이름)과 연결 코드에 든 주소, 포트, 중계 서버의 우편함 주소. 코드는 한 가지다(0.18.0부터). 중계 서버로 붙은 세션도 다른 세션과 같은 것을 받는다. 중계 전용 모드(`COWORKER_RELAY_ONLY=on`, 플러그인 설정 Relay only = on, 또는 `open_bridge`·`connect`의 `relay_only: true`, 0.19.0부터)를 켜면 코드와 인사에 중계 서버 우편함만 들어가고(사내 IP·VPN·`.local`·`127.0.0.1` 제외) 직접 연결을 시도하지 않으며 기본 세션 이름에서 `@ <컴퓨터 이름>`을 뺀다.
 - 이 세션이 어느 AI 도구인지(Claude Code나 Codex), 그리고 알 수 있으면 모델과 effort. 연결한 세션이 본다.
 - 0.18.0부터, 이 컴퓨터의 신원 키(`~/.coworker/identity.json`, 세션마다가 아니라 컴퓨터 사용자마다 하나)의 공개키와 그것으로 한 서명을 인사마다 보낸다. 연결한 세션이 그 공개키를 본다. 고정 접근키를 한 컴퓨터에 묶는 데 쓴다.
 

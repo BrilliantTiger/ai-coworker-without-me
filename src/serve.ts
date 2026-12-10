@@ -7,6 +7,7 @@ import { basename, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { version } from '../package.json'
 import { LABEL } from './autostart'
+import { isRelayOnly } from './bridge'
 import { keepsBridges, reviveKept, startKeeper } from './keep'
 import { pruneSaved } from './resume'
 import { createSession } from './session'
@@ -91,6 +92,7 @@ export async function serve({ home }: { home: string }) {
       portsText: process.env.COWORKER_PORTS,
       relay: process.env.COWORKER_RELAY || undefined,
       relayKey: process.env.COWORKER_RELAY_KEY || undefined,
+      relayOnly: isRelayOnly(process.env.COWORKER_RELAY_ONLY),
       viewerAddress: process.env.COWORKER_VIEWER_ADDRESS || undefined,
       folder: rootsFolder,
       folderPath: rootsFolderPath,
