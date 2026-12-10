@@ -5,8 +5,9 @@ import { KIND_NOTE, KINDS, kindOf, nextVersion } from './version'
 
 // 릴리스: bun run release fix|minor|major [--notes-file 노트.md]   (또는 bun run release 0.5.0 처럼 판을 직접)
 // 판 번호는 major.minor.fix 다. 규칙은 scripts/version.ts 에 있다.
-// 세 매니페스트의 판 번호를 맞추고, 서버를 plugin/coworker.js 로 다시 묶고, 시험을 돌리고,
-// 커밋과 태그(v0.2.0)를 만들어 올린 뒤 release 브랜치를 그 커밋으로 옮기고 GitHub 릴리스를 만든다.
+// 네 매니페스트의 판 번호를 맞추고 서버를 plugin/coworker.js 로 다시 묶은 뒤, Release 커밋과 태그(v0.2.0)를 만들어 올린다.
+// 태그의 글이 릴리스 노트다. 게시는 CI 가 한다(.github/workflows/release.yml): 태그가 올라가면 러너가 ci.yml 의 검사를 모두 돌리고,
+// 통과하면 coworker.js 를 붙인 GitHub 릴리스를 만들고 release 브랜치를 그 커밋으로 옮긴다.
 // 플러그인을 깐 사람과 디렉터리는 release 브랜치를 따라간다. main 에 올린 것은 릴리스해야 나간다.
 // Claude Code 는 plugin.json 의 version 이 바뀌어야 업데이트로 본다. 그래서 릴리스마다 판을 올린다.
 
@@ -60,29 +61,21 @@ if (released ? !newer(version, released) : current.some(v => v && newer(v, versi
 
 for (const file of MANIFESTS) setVersion(file, version)
 // 서버가 알리는 판 번호도 package.json 에서 가져오므로, 판을 바꾼 뒤에 묶는다.
+// 시험, 타입 검사, claude plugin validate, mod 시험은 CI 가 돌린다(ci.yml). 실패하면 릴리스가 게시되지 않는다.
 run(['bun', 'run', 'build'])
-run(['bun', 'test'])
-run(['bun', 'run', 'typecheck'])
-run(['claude', 'plugin', 'validate', 'plugin'])
-// 채팅창 위 띠(plugin/claude/band.tsx)는 `bun test` 가 돌리지 못한다. Claude Code 의 시험 도구로 돌린다.
-run(['bun', 'scripts/mod-test.ts'])
-run(['claude', 'plugin', 'validate', 'directory'])
-run(['claude', 'plugin', 'validate', '.'])
 
 const changed = run(['git', 'status', '--porcelain'])
 if (changed) {
   run(['git', 'add', ...MANIFESTS, BUNDLE])
   run(['git', 'commit', '-q', '-m', `Release ${tag}`])
 }
-// 노트 파일이 없으면 지난 릴리스 뒤의 커밋 제목을 적는다.
+// 노트 파일이 없으면 지난 릴리스 뒤의 커밋 제목을 적는다. 노트는 태그의 글로 실려 가고, CI 가 릴리스 노트로 쓴다.
 const body = notesFile
   ? readFileSync(notesFile, 'utf8').trim()
   : run(['git', 'log', '--format=- %s', ...(latestTag ? [`${latestTag}..HEAD`] : ['-n', '20'])])
 const kind = released ? kindOf(released, version) : undefined
 const notes = kind ? `${KIND_NOTE[kind]}\n\n${body}` : body
-run(['git', 'tag', '-a', tag, '-m', `Release ${tag}`])
+run(['git', 'tag', '-a', tag, '--cleanup=verbatim', '-m', notes || `Release ${tag}`])
 run(['git', 'push', '-q', 'origin', 'main', tag])
-run(['git', 'push', '-q', 'origin', 'HEAD:refs/heads/release'])
-// 디렉터리판을 쓰는 사람이 받아서 앱으로 켜는 파일이다. releases/latest/download/coworker.js 로 받는다.
-run(['gh', 'release', 'create', tag, BUNDLE, '--title', tag, '--notes', notes || `Release ${tag}`])
-console.log(`released ${tag}: main, the release branch and the GitHub release now point at ${run(['git', 'rev-parse', '--short', 'HEAD'])}`)
+const repo = run(['gh', 'repo', 'view', '--json', 'nameWithOwner', '-q', '.nameWithOwner'], true)
+console.log(`pushed ${tag} (${run(['git', 'rev-parse', '--short', 'HEAD'])}). CI publishes it when its checks pass: https://github.com/${repo}/actions/workflows/release.yml`)

@@ -1,11 +1,14 @@
 name: ci
 
-# Every push and every pull request: typecheck, tests and the bundle check on Linux, macOS and Windows.
-# scripts/mod-test.ts is not run here: it needs Claude Code installed (it calls "claude plugin").
+# Every push to a branch and every pull request: typecheck, tests and the bundle check on Linux, macOS and Windows,
+# and the Claude Code plugin checks (claude plugin validate and the mod test of the card above the chat box).
+# release.yml calls this workflow too, before it publishes a release, so a tag push does not run it twice.
 
 on:
   push:
+    branches: ['**']
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
@@ -62,3 +65,33 @@ jobs:
         run: bun run build
       - name: The committed bundle is what the build makes
         run: git diff --exit-code -- plugin/coworker.js
+
+  plugin:
+    name: plugin checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DISABLE_AUTOUPDATER: '1'
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1'
+    steps:
+      - name: Check out
+        # actions/checkout v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install bun
+        # oven-sh/setup-bun v2.2.0
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.4
+      - name: Install Claude Code
+        # Pinned, so a new Claude Code does not change the result of a check by itself. No login is needed:
+        # validate and the mod test run locally.
+        run: npm install -g @anthropic-ai/claude-code@2.1.337
+      - name: Validate the plugins and the marketplace
+        run: |
+          claude plugin validate plugin
+          claude plugin validate directory
+          claude plugin validate .
+      - name: Mod test of the card above the chat box
+        run: bun scripts/mod-test.ts

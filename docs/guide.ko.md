@@ -567,8 +567,9 @@ bun run release major    # 0.4.12 → 1.0.0
 - 0.4.12까지는 기능을 더해도 세 번째 자리만 올렸다. 이 규칙은 그다음 판부터 쓴다.
 - 판 번호를 직접 줄 수도 있다(`bun run release 0.5.0`).
 
-- 네 매니페스트(`package.json`, `plugin/.claude-plugin/plugin.json`, `plugin/.codex-plugin/plugin.json`, `directory/.claude-plugin/plugin.json`)의 판 번호를 맞추고, 서버를 `plugin/coworker.js`로 다시 묶고, 시험, 타입 검사, `claude plugin validate`를 돌린다.
-- `Release v0.5.0` 커밋과 `v0.5.0` 태그를 만들어 올리고, `release` 브랜치를 그 커밋으로 옮기고, `coworker.js`를 붙인 GitHub 릴리스를 만든다. 노트를 직접 쓰려면 `--notes-file <파일>`을 붙인다. 없으면 지난 릴리스 뒤의 커밋 제목을 적는다.
+- `bun run release`는 네 매니페스트(`package.json`, `plugin/.claude-plugin/plugin.json`, `plugin/.codex-plugin/plugin.json`, `directory/.claude-plugin/plugin.json`)의 판 번호를 맞추고, 서버를 `plugin/coworker.js`로 다시 묶고, `Release v0.5.0` 커밋과 `v0.5.0` 태그를 만들어 올린다. 노트는 태그의 글에 실린다. 노트를 직접 쓰려면 `--notes-file <파일>`을 붙인다. 없으면 지난 릴리스 뒤의 커밋 제목을 적는다.
+- 게시는 CI가 한다(`.github/workflows/release.yml`). 태그가 올라가면 GitHub가 자동 검사(`ci.yml`)를 모두 돌리고, 태그가 `main`에 있는지와 네 매니페스트의 판이 태그와 같은지 본다. 통과하면 `coworker.js`를 붙인 GitHub 릴리스를 만들고 `release` 브랜치를 그 커밋으로 옮긴다. 하나라도 실패하면 아무것도 나가지 않는다. 고친 뒤 그 워크플로를 다시 돌리면 된다(이미 만든 릴리스는 다시 만들지 않는다).
+- 시험, 타입 검사, `claude plugin validate`, mod 시험은 내 PC에서 돌리지 않는다. CI가 돌린다(사람이 정함, 2026-12-10: 「릴리즈 자동화 해」, 모든 게이트는 CI로).
 - Claude Code는 `plugin.json`의 판 번호가 바뀌어야 업데이트로 본다. 릴리스마다 번호를 올린다.
 - `main`에서, 올리지 않은 변경 없이, `origin/main`과 같은 상태에서만 돈다.
 
@@ -628,14 +629,14 @@ https://brillianttigercorp.com/ai-coworker-without-me/ (한국어)와 `/en/`(영
 bun test
 ```
 
-올릴 때마다(모든 push와 pull request) GitHub가 Linux, macOS, Windows에서 타입 검사와 `bun test`를 돌리고, 빌드한 번들이 저장소의 `plugin/coworker.js`와 같은지 본다(`.github/workflows/ci.yml`).
+올릴 때마다(브랜치의 모든 push와 pull request, 그리고 릴리스 태그) GitHub가 Linux, macOS, Windows에서 타입 검사와 `bun test`를 돌리고, 빌드한 번들이 저장소의 `plugin/coworker.js`와 같은지 본다(`.github/workflows/ci.yml`).
 
 - Linux와 macOS에서는 모든 시험이 통과한다.
 - Windows에서는 시험 둘이 아직 통과하지 못한다. `test/known.ts`의 표시를 붙여 두었고 까닭은 시험마다 적혀 있다. 하나(`failsOnWindows`)는 Windows에서 실패해야 통과로 쳐서, 고쳐지면 검사가 실패해 표시를 떼라고 알려 준다. 시간 초과로 끝나는 하나(`skippedOnWindows`)는 Windows에서 건너뛴다. 표시하지 않은 시험이 실패하면 검사가 실패한다.
 - GitHub의 공용 컴퓨터는 느려서, 자동 검사에서는 시험 하나에 5초 대신 20초를 준다(`bun test --timeout=20000`).
 - 시간에 따라 흔들리는 것이 확인된 시험 둘에는 `test/known.ts`의 `unsteady` 표시를 붙였다: 「questions that piled up before the restart wake the AI…」, 「an answer that only says the decision went to a human…」. 이 둘만 자동 검사에서 실패하면 두 번까지 다시 해 보고, 세 번 내리 실패하면 검사가 실패한다. 틀린 것도, 제 시간을 넘긴 것도 실패로 센다: 다시 해 보기는 시험 도구의 기능(`--retry`)이 아니라 표시가 직접 한다. 시험 도구(bun 1.4.4)의 다시 해 보기는 번번이 시간을 넘긴 시험을 통과로 세기 때문에 어디에도 쓰지 않는다(`test/known.test.ts`가 지킨다). 실패한 차례마다 검사 기록에 한 줄이 남는다(`unsteady test "시험 이름": try 1 of 3 …`). 다시 해서 통과한 시험도 그 줄로 찾을 수 있다. 다른 시험은 한 번 실패하면 검사가 실패한다. 내 PC에서 `bun test`는 어느 시험도 다시 해 보지 않는다.
 - 예전에 흔들린다고 표시했던 둘은 원인을 찾아 고치고 표시를 뗐다(2026-12-07). 「two sessions the group introduced…」는 브릿지의 경합 두 가지(잊은 상대의 글을 예전 가져오기로 받음, 상대가 받아 둔 토큰을 지움) 때문이었다. 「open_bridge makes codes…」는 Windows의 Bun이 MCP 호출을 `expect(…).rejects`로 기다리면 이미 온 거절을 놓치기 때문이었다. 그래서 `test/mcp.test.ts`에서는 MCP 호출의 거절을 `refusal()`로 글을 받아서 본다.
-- 채팅창 위 카드의 시험(`bun scripts/mod-test.ts`)은 Claude Code가 깔려 있어야 해서 자동 검사에 넣지 않았다. 카드를 고칠 때 손으로 돌린다.
+- 플러그인 검사(`plugin checks`, Linux 하나): 판을 고정한 Claude Code(npm `@anthropic-ai/claude-code`)를 깔고 `claude plugin validate`(plugin, directory, 저장소 맨 위)와 채팅창 위 카드의 시험(`bun scripts/mod-test.ts`)을 돌린다. 로그인은 필요 없다. 처음 쓰는 PC의 Claude Code는 믿지 않은 폴더에서 `plugin test`를 거절하므로 mod 시험은 저장소 밖의 임시 폴더에서 돈다. Claude Code 판을 올리려면 `ci.yml`의 판 번호를 고친다.
 - 대화 보기 화면의 스크립트는 문자열 안에 있어서 타입 검사가 보지 않는다. `test/page-script.test.ts`가 그 스크립트를 꺼내 타입 검사기에 넣고, 정의 없이 쓰는 이름이 없는지 본다. 0.18.0과 0.18.1은 변수 하나(`own`)의 정의가 지워진 채 나가서, 「새 대화」 카드에서 「모두」를 고르면 화면이 오류로 멈췄다(그 카드의 「답 필요 없음」 · 「사람 결정 필요」 · 「배경 · 분류」 단추와 보내기가 죽었다). 진짜 브라우저로 단추를 누르는 시험은 이 저장소에 없다. 화면을 고쳤으면 `bun scripts/viewer-demo.ts`로 띄워 눌러 본다.
 
 ## 라이선스
