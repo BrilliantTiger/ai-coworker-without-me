@@ -621,8 +621,9 @@ describe('asking several sessions', () => {
     const answers = await messages(a, 2)
     expect(answers.map(e => e.text).sort()).toEqual(['feat/x', 'main'])
     expect(answers.at(-1)!.ask).toMatchObject({ id: sent.ask, answered: expect.arrayContaining(['B · Codex', 'C · Claude Code']) })
-    // B와 C는 서로의 답을 보지 않는다.
-    expect(await b.wait(100)).toEqual([])
+    // 그룹 방이라 B와 C는 서로의 답도 받는다(2026-12-10, 사람이 정함: 「참여한 AI들은 … 동시 다발적으로 논의하고 토론이 가능해야함!」).
+    expect((await messages(b, 1))[0]).toMatchObject({ from: 'C · Claude Code', kind: 'answer', text: 'feat/x', room: `ask:${sent.ask}` })
+    expect((await messages(c, 1))[0]).toMatchObject({ from: 'B · Codex', kind: 'answer', text: 'main', room: `ask:${sent.ask}` })
   })
 
   test('when one answer is enough, the first answer closes the question for the others', async () => {
@@ -640,7 +641,10 @@ describe('asking several sessions', () => {
     await b.reply(qb.thread, 'I will.')
     const got = (await messages(a, 1))[0]!
     expect(got).toMatchObject({ from: 'B · Codex', kind: 'answer', ask: { id: sent.ask, answers: 'one', closedBy: 'B · Codex' } })
-    expect((await messages(c, 1))[0]).toMatchObject({ kind: 'closed', status: 'closed' })
+    // 그룹 방이라 C 는 마감 알림과 함께 B 의 답도 받는다. 둘이 오는 차례는 정해져 있지 않다.
+    const onC = await messages(c, 2)
+    expect(onC.find(e => e.kind === 'closed')).toMatchObject({ kind: 'closed', status: 'closed' })
+    expect(onC.find(e => e.kind === 'answer')).toMatchObject({ from: 'B · Codex', text: 'I will.' })
     await expect(c.reply(qc.thread, 'me too')).rejects.toThrow('B · Codex answered first')
     await expect(c.hold(qc.thread, 'asking')).rejects.toThrow('closed')
     expect(a.threadSummaries().filter(t => t.ask?.id === sent.ask).map(t => t.status).sort()).toEqual(['closed', 'your_turn'])

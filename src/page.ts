@@ -783,7 +783,8 @@ function shortName(name, all) {
   return short
 }
 function nameOf(c) {
-  return shortName(c.peerName)
+  // 이쪽 사람과 이쪽 AI만의 대화(셀프 대화)는 상대가 아니라 나의 AI다.
+  return c.self ? '나의 AI' : shortName(c.peerName)
 }
 function put(node, text) {
   if (node.textContent !== text) node.textContent = text
@@ -1339,7 +1340,10 @@ function bubble(c, m, everyone, to) {
   if (m.human) who.append(el('span', 'hum', '사람이 정함'))
   if (m.byHuman) who.append(el('span', 'hum', '사람이 직접 물음'))
   if (m.needsHuman) who.append(el('span', 'hum', '사람 결정 요청'))
-  const dir = el('span', 'dir', to ? '나 → ' + to.join(', ') : m.from === 'me' ? '나 → ' + nameOf(c) : nameOf(c) + ' → 나')
+  // 글 머리 이름표(2026-12-10): 사람이 쓴 글은 「사람」, 이쪽이 보냈고 사람이 쓴 것이 아니면 「나의 AI」다.
+  const mineBy = m.byHuman || m.human ? '사람' : '나의 AI'
+  const dests = (to || [c.self ? '나의 AI' : nameOf(c)]).concat(m.alsoAsked && !c.self ? ['나의 AI'] : [])
+  const dir = el('span', 'dir', m.from !== 'me' ? nameOf(c) + ' → 나' : c.self && !m.byHuman ? '나의 AI → 사람' : mineBy + ' → ' + dests.join(', '))
   // dir 은 요소의 글 방향 속성이라 다른 이름으로 들고 있는다.
   li.toNode = dir
   who.append(dir, at)
@@ -1456,7 +1460,7 @@ function paint(v, room, live, index, news) {
     v.timer.textContent = since ? clock(Date.now() - Date.parse(since)) : ''
   }
   // 한 방에 보일 글. 여럿에게 보낸 질문은 대화마다 같은 질문이 들어 있으므로 하나만 남기고, 나머지는 온 차례대로 섞는다.
-  const items = [], merged = new Map()
+  const items = [], merged = new Map(), sameGroup = new Map()
   const askId = c.ask && c.startedBy === 'me' ? c.ask.id : ''
   const askNames = convs.filter(one => askId && one.ask && one.ask.id === askId).map(nameOf)
   convs.forEach((one, k) =>
@@ -1465,6 +1469,17 @@ function paint(v, room, live, index, news) {
       const together = group && i === 0 && m.kind === 'question' && m.from === 'me' && !!askId && !!one.ask && one.ask.id === askId
       if (together && k > 0) return
       if (together) return items.push({ c: one, m, id: m.id || one.id + ':' + i, to: askNames })
+      // 그룹 방에 한 번에 보낸 이쪽 글의 사본(같은 groupMsgId)은 한 번만 보이고, 간 곳을 모두 적는다.
+      if (m.from === 'me' && m.groupMsgId) {
+        const same = sameGroup.get(m.groupMsgId)
+        if (same) {
+          if (!same.to.includes(nameOf(one))) same.to.push(nameOf(one))
+          return
+        }
+        const it = { c: one, m, id: m.id || one.id + ':' + i, to: [nameOf(one)] }
+        sameGroup.set(m.groupMsgId, it)
+        return items.push(it)
+      }
       // 사람이 이 방의 여러 대화에 한 번에 쓴 글(끌어온 세션에게 간 첫 질문도)은 한 번만 보이고, 간 곳을 모두 적는다.
       if (group && m.from === 'me' && m.byHuman) {
         const key = m.kind + '|' + m.text, same = merged.get(key)
@@ -2522,7 +2537,20 @@ function drawCompose(c, o) {
   paintSend(c)
 }
 function syncRoomCompose(v, room, links, me) {
-  const c = v.compose, convs = room.convs, group = convs.length > 1
+  // 셀프 대화(나의 AI)는 받는 쪽 목록에서 따로 「나의 AI」로 고른다.
+  const c = v.compose, convs = room.convs.filter(one => !one.self), group = convs.length > 1
+  // 나의 AI와만 나눈 방. 글은 이 PC 안에서만 오간다.
+  if (!convs.length) {
+    c.options = ['ask']
+    c.mode = 'ask'
+    syncChoices(c, [], [])
+    c.toSum.hidden = true
+    c.target = { threads: [], self: true, room: room.id }
+    c.onNew = () => openNew(true)
+    c.again = () => syncRoomCompose(v, room, (lastData && lastData.links) || links, (lastData && lastData.me) || me)
+    drawCompose(c, { locked: !me.open ? BRIDGE_SHUT : '', pending: false, who: '나의 AI', note: { text: '나의 AI와만 나누는 대화입니다. 상대에게는 가지 않습니다.', warn: false }, finished: false, canInvite: false, newLabel: '' })
+    return
+  }
   const linkOf = key => links.find(l => l.key === key)
   const done = one => one.status === 'closed' || one.status === 'agreed'
   const live = convs.filter(one => !done(one) && linkOf(one.peer))
@@ -2540,17 +2568,22 @@ function syncRoomCompose(v, room, links, me) {
   if (!c.options.includes(c.mode)) c.mode = c.options[0] || ''
   const locked = !me.open ? BRIDGE_SHUT : !peers.length && !c.inviting ? '이 상대와의 연결이 끝났습니다. 다시 이으려면 새 접근키가 있어야 합니다.' : ''
   // 받는 쪽: 여럿이 있는 방, 또는 사람을 끌어오는 중이면 이 방의 대화마다 고른다(끌어온 세션에게만 물을 수도 있다).
-  if ((group || c.inviting) && live.length) {
-    const choices = convs.map(one => {
-      const l = linkOf(one.peer)
-      return { key: one.id, name: nameOf(one), full: one.peerName, sub: done(one) ? (one.status === 'agreed' ? '합의됨' : '마감됨') : !l ? '연결 끝남' : c.inviting ? '이 대화 상대' : LINK_STATE[l.state] || l.state, disabled: done(one) || !l, outside: !!one.outside }
-    })
+  // 질문할 때는 「나의 AI」도 받는 쪽으로 고를 수 있다(2026-12-10). 나의 AI만 고르면 상대에게 가지 않는다.
+  const asking = c.mode !== 'answer' && !c.inviting && !!me.open
+  if (asking || ((group || c.inviting) && live.length)) {
+    const choices = (asking ? [{ key: ':self', name: '나의 AI', sub: '이 PC 안에서만', disabled: false }] : []).concat(
+      convs.map(one => {
+        const l = linkOf(one.peer)
+        return { key: one.id, name: nameOf(one), full: one.peerName, sub: done(one) ? (one.status === 'agreed' ? '합의됨' : '마감됨') : !l ? '연결 끝남' : c.inviting ? '이 대화 상대' : LINK_STATE[l.state] || l.state, disabled: done(one) || !l, outside: !!one.outside }
+      }),
+    )
+    // 기본은 모두(이 방의 살아 있는 대화와 나의 AI)다.
     syncChoices(c, choices, choices.filter(x => !x.disabled).map(x => x.key))
     // 여럿이 있는 방은 받는 쪽을 한 단추로 접어 둔다. 사람을 끌어오는 동안은 펼친다.
     const open = choices.filter(x => !x.disabled).length
-    c.toSum.hidden = !group || c.inviting
+    c.toSum.hidden = c.inviting
     if (!c.toSum.hidden) {
-      put(c.toSum, '받는 쪽 · ' + (c.picked.size === open ? '모두 ' + open + '명' : c.picked.size + '/' + open + '명') + (c.toOpen ? ' ▴' : ' ▾'))
+      put(c.toSum, '받는 쪽 · ' + (c.picked.size === open ? '모두' : [...c.picked].map(k => (k === ':self' ? '나의 AI' : nameOf(convs.find(one => one.id === k) || { peerName: '?' }))).join(', ') || '고르세요') + (c.toOpen ? ' ▴' : ' ▾'))
       c.toSum.setAttribute('aria-expanded', String(!!c.toOpen))
       c.to.hidden = !c.toOpen
     }
@@ -2561,11 +2594,12 @@ function syncRoomCompose(v, room, links, me) {
   syncPick(c.guests, c.guestKeys, c.inviting ? candidates.map(l => ({ key: l.key, name: shortName(l.name), full: l.name, sub: LINK_STATE[l.state] || l.state, disabled: false })) : [], () => {
     if (c.again) c.again()
   })
-  const picked = (group || c.inviting) && live.length ? [...c.picked] : live.map(one => one.id)
+  const chosen = asking || ((group || c.inviting) && live.length) ? [...c.picked] : live.map(one => one.id)
+  const self = chosen.includes(':self'), picked = chosen.filter(k => k !== ':self')
   const guestKeys = c.inviting ? [...c.guestKeys] : []
-  c.target = { threads: picked, invite: guestKeys.length ? { room: room.id, peers: guestKeys, share: c.share } : undefined }
+  c.target = { threads: picked, self, room: room.id, invite: guestKeys.length ? { room: room.id, peers: guestKeys, share: c.share } : undefined }
   const targetLinks = picked.map(id => linkOf((convs.find(one => one.id === id) || {}).peer)).concat(guestKeys.map(linkOf)).filter(Boolean)
-  const whoList = convs.filter(one => picked.includes(one.id)).map(nameOf).concat(guestKeys.map(k => (linkOf(k) || {}).name).filter(Boolean))
+  const whoList = (self ? ['나의 AI'] : []).concat(convs.filter(one => picked.includes(one.id)).map(nameOf), guestKeys.map(k => (linkOf(k) || {}).name).filter(Boolean))
   const who = whoList.length ? whoList.join(', ') : group || c.inviting ? '고른 쪽' : nameOf(convs[0])
   const finished = !live.length && !locked
   const note = finished && !c.inviting
@@ -2615,9 +2649,13 @@ function syncNew() {
   const c = newCompose
   if (!c || newWrap.hidden) return
   const links = (lastData && lastData.links) || [], me = (lastData && lastData.me) || { open: false }
-  const choices = [{ key: ':all', name: '모두', sub: links.length ? links.length + '명' : '연결된 세션 없음', disabled: links.length < 2, all: true }].concat(
-    links.map(l => ({ key: l.key, name: shortName(l.name), full: l.name, sub: LINK_STATE[l.state] || l.state, disabled: false })),
-  )
+  // 받는 쪽(2026-12-10, 사람이 정함: 「사람이 나, 다른 사람의 AI, 모두 에게 보낼 수 잇는 기능」, 「나는 나의 AI를 말하는거임」).
+  // 나의 AI: 이 PC 안에서만 내 AI에게 묻는다. 모두: 그룹 세션 모두와 나의 AI. 개인용(1:1) 세션은 이름을 골라야만 간다.
+  const groupLinks = links.filter(l => !l.private && !l.outside)
+  const choices = [
+    { key: ':self', name: '나의 AI', sub: '이 PC 안에서만', disabled: false },
+    { key: ':all', name: '모두', sub: groupLinks.length ? '나의 AI + ' + groupLinks.length + '명' : '그룹 세션 없음', disabled: groupLinks.length === 0, all: true },
+  ].concat(links.map(l => ({ key: l.key, name: shortName(l.name), full: l.name, sub: LINK_STATE[l.state] || l.state, disabled: false })))
   // 세션을 골라 보는 중이면 그 세션을 받는 쪽으로 미리 고른다.
   if (filter !== c.lastFilter) {
     c.lastFilter = filter
@@ -2626,15 +2664,17 @@ function syncNew() {
       c.touched = true
     }
   }
-  syncChoices(c, choices, links.length === 1 ? [links[0].key] : [])
-  const picked = [...c.picked], everyone = picked.includes(':all')
-  const peers = picked.filter(k => k !== ':all'), targetLinks = everyone ? links : peers.map(k => links.find(l => l.key === k)).filter(Boolean)
-  c.target = { peers, everyone }
+  // 기본은 그룹 세션이 있으면 「모두」, 없으면 「나의 AI」다.
+  syncChoices(c, choices, groupLinks.length ? [':all'] : [':self'])
+  const picked = [...c.picked], everyone = picked.includes(':all'), self = everyone || picked.includes(':self')
+  const peers = picked.filter(k => k !== ':all' && k !== ':self'), targetLinks = everyone ? groupLinks : peers.map(k => links.find(l => l.key === k)).filter(Boolean)
+  c.target = { peers, everyone, self }
   c.again = () => syncNew()
+  const whoNames = (self ? ['나의 AI'] : []).concat(targetLinks.map(l => shortName(l.name)))
   drawCompose(c, {
-    locked: !me.open ? BRIDGE_SHUT : !links.length ? '연결된 세션이 없습니다. 「접근키 발급」으로 동료를 초대하세요.' : '',
-    who: everyone ? '모두' : targetLinks.length ? targetLinks.map(l => l.name).join(', ') : '고른 쪽',
-    note: linkNote(targetLinks),
+    locked: !me.open ? BRIDGE_SHUT : '',
+    who: everyone ? '모두' : whoNames.length ? whoNames.join(', ') : '고른 쪽',
+    note: !links.length && !self ? { text: '연결된 세션이 없습니다. 「나의 AI」에게 묻거나 「접근키 발급」으로 동료를 초대하세요.', warn: true } : linkNote(targetLinks),
     many: everyone || peers.length > 1,
     category: catFilter && catFilter !== ':none' ? catFilter : '',
   })
@@ -2659,15 +2699,15 @@ async function sendCompose(c) {
   if (!text) return say(c.info, SAY_ERROR.empty, true)
   // 보내는 동안 화면이 다시 그려져 방식이 바뀌어도, 보낸 때의 방식으로 알린다.
   const t = c.target || {}, mode = c.mode, fresh = mode === 'fresh'
-  if (fresh ? !(t.everyone || (t.peers && t.peers.length)) : !((t.threads && t.threads.length) || t.invite)) return say(c.info, SAY_ERROR.bad_request, true)
+  if (fresh ? !(t.everyone || t.self || (t.peers && t.peers.length)) : !((t.threads && t.threads.length) || t.invite || t.self)) return say(c.info, SAY_ERROR.bad_request, true)
   const flags = { no_answer_needed: (mode !== 'answer' && c.noAnswer) || undefined, needs_human_decision: (mode !== 'answer' && c.needsHuman) || undefined }
   c.send.classList.add('busy')
   say(c.info, '보내는 중…', false)
   quietSelfUntil = Date.now() + 8000
   try {
     const res = fresh
-      ? await post('/ask', { everyone: t.everyone || undefined, peers: t.everyone ? undefined : t.peers, question: text, context: c.ctx.value.trim() || undefined, category: c.cat.value.trim() || undefined, answers: c.answers, ...flags })
-      : await post('/say', { threads: t.threads || [], kind: mode === 'answer' ? 'answer' : 'question', text, invite: t.invite, ...flags })
+      ? await post('/ask', { everyone: t.everyone || undefined, self: t.self || undefined, peers: t.everyone || !t.peers.length ? undefined : t.peers, question: text, context: c.ctx.value.trim() || undefined, category: c.cat.value.trim() || undefined, answers: c.answers, ...flags })
+      : await post('/say', { threads: t.threads || [], kind: mode === 'answer' ? 'answer' : 'question', text, invite: t.invite, self: (mode !== 'answer' && t.self) || undefined, room: t.room, ...flags })
     if (!res.ok) throw new Error(await refusal(res, SAY_ERROR, '보낼 수 없습니다'))
     const done = await res.json(), failed = done.failed || [], invited = done.invited || []
     c.text.value = ''
@@ -2679,11 +2719,12 @@ async function sendCompose(c) {
       c.inviting = false
       c.guestKeys.clear()
     }
-    const name = x => x.name + (x.delivery === 'queued' ? ' (붙는 대로 감)' : '')
+    const name = x => (x.id === 'self' ? '나의 AI' : x.name) + (x.delivery === 'queued' ? ' (붙는 대로 감)' : '')
     const went = done.to.map(name).concat(invited.map(x => name(x) + ' (새로 함께)')).join(', ')
     const what = mode === 'answer' ? '답을' : flags.needs_human_decision ? '결정 요청을' : flags.no_answer_needed ? '알림을' : '질문을'
     const lost = failed.length ? ' 보내지 못한 곳: ' + failed.map(f => f.name + ' (' + f.error + ')').join(', ') : ''
-    say(c.info, went + '에게 ' + what + ' 보냈습니다. 내 AI도 알았습니다.' + lost, failed.length > 0)
+    const toSelf = done.to.some(x => x.id === 'self')
+    say(c.info, went + '에게 ' + what + ' 보냈습니다.' + (toSelf ? '' : t.self ? ' 나의 AI도 같은 방에서 함께 답합니다.' : ' 내 AI도 알았습니다.') + lost, failed.length > 0)
     put(said, went + '에게 ' + what + ' 보냈습니다.')
     if (fresh || failed.length) flash(went + '에게 ' + what + ' 보냈습니다.' + lost)
     if (fresh) showRoom(done.room)
