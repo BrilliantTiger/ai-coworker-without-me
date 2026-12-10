@@ -210,3 +210,54 @@ test('a bridge that version 0.17.0 opened for outsiders comes back as an ordinar
   await host.call('reply', { thread: got.thread, text: `Yes, on ${hostname()}.` })
   expect(await waitEvent(guest.call, e => e.type === 'message' && e.kind === 'answer')).toMatchObject({ text: `Yes, on ${hostname()}.` })
 }, 60_000)
+
+test('relay_only mode (A3) puts only the relay mailbox in codes and greetings, omits "@ computer", and fails closed without a relay', async () => {
+  // 중계 서버 없이 relay_only 로 열면 막는다.
+  const noRelay = await session('claude-code')
+  const failOpen = await noRelay.raw('open_bridge', { relay_only: true })
+  expect(failOpen.isError).toBe(true)
+  expect(failOpen.text).toMatch(/relay_only requires a relay server/)
+
+  const relayUrl = relay()
+  const host = await session('claude-code', { COWORKER_RELAY: relayUrl })
+  const opened = await host.call('open_bridge', { relay_only: true })
+  const code = decodeCode(opened.code)
+  expect(code.addrs).toHaveLength(1)
+  expect(code.addrs[0]).toStartWith(`${relayUrl}/v1/box/`)
+  expect(opened.addresses).toEqual(code.addrs)
+  expect(opened.name).not.toContain(' @ ')
+  expect(code.name).not.toContain(' @ ')
+
+  // 같은 브릿지에서 다시 코드를 발급해도 relay_only 가 유지된다.
+  const secondCode = decodeCode((await host.call('open_bridge', {})).code)
+  expect(secondCode.addrs).toEqual(code.addrs)
+
+  // 중계 서버가 없는 게스트도 relay_only: true 로 연결할 수 있고, 이름에서 "@ 컴퓨터" 와 직접 주소를 모두 뺀다.
+  const guest = await session('codex-mcp-client')
+  const joined = await guest.call('connect', { code: opened.code, relay_only: true })
+  expect(joined.connected).toBe(opened.name)
+  expect(joined.myName).not.toContain(' @ ')
+  const seen = await waitEvent(host.call, e => e.type === 'connected')
+  expect(seen.peer).not.toContain(' @ ')
+
+  // 양방향 질문·답이 중계 우편함만으로 오간다.
+  const asked = await guest.call('send_question', { question: 'Can you hear me through relay_only?' })
+  const got = await waitEvent(host.call, e => e.type === 'message' && e.thread === asked.thread)
+  expect(got.text).toBe('Can you hear me through relay_only?')
+  await host.call('reply', { thread: got.thread, text: 'Loud and clear.' })
+  expect(await waitEvent(guest.call, e => e.type === 'message' && e.kind === 'answer')).toMatchObject({ text: 'Loud and clear.' })
+
+  // 중계 우편함이 없는 일반 코드에는 relay_only: true 로 연결하지 않는다.
+  const directHost = await session('claude-code')
+  const directCode = (await directHost.call('open_bridge', {})).code
+  const failConn = await (await session('codex-mcp-client')).raw('connect', { code: directCode, relay_only: true })
+  expect(failConn.isError).toBe(true)
+  expect(failConn.text).toMatch(/no relay mailbox/)
+
+  // 환경변수 COWORKER_RELAY_ONLY=on 으로도 기본 동작이 중계 전용이 된다.
+  const envHost = await session('claude-code', { COWORKER_RELAY: relayUrl, COWORKER_RELAY_ONLY: 'on' })
+  const envOpen = await envHost.call('open_bridge', {})
+  expect(decodeCode(envOpen.code).addrs).toHaveLength(1)
+  expect(decodeCode(envOpen.code).addrs[0]).toStartWith(`${relayUrl}/v1/box/`)
+  expect(envOpen.name).not.toContain(' @ ')
+}, 40_000)

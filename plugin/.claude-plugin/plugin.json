@@ -20,6 +20,7 @@
         "COWORKER_PORTS": "${user_config.ports}",
         "COWORKER_RELAY": "${user_config.relay}",
         "COWORKER_RELAY_KEY": "${user_config.relay_key}",
+        "COWORKER_RELAY_ONLY": "${user_config.relay_only}",
         "COWORKER_VIEWER_ADDRESS": "${user_config.viewer_address}",
         "COWORKER_AUTO_UPDATE": "${user_config.auto_update}"
       }
@@ -66,6 +67,12 @@
       "description": "The key set by whoever runs the relay. Leave empty if there is no relay.",
       "sensitive": true,
       "default": ""
+    },
+    "relay_only": {
+      "type": "string",
+      "title": "Relay only",
+      "description": "on: put only the relay mailbox in access keys and greetings, and leave this computer's name out of the default session name (requires a relay server to open a bridge). off: include this computer's network addresses too, so peers on the same network or VPN connect directly.",
+      "default": "off"
     },
     "viewer_address": {
       "type": "string",

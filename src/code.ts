@@ -16,6 +16,8 @@ export type ConnectionCode = {
   outside?: true
   // 고정 접근키(0.18.0부터). 시간 제한 없이 여러 번 쓰지만, 처음 쓴 PC에서만 다시 쓴다. 옛 판은 이 표시를 모르고 지나친다.
   fixed?: true
+  // 개인용(1:1) 코드라는 표시(0.19.0부터). 이미 다른 그룹에 속한 세션도 이 코드로는 그룹이 섞이지 않고 1:1 로 이어진다. 옛 판은 지나친다.
+  private?: true
 }
 
 const PREFIX = 'cw1.'
@@ -52,7 +54,8 @@ export function decodeCode(text: string): ConnectionCode {
     typeof code.key === 'string' &&
     typeof code.token === 'string' &&
     (code.outside === undefined || code.outside === true) &&
-    (code.fixed === undefined || code.fixed === true)
+    (code.fixed === undefined || code.fixed === true) &&
+    (code.private === undefined || code.private === true)
   if (!valid) throw new Error('connection code is damaged; copy the whole line again')
   return code
 }

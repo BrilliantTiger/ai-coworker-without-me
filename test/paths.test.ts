@@ -501,7 +501,7 @@ describe('paths built from peer data', () => {
     one.open()
     two.open()
     await peer.connect(one.newCode())
-    await peer.connect(two.newCode())
+    await peer.connect(two.newCode(), { private: true })
     await one.wait(200)
     await two.wait(200)
 

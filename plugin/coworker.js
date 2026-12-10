@@ -16499,84 +16499,6 @@ async function autostart(mode, home) {
   return 1;
 }
 
-// src/channel.ts
-import { platform as platform2 } from "os";
-var CHANNEL_FLAG = "--dangerously-load-development-channels";
-function channelRequested(commandLine, asPlugin = false, server = "coworker") {
-  const args = commandLine.trim().split(/\s+/);
-  if (args.some((a) => a === "-p" || a === "--print"))
-    return false;
-  for (let i = 0;i < args.length; i++) {
-    const [flag, inline] = args[i].split(/=(.*)/s, 2);
-    if (flag !== CHANNEL_FLAG)
-      continue;
-    const entries = inline !== undefined ? [inline] : [];
-    for (let j = i + 1;inline === undefined && j < args.length && !args[j].startsWith("-"); j++)
-      entries.push(args[j]);
-    const names = entries.flatMap((e) => e.split(","));
-    const mine = (n) => asPlugin ? n === `plugin:${server}` || n.startsWith(`plugin:${server}@`) : n === `server:${server}`;
-    if (names.some(mine))
-      return true;
-  }
-  return false;
-}
-function ancestorCommandLines(depth = 4) {
-  try {
-    return platform2() === "win32" ? windowsAncestors(depth) : posixAncestors(depth);
-  } catch {
-    return [];
-  }
-}
-function posixAncestors(depth) {
-  const lines = [];
-  let pid = process.ppid;
-  for (let i = 0;i < depth && pid > 1; i++) {
-    const text = Bun.spawnSync(["ps", "-o", "ppid=,command=", "-p", String(pid)]).stdout.toString().trim();
-    const match = /^(\d+)\s+(.*)$/s.exec(text);
-    if (!match)
-      break;
-    lines.push(match[2]);
-    pid = Number(match[1]);
-  }
-  return lines;
-}
-function windowsAncestors(depth) {
-  const script = `$all = @{}
-Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CommandLine | ForEach-Object { $all[[int]$_.ProcessId] = $_ }
-$id = ${process.ppid}
-for ($i = 0; $i -lt ${depth} -and $all.ContainsKey($id); $i++) {
-  $p = $all[$id]
-  [Console]::Out.WriteLine([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$p.CommandLine)))
-  $id = [int]$p.ParentProcessId
-}`;
-  const encoded = Buffer.from(script, "utf16le").toString("base64");
-  const out = Bun.spawnSync(["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]).stdout.toString();
-  return out.split(/\r?\n/).filter(Boolean).map((line) => Buffer.from(line.trim(), "base64").toString("utf8"));
-}
-var WRAPPERS = new Set(["sh", "sh.exe", "bash", "bash.exe", "zsh", "fish", "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh", "pwsh.exe", "bun", "bun.exe"]);
-function launcherCommandLine(lines) {
-  return lines.find((line) => {
-    const exe = /^\s*(?:"([^"]*)"|(\S+))/.exec(line);
-    const path = exe?.[1] ?? exe?.[2] ?? "";
-    return !WRAPPERS.has(path.replace(/^.*[\\/]/, "").replace(/^-/, "").toLowerCase());
-  });
-}
-function detectChannel(env = process.env) {
-  if (env.COWORKER_CHANNEL === "on")
-    return true;
-  if (env.COWORKER_CHANNEL === "off")
-    return false;
-  if (env.CLAUDECODE !== "1")
-    return false;
-  const launcher = launcherCommandLine(ancestorCommandLines());
-  return !!launcher && channelRequested(launcher, !!env.CLAUDE_PLUGIN_ROOT);
-}
-
-// src/keep.ts
-import { spawn as spawn2 } from "child_process";
-import { existsSync as existsSync5, readFileSync as readFileSync6, writeFileSync as writeFileSync5 } from "fs";
-import { basename as basename2, resolve as resolve4 } from "path";
-
 // src/bridge.ts
 import { createHash as createHash4, randomUUID } from "crypto";
 import { appendFileSync as appendFileSync2, chmodSync as chmodSync2, closeSync, existsSync as existsSync4, mkdirSync as mkdirSync5, openSync, readdirSync, readFileSync as readFileSync4, readSync, renameSync as renameSync4, rmSync as rmSync2, statSync as statSync2, writeFileSync as writeFileSync4 } from "fs";
@@ -16662,7 +16584,7 @@ function decodeCode(text) {
   } catch {
     throw new Error("connection code is damaged; copy the whole line again");
   }
-  const valid = code?.v === 1 && typeof code.name === "string" && Array.isArray(code.addrs) && code.addrs.length > 0 && code.addrs.every((a) => typeof a === "string" && a.length > 0) && Number.isInteger(code.port) && code.port > 0 && code.port < 65536 && typeof code.key === "string" && typeof code.token === "string" && (code.outside === undefined || code.outside === true) && (code.fixed === undefined || code.fixed === true);
+  const valid = code?.v === 1 && typeof code.name === "string" && Array.isArray(code.addrs) && code.addrs.length > 0 && code.addrs.every((a) => typeof a === "string" && a.length > 0) && Number.isInteger(code.port) && code.port > 0 && code.port < 65536 && typeof code.key === "string" && typeof code.token === "string" && (code.outside === undefined || code.outside === true) && (code.fixed === undefined || code.fixed === true) && (code.private === undefined || code.private === true);
   if (!valid)
     throw new Error("connection code is damaged; copy the whole line again");
   return code;
@@ -16731,7 +16653,7 @@ class ReplayGuard {
 }
 
 // src/net.ts
-import { networkInterfaces, hostname, platform as platform3 } from "os";
+import { networkInterfaces, hostname, platform as platform2 } from "os";
 var isPrivateLan = (ip) => ip.startsWith("10.") || ip.startsWith("192.168.") || /^172\.(1[6-9]|2\d|3[01])\./.test(ip);
 function localAddresses() {
   const lan = [];
@@ -16747,14 +16669,14 @@ function localAddresses() {
   return [...new Set([...lan, ...other, ...name ? [name] : [], "127.0.0.1"])];
 }
 function bonjourName() {
-  if (platform3() === "darwin") {
+  if (platform2() === "darwin") {
     try {
       const out = Bun.spawnSync(["scutil", "--get", "LocalHostName"]).stdout.toString().trim();
       if (out)
         return `${out}.local`;
     } catch {}
   }
-  if (platform3() === "linux")
+  if (platform2() === "linux")
     return `${hostname()}.local`;
   return;
 }
@@ -17012,6 +16934,7 @@ var CLOCK_FIX = "Messages are kept and sent once the clocks agree. Turn on autom
 var isLoopback = (addr) => addr.startsWith("127.") || addr === "::1" || addr === "localhost";
 var isRelayAddr = (addr) => /^https?:\/\//.test(addr);
 var isOutsideCode = (code) => code.outside === true && code.addrs.every(isRelayAddr);
+var isRelayOnly = (value) => /^(on|true|1|yes)$/i.test((value ?? "").trim());
 var LINK_ERRORS = {
   no_route: "no route to it: it is asleep, turned off, or on another network",
   refused: "its computer answered, but no bridge is listening on that port: coworker there is restarting or stopped",
@@ -17043,7 +16966,7 @@ var MAX_FILE_BYTES = 10 * 1024 * 1024;
 var MAX_FILES = 10;
 var MAX_FILES_BYTES = 30 * 1024 * 1024;
 var BATCH_BYTES = 600 * 1024;
-var CAN = ["files", "refusals", "group", "needs_human", "fixed"];
+var CAN = ["files", "refusals", "group", "needs_human", "fixed", "peer_relay"];
 var MAX_FIXED_SESSIONS = 5;
 var isGrant = (g) => {
   const v = g;
@@ -17164,7 +17087,7 @@ class DeliveryError extends Error {
 }
 function isSavedBridge(v) {
   const s = v;
-  return !!s && s.v === 1 && typeof s.name === "string" && (s.outsideName === undefined || typeof s.outsideName === "string") && (s.outsideOnly === undefined || typeof s.outsideOnly === "boolean") && (s.outsideFiles === undefined || typeof s.outsideFiles === "boolean") && typeof s.publicKey === "string" && typeof s.secretKey === "string" && Number.isInteger(s.port) && Array.isArray(s.peers) && s.peers.every(isMember) && Array.isArray(s.threads) && Array.isArray(s.outbox) && Array.isArray(s.tokens) && (s.used === undefined || Array.isArray(s.used)) && (s.ended === undefined || Array.isArray(s.ended)) && Array.isArray(s.seen) && Array.isArray(s.closedAsks) && (s.events === undefined || Array.isArray(s.events)) && (s.viewer === undefined || !!s.viewer && Number.isInteger(s.viewer.port) && typeof s.viewer.token === "string") && (s.asking === undefined || Array.isArray(s.asking) && s.asking.every(isHumanQuestion)) && typeof s.savedAt === "string";
+  return !!s && s.v === 1 && typeof s.name === "string" && (s.outsideName === undefined || typeof s.outsideName === "string") && (s.outsideOnly === undefined || typeof s.outsideOnly === "boolean") && (s.outsideFiles === undefined || typeof s.outsideFiles === "boolean") && (s.relayOnly === undefined || typeof s.relayOnly === "boolean") && (s.invites === undefined || Array.isArray(s.invites)) && typeof s.publicKey === "string" && typeof s.secretKey === "string" && Number.isInteger(s.port) && Array.isArray(s.peers) && s.peers.every(isMember) && Array.isArray(s.threads) && Array.isArray(s.outbox) && Array.isArray(s.tokens) && (s.used === undefined || Array.isArray(s.used)) && (s.ended === undefined || Array.isArray(s.ended)) && Array.isArray(s.seen) && Array.isArray(s.closedAsks) && (s.events === undefined || Array.isArray(s.events)) && (s.viewer === undefined || !!s.viewer && Number.isInteger(s.viewer.port) && typeof s.viewer.token === "string") && (s.asking === undefined || Array.isArray(s.asking) && s.asking.every(isHumanQuestion)) && typeof s.savedAt === "string";
 }
 function isHumanQuestion(v) {
   const q = v;
@@ -17198,7 +17121,7 @@ var isAskInfo = (a) => {
 var placeOf = (addr, port) => isRelayAddr(addr) ? `${new URL(addr).host} (relay)` : `${hostForUrl(addr)}:${port}`;
 var whereIs = (p) => {
   const addr = p.lastAddr ?? p.addrs[0];
-  return addr ? placeOf(addr, p.port) : undefined;
+  return addr ? placeOf(addr, p.port) : p.lastVia ? "relay (group)" : undefined;
 };
 var detailOf = (e) => {
   const err = e;
@@ -17244,6 +17167,7 @@ var savedPeer = (p) => ({
   joining: p.joining || undefined,
   pc: p.pc,
   grant: p.grant,
+  viaKey: p.viaKey,
   lastSeen: p.lastSeen,
   token: p.token,
   given: p.given
@@ -17297,10 +17221,12 @@ class Bridge {
   lastCode;
   polling = new Set;
   pollWaiters = new Map;
+  peerWaiters = new Map;
   abort = new AbortController;
   relaySecret;
   relayBox;
   keptRelaySecret;
+  relayOnly;
   relayState = "off";
   relayWaiters = [];
   saveTimer;
@@ -17316,6 +17242,7 @@ class Bridge {
     this.key = toB64(this.keys.publicKey);
     this.route = routeId(this.key);
     this.name = options.name;
+    this.relayOnly = !!options.relayOnly;
     this.opts = {
       ports: DEFAULT_PORTS,
       addrs: localAddresses,
@@ -17337,6 +17264,7 @@ class Bridge {
     const b = new Bridge({
       ...options,
       name: saved.name,
+      relayOnly: !!saved.relayOnly || !!options.relayOnly,
       keys: { publicKey: fromB64(saved.publicKey), secretKey: fromB64(saved.secretKey) }
     });
     b.about = cleanAbout(saved.about);
@@ -17357,7 +17285,8 @@ class Bridge {
         token: isToken(p.token) ? p.token : undefined,
         given: isToken(p.given) ? p.given : undefined,
         pc: typeof p.pc === "string" ? p.pc : undefined,
-        grant: typeof p.grant === "string" ? p.grant : undefined
+        grant: typeof p.grant === "string" ? p.grant : undefined,
+        viaKey: typeof p.viaKey === "string" ? p.viaKey : undefined
       });
     for (const t of saved.threads)
       if (t && isThreadId(t.id))
@@ -17378,6 +17307,18 @@ class Bridge {
     for (const k of saved.partners ?? [])
       if (typeof k === "string" && b.peers.has(k))
         b.partners.add(k);
+    for (const inv of saved.invites ?? [])
+      if (isMember(inv) && typeof inv.by === "string" && inv.key !== b.key && !b.peers.has(inv.key))
+        b.invites.set(inv.key, {
+          key: inv.key,
+          name: inv.name,
+          addrs: inv.addrs,
+          port: inv.port,
+          by: inv.by,
+          byKey: typeof inv.byKey === "string" ? inv.byKey : undefined,
+          nextTry: 0,
+          backoff: b.opts.retryMs
+        });
     b.ended = (saved.ended ?? []).filter((e) => typeof e?.name === "string" && typeof e.id === "string");
     b.seen = new Set(saved.seen);
     b.closedAsks = new Map(saved.closedAsks);
@@ -17403,6 +17344,8 @@ class Bridge {
       b.greet(peer, options.keeper ? {} : { back: true });
       b.pollLoop(peer.key);
     }
+    if (b.invites.size)
+      b.tryInvites();
     return b;
   }
   static async askToMove(saved, keeperOnly = false, stop = false) {
@@ -17460,11 +17403,13 @@ class Bridge {
       about: this.about,
       peers: [...this.peers.values()].map(savedPeer),
       threads: [...this.threads.values()],
-      outbox: this.outbox,
+      outbox: this.outbox.filter((o) => o.payload.type !== "peer_req" && o.payload.type !== "peer_res"),
       tokens: [...this.tokens].filter(([, t]) => t.expires > Date.now()).map(([token, t]) => ({ token, expires: Number.isFinite(t.expires) ? t.expires : null, private: t.private, outside: t.outside || undefined })),
       used: [...this.used].map(([token, u]) => ({ token, key: u.key, private: u.private, outside: u.outside || undefined })),
       grants: this.grants.size ? [...this.grants.values()] : undefined,
       partners: this.partners.size ? [...this.partners] : undefined,
+      relayOnly: this.relayOnly || undefined,
+      invites: this.invites.size ? [...this.invites.values()].map(({ key, name, addrs, port, by, byKey }) => ({ key, name, addrs, port, by, ...byKey ? { byKey } : {} })) : undefined,
       ended: this.ended,
       relaySecret: this.keptRelaySecret,
       seen: [...this.seen].slice(-2000),
@@ -17495,10 +17440,17 @@ class Bridge {
     const id = peerId(key);
     return id === peerId(this.key) || [...this.peers.keys()].some((k) => k !== key && peerId(k) === id);
   }
+  setRelayOnly(on) {
+    if (this.relayOnly === on)
+      return;
+    this.relayOnly = on;
+    this.writeState();
+    this.dirty();
+  }
   addrs() {
     const box = this.relayAddr();
     const relay = box ? [box] : [];
-    return [...this.opts.addrs(), ...relay];
+    return this.relayOnly ? relay : [...this.opts.addrs(), ...relay];
   }
   open(port, _options) {
     if (this.server) {
@@ -17546,7 +17498,7 @@ class Bridge {
     const ttlMs = options.ttlMs === undefined ? this.opts.tokenTtlMs : options.ttlMs;
     const expires = ttlMs === null ? Infinity : Date.now() + ttlMs;
     this.tokens.set(token, { expires, private: !!options.private });
-    this.lastCode = encodeCode({ v: 1, name: this.name, addrs: this.addrs(), port: this.port, key: this.key, token });
+    this.lastCode = encodeCode({ v: 1, name: this.name, addrs: this.addrs(), port: this.port, key: this.key, token, ...options.private ? { private: true } : {} });
     this.writeState();
     this.dirty();
     return { code: this.lastCode, token, expires };
@@ -17705,11 +17657,23 @@ class Bridge {
     this.dirty();
     return true;
   }
-  async connect(codeText) {
+  otherGroupPeers(exceptKey) {
+    const peers = [...this.peers.values()].filter((p) => !p.private && p.key !== exceptKey).map((p) => p.name);
+    const invites = [...this.invites.values()].filter((i) => i.key !== exceptKey && !this.peers.has(i.key)).map((i) => i.name);
+    return [...peers, ...invites];
+  }
+  async connect(codeText, options = {}) {
     const code = decodeCode(codeText);
     if (code.key === this.key)
       throw new Error("that is this session's own code; give it to your coworker instead");
     const outside = isOutsideCode(code);
+    const wantPrivate = options.private === true;
+    if (this.relayOnly && !code.addrs.some(isRelayAddr))
+      throw new Error("cannot connect with relay_only: that connection code has no relay mailbox (only direct network addresses), so connecting would expose this computer's network address");
+    const existing = this.peers.get(code.key);
+    const others = this.otherGroupPeers(code.key);
+    if ((!existing || existing.private) && others.length > 0 && !wantPrivate && !code.private && !outside)
+      throw new Error(`cannot connect to another group while this session is already in a group (with ${others.join(", ")}): the two groups would mix. Open a new session for that code, or call connect with private: true to link only this session and that one`);
     if (outside && !this.peers.has(code.key) && this.shortIdTaken(code.key))
       throw new Error(`cannot connect: the short id made from the key in that code ([${peerId(code.key)}]) is already the id of a session connected here, so the two could not be told apart. Nothing was sent. Ask whoever gave you the code for a code from a new session`);
     if (!this.server)
@@ -17720,7 +17684,7 @@ class Bridge {
       known.token ??= code.token;
       this.wakeRetry(known.key);
       this.log.write("code_again", { id: peerId(known.key), peer: known.name });
-      await this.sayHello(known, { token: code.token ?? known.token }).catch(() => {});
+      await this.sayHello(known, { token: code.token ?? known.token, ...wantPrivate ? { private: true } : {} }).catch(() => {});
       this.dirty();
       return known;
     }
@@ -17731,12 +17695,12 @@ class Bridge {
       port: code.port,
       outside: outside || undefined,
       host: outside || undefined,
-      private: outside || undefined,
+      private: outside || wantPrivate || !!code.private || undefined,
       token: code.token
     };
     let reply;
     try {
-      reply = await this.sayHello(peer, { token: code.token });
+      reply = await this.sayHello(peer, { token: code.token, ...wantPrivate ? { private: true } : {} });
     } catch (e) {
       this.forgetGiven(peer);
       this.log.write("connect_failed", { id: peerId(peer.key), peer: peer.name, kind: peer.lastError?.kind, detail: peer.lastError?.detail, addrs: peer.addrs, port: peer.port });
@@ -17755,7 +17719,7 @@ class Bridge {
       throw new Error("unexpected answer from the other session");
     }
     peer.name = String(reply.name).slice(0, MAX_NAME);
-    peer.private = !!reply.private || outside;
+    peer.private = !!reply.private || outside || wantPrivate;
     peer.token ??= code.token;
     if (peer.given)
       this.used.set(peer.given, { key: peer.key, private: peer.private, outside: outside || undefined });
@@ -17764,7 +17728,7 @@ class Bridge {
       keepKey(this.opts.home, { key: peer.key, name: peer.name, code: codeText.trim() });
     if (!peer.private)
       for (const m of Array.isArray(reply.members) ? reply.members : [])
-        this.invite(m, peer.name);
+        this.invite(m, peer.name, peer.key);
     return peer;
   }
   connecting() {
@@ -17786,7 +17750,7 @@ class Bridge {
         ...peer.joining ? { joining: true } : {},
         ...peer.grant || this.fixedFor(peer).grant ? { fixed: true } : {},
         ...this.fixedFor(peer).can ? { canFix: true } : {},
-        via: peer.lastAddr ? isRelayAddr(peer.lastAddr) ? "relay" : "direct" : pulling ? "pickup" : "direct"
+        via: peer.lastAddr ? isRelayAddr(peer.lastAddr) ? "relay" : "direct" : peer.lastVia ? "relay" : pulling ? "pickup" : "direct"
       };
     });
   }
@@ -18296,7 +18260,7 @@ ${f.evidence}`).join(`
         joining_group: peer.joining ? peer.can?.includes("group") ? "asked to join this group; it is done as soon as that session can be reached" : "asked to join this group; that session runs coworker older than 0.15.0, so it is done by itself once it updates" : undefined,
         reachable,
         state: !reachable ? "reconnecting" : peer.away ? "ai_closed" : "connected",
-        via: direct ? placeOf(peer.lastAddr, peer.port) : pulling ? "the other side cannot be reached directly, so it comes here to pick up messages" : undefined,
+        via: direct ? peer.lastAddr ? placeOf(peer.lastAddr, peer.port) : `through ${this.peers.get(peer.lastVia ?? "")?.name ?? "group"}` : pulling ? "the other side cannot be reached directly, so it comes here to pick up messages" : undefined,
         queued: this.outbox.filter((o) => o.peer === peer.key).length,
         their_ai_session: peer.away ? "closed" : undefined,
         their_ai_session_closed_since: peer.away,
@@ -18329,7 +18293,7 @@ ${f.evidence}`).join(`
   }
   describe() {
     const relay = this.opts.relay ? { url: this.opts.relay, status: this.relayState } : undefined;
-    return { name: this.name, about: this.about, open: this.isOpen, port: this.port || undefined, addrs: this.isOpen ? this.addrs() : undefined, relay };
+    return { name: this.name, about: this.about, open: this.isOpen, port: this.port || undefined, addrs: this.isOpen ? this.addrs() : undefined, relay, ...this.relayOnly ? { relay_only: true } : {} };
   }
   async relayReady(timeoutMs) {
     const deadline = Date.now() + timeoutMs;
@@ -18387,6 +18351,9 @@ ${f.evidence}`).join(`
       this.keptRelaySecret = undefined;
     this.forget = false;
     this.abort.abort();
+    for (const w of [...this.peerWaiters.values()])
+      w.done(null);
+    this.peerWaiters.clear();
     for (const wakers of this.pollWaiters.values())
       for (const wake of [...wakers])
         wake();
@@ -18504,7 +18471,7 @@ ${f.evidence}`).join(`
       const remote = relayed || !!seenAt && !isLoopback(seenAt);
       const given = remote ? payload.addrs.filter((a) => !isLoopback(a)) : payload.addrs;
       const addrs = outside ? [] : [...new Set([...seenAt ? [seenAt] : [], ...given])];
-      const isPrivate = !!token?.private || outside;
+      const isPrivate = !!token?.private || outside || payload.private === true;
       const added = {
         key: from,
         name: payload.name.slice(0, MAX_NAME),
@@ -18517,7 +18484,8 @@ ${f.evidence}`).join(`
         outside: outside || undefined,
         token: isToken(payload.rejoin) ? payload.rejoin : undefined,
         pc: checkPc(payload.pc, this.key, from),
-        grant: fixed?.grant.id
+        grant: fixed?.grant.id,
+        viaKey: invite?.byKey
       };
       if (fixed)
         this.retireFor(fixed.grant, added);
@@ -18550,6 +18518,10 @@ ${f.evidence}`).join(`
       }
       const items = await this.pending(peer.key, Math.min(Math.max(payload.wait, 0), 25000));
       return answer({ type: "batch", items });
+    }
+    if (payload.type === "peer_req" || payload.type === "peer_res") {
+      const reply = await this.handlePeerRelay(peer, payload, false);
+      return reply ? answer(reply) : { status: 400, body: "bad request" };
     }
     const reply = this.process(peer, payload);
     return reply ? answer(reply) : { status: 400, body: "bad request" };
@@ -18628,10 +18600,13 @@ ${f.evidence}`).join(`
       peer.port = port;
       peer.lastAddr = undefined;
       peer.directFailed = false;
+      if (moved && !peer.private)
+        for (const m of this.groupPeers().filter((p) => p.key !== peer.key))
+          this.sendOrQueue(m, { type: "introduce", member: memberOf(peer) }).catch(() => {});
     }
     if (isToken(hello.rejoin))
       peer.token = hello.rejoin;
-    if (peer.private && !peer.outside && isToken(hello.token) && this.tokens.get(hello.token)?.private === false && this.takeToken(hello.token, peer.key)) {
+    if (peer.private && !peer.outside && !hello.private && isToken(hello.token) && this.tokens.get(hello.token)?.private === false && this.takeToken(hello.token, peer.key)) {
       this.log.write("group_code_again", { id: peerId(peer.key), peer: peer.name });
       peer.joining = true;
       this.dirty();
@@ -18681,8 +18656,16 @@ ${f.evidence}`).join(`
         if (!isHelloFields(payload))
           return null;
         if (!peer.outside) {
+          const moved = payload.addrs.join() !== peer.addrs.join() || payload.port !== peer.port;
           peer.addrs = payload.addrs;
           peer.port = payload.port;
+          if (moved) {
+            peer.lastAddr = undefined;
+            peer.directFailed = false;
+            if (!peer.private)
+              for (const m of this.groupPeers().filter((p) => p.key !== peer.key))
+                this.sendOrQueue(m, { type: "introduce", member: memberOf(peer) }).catch(() => {});
+          }
         }
         if (isToken(payload.rejoin))
           peer.token = payload.rejoin;
@@ -18692,11 +18675,16 @@ ${f.evidence}`).join(`
         return { type: "hello_ack", name: this.name, about: this.about, can: this.canFor(peer), away: this.awaySince, ...this.ackExtra(peer.key) };
       case "introduce":
         if (!peer.private)
-          this.invite(payload.member, peer.name);
+          this.invite(payload.member, peer.name, peer.key);
         return { type: "ok" };
       case "group":
         if (!Array.isArray(payload.members))
           return null;
+        if (peer.private && this.otherGroupPeers(peer.key).length > 0)
+          return {
+            type: "refused",
+            reason: "that session is already in another group, so it stays linked 1-on-1 (private) to keep the two groups from mixing"
+          };
         this.joinedBy(peer, payload.members);
         return { type: "ok" };
       case "file": {
@@ -18797,7 +18785,7 @@ ${f.evidence}`).join(`
       this.log.write("group_joined_by", { id: peerId(peer.key), peer: peer.name, members: members.filter(isMember).map((m) => m.name).slice(0, 50) });
     }
     for (const m of members.slice(0, 200))
-      this.invite(m, peer.name);
+      this.invite(m, peer.name, peer.key);
     if (was)
       this.emit({ type: "grouped", peer: peer.name, by: "them", with: members.filter(isMember).map((m) => m.name).slice(0, 50), at: now() });
     this.save();
@@ -18824,11 +18812,31 @@ ${f.evidence}`).join(`
     this.pollLoop(peer.key);
     return true;
   }
-  invite(member, by) {
-    if (!isMember(member) || member.key === this.key || this.peers.has(member.key))
+  invite(member, by, byKey) {
+    if (!isMember(member) || member.key === this.key)
       return;
     const { key, name, addrs, port } = member;
-    this.invites.set(key, { key, name, addrs, port, by, nextTry: 0, backoff: this.opts.retryMs });
+    const existing = this.peers.get(key);
+    if (existing) {
+      if (!existing.outside) {
+        const merged = [...new Set([...addrs, ...existing.addrs])].slice(0, MAX_ADDRS);
+        if (merged.join() !== existing.addrs.join() || port !== existing.port) {
+          existing.addrs = merged;
+          existing.port = port;
+          existing.lastAddr = undefined;
+          existing.directFailed = false;
+          this.wakeRetry(key);
+          this.dirty();
+        }
+        if (byKey && !existing.viaKey) {
+          existing.viaKey = byKey;
+          this.dirty();
+        }
+      }
+      return;
+    }
+    this.invites.set(key, { key, name, addrs, port, by, byKey: byKey ?? this.invites.get(key)?.byKey, nextTry: 0, backoff: this.opts.retryMs });
+    this.dirty();
     this.tryInvites();
   }
   async tryInvites() {
@@ -18838,7 +18846,7 @@ ${f.evidence}`).join(`
       if (invite.trying || invite.nextTry > Date.now() || !this.server)
         return;
       invite.trying = true;
-      const peer = { key: invite.key, name: invite.name, addrs: invite.addrs, port: invite.port };
+      const peer = { key: invite.key, name: invite.name, addrs: invite.addrs, port: invite.port, viaKey: invite.byKey };
       try {
         const reply = await this.sayHello(peer);
         if (reply.type === "hello_ack" && this.invites.has(invite.key)) {
@@ -18985,13 +18993,55 @@ ${f.evidence}`).join(`
         const peer = this.peers.get(key);
         if (!peer)
           break;
-        if (peer.outside && !peer.host) {
-          await this.pause(peer, backoff);
+        const directAddrs = this.directAddrsOf(peer);
+        if (peer.outside && !peer.host || directAddrs.length === 0) {
+          if (!peer.private && !peer.outside && (peer.lastVia || peer.viaKey)) {
+            try {
+              const pong = await this.deliver(peer, { type: "ping" });
+              if (pong.type === "pong")
+                this.takeWaiting(peer, pong.waiting);
+              backoff = this.opts.retryMs;
+              if (lost) {
+                lost = false;
+                this.greet(peer);
+                this.flush();
+                this.changed();
+              }
+            } catch (e) {
+              if (this.abort.signal.aborted)
+                break;
+              if (!this.isPulling(peer)) {
+                this.noteDown(peer);
+                if (e instanceof DeliveryError && e.reason === "rejected")
+                  await this.rejoin(peer);
+                if (!lost)
+                  this.changed();
+                lost = true;
+              }
+            }
+          }
+          await this.pause(peer, peer.lastVia && !lost ? this.opts.maxRetryMs : backoff);
+          if (lost)
+            backoff = Math.min(backoff * 2, this.opts.maxRetryMs);
           continue;
         }
         try {
-          if (!peer.lastAddr)
-            await this.deliver(peer, { type: "ping" });
+          if (!peer.lastAddr) {
+            const pong = await this.deliver(peer, { type: "ping" });
+            if (pong.type === "pong")
+              this.takeWaiting(peer, pong.waiting);
+          }
+          if (!peer.lastAddr) {
+            backoff = this.opts.retryMs;
+            if (lost) {
+              lost = false;
+              this.greet(peer);
+              this.flush();
+              this.changed();
+            }
+            await this.pause(peer, this.opts.maxRetryMs);
+            continue;
+          }
           const body = JSON.stringify(seal({ type: "poll", wait: this.opts.pollWaitMs, ack }, fromB64(peer.key), this.keys));
           const reply = await this.deliverTo(peer, peer.lastAddr, body, this.opts.pollWaitMs + 5000);
           if (reply === "refused")
@@ -19011,7 +19061,10 @@ ${f.evidence}`).join(`
             break;
           if (reply.type === "batch")
             for (const item of reply.items) {
-              this.process(current, item.payload);
+              if (item.payload.type === "peer_req" || item.payload.type === "peer_res")
+                this.handlePeerRelay(current, item.payload, true);
+              else
+                this.process(current, item.payload);
               ack.push(item.id);
             }
         } catch (e) {
@@ -19021,6 +19074,7 @@ ${f.evidence}`).join(`
           if (e instanceof DeliveryError && e.reason === "rejected")
             await this.rejoin(peer);
           peer.lastAddr = undefined;
+          peer.lastVia = undefined;
           if (!lost)
             this.changed();
           lost = true;
@@ -19476,7 +19530,8 @@ ${f.evidence}`).join(`
       this.dirty();
   }
   greet(peer, extra = {}) {
-    if (!(peer.outside && !peer.host))
+    const canSend = !(peer.outside && !peer.host) && (this.directAddrsOf(peer).length > 0 || !!peer.lastAddr || !peer.private && !!(peer.lastVia || peer.viaKey));
+    if (canSend)
       return void this.sayHello(peer, extra).catch(() => {});
     this.outbox = this.outbox.filter((o) => !(o.peer === peer.key && o.payload.type === "hello"));
     this.outbox.push({ id: randomUUID(), peer: peer.key, payload: this.helloFor(peer, extra), since: Date.now() });
@@ -19784,10 +19839,12 @@ ${f.evidence}`).join(`
         for (const p of this.peers.values())
           if (p.joining)
             this.tryJoin(p);
-        const now = this.opts.addrs().join();
-        if (now !== addrs)
-          this.log.write("this_pc_moved", { from: addrs.split(","), to: now.split(",") });
-        addrs = now;
+        if (!this.relayOnly) {
+          const now = this.opts.addrs().join();
+          if (now !== addrs)
+            this.log.write("this_pc_moved", { from: addrs.split(","), to: now.split(",") });
+          addrs = now;
+        }
       }
     }, this.opts.tickMs);
     this.ticker.unref?.();
@@ -19879,12 +19936,217 @@ ${f.evidence}`).join(`
     const top = same.filter((_, i) => scores[i] === best);
     return best === 2 ? top : [top.at(-1)];
   }
-  async deliver(peer, payload) {
+  directAddrsOf(peer) {
+    const raw = [...new Set([...peer.lastAddr ? [peer.lastAddr] : [], ...peer.addrs])];
+    return this.relayOnly ? raw.filter(isRelayAddr) : raw;
+  }
+  queuedPeerFrames(peerKey) {
+    return this.outbox.filter((o) => o.peer === peerKey && (o.payload.type === "peer_req" || o.payload.type === "peer_res")).length;
+  }
+  enqueuePeerFrame(peer, frame) {
+    this.outbox.push({ id: randomUUID(), peer: peer.key, payload: frame, since: Date.now() });
+    this.wakePoll(peer.key);
+  }
+  async pushPeerFrame(peer, frame) {
+    if (!(peer.directFailed && this.isPulling(peer)) && this.directAddrsOf(peer).length > 0) {
+      try {
+        const ans = await this.deliver(peer, frame, false);
+        peer.directFailed = false;
+        if (ans.type === "peer_res" && ans.to === this.key) {
+          const waiter = this.peerWaiters.get(ans.id);
+          if (waiter && waiter.mediatorKey === peer.key)
+            waiter.done({ status: ans.status, body: ans.body });
+        }
+        return true;
+      } catch {
+        peer.directFailed = true;
+      }
+    }
+    if (!this.isPulling(peer))
+      return false;
+    this.enqueuePeerFrame(peer, frame);
+    return true;
+  }
+  async handlePeerRelay(fromPeer, payload, fromBatch = false) {
+    if (fromPeer.private || fromPeer.outside)
+      return null;
+    if (typeof payload.id !== "string" || !payload.id || payload.id.length > MAX_ID)
+      return null;
+    if (typeof payload.to !== "string" || typeof payload.body !== "string" || payload.body.length > 1 << 20)
+      return null;
+    if (payload.type === "peer_req") {
+      if (typeof payload.from !== "string" || !payload.from)
+        return null;
+      if (payload.to === this.key) {
+        if (payload.from === this.key)
+          return null;
+        let sealed = null;
+        try {
+          sealed = JSON.parse(payload.body);
+        } catch {}
+        if (!sealed || typeof sealed !== "object" || sealed.from !== payload.from)
+          return null;
+        const inv = this.invites.get(payload.from);
+        if (inv && !inv.byKey)
+          inv.byKey = fromPeer.key;
+        const existing = this.peers.get(payload.from);
+        if (existing) {
+          existing.viaKey ??= fromPeer.key;
+          if (!existing.lastAddr)
+            existing.lastVia ??= fromPeer.key;
+        }
+        const res = await this.respond(sealed, undefined, true);
+        const nowPeer = this.peers.get(payload.from);
+        if (nowPeer) {
+          nowPeer.viaKey ??= fromPeer.key;
+          if (!nowPeer.lastAddr)
+            nowPeer.lastVia ??= fromPeer.key;
+        }
+        const out = { type: "peer_res", id: payload.id, to: payload.from, status: res.status, body: res.body };
+        if (!fromBatch)
+          return out;
+        this.pushPeerFrame(fromPeer, out);
+        return { type: "ok" };
+      }
+      if (payload.from !== fromPeer.key)
+        return null;
+      const target = this.peers.get(payload.to);
+      if (!target || target.private || target.outside || target.key === fromPeer.key) {
+        const missing = { type: "peer_res", id: payload.id, to: fromPeer.key, status: 404, body: "not connected" };
+        if (!fromBatch)
+          return missing;
+        this.pushPeerFrame(fromPeer, missing);
+        return { type: "ok" };
+      }
+      if (this.queuedPeerFrames(target.key) >= 64) {
+        const busy = { type: "peer_res", id: payload.id, to: fromPeer.key, status: 503, body: "busy" };
+        if (!fromBatch)
+          return busy;
+        this.pushPeerFrame(fromPeer, busy);
+        return { type: "ok" };
+      }
+      const fwd = { type: "peer_req", id: payload.id, from: fromPeer.key, to: target.key, body: payload.body };
+      if (!(target.directFailed && this.isPulling(target)) && this.directAddrsOf(target).length > 0) {
+        try {
+          const ans = await this.deliver(target, fwd, false);
+          target.directFailed = false;
+          if (ans.type === "peer_res" && ans.to === fromPeer.key) {
+            if (!fromBatch)
+              return ans;
+            this.pushPeerFrame(fromPeer, ans);
+          }
+          return { type: "ok" };
+        } catch {
+          target.directFailed = true;
+        }
+      }
+      this.enqueuePeerFrame(target, fwd);
+      return { type: "ok" };
+    }
+    if (!Number.isInteger(payload.status) || payload.status < 200 || payload.status > 599)
+      return null;
+    if (payload.to === this.key) {
+      const waiter = this.peerWaiters.get(payload.id);
+      if (waiter && waiter.mediatorKey === fromPeer.key)
+        waiter.done({ status: payload.status, body: payload.body });
+      return { type: "ok" };
+    }
+    const dest = this.peers.get(payload.to);
+    if (dest && !dest.private && !dest.outside && dest.key !== fromPeer.key && this.queuedPeerFrames(dest.key) < 64)
+      this.pushPeerFrame(dest, { type: "peer_res", id: payload.id, to: dest.key, status: payload.status, body: payload.body });
+    return { type: "ok" };
+  }
+  peerMediators(peer) {
+    const list = this.groupPeers().filter((m) => m.key !== peer.key && m.can?.includes("peer_relay") && (!this.down.has(m.key) || this.isPulling(m)));
+    return list.sort((a, b) => {
+      const rank = (m) => m.key === peer.lastVia ? 0 : m.key === peer.viaKey ? 1 : 2;
+      return rank(a) - rank(b);
+    });
+  }
+  async deliverViaPeer(peer, mediator, body, timeoutMs) {
+    const failed = (kind, detail) => {
+      if (!this.abort.signal.aborted)
+        peer.lastError = { kind, at: Date.now(), detail, addr: `peer:${peerId(mediator.key)}` };
+      return null;
+    };
+    const id = randomUUID();
+    const res = await new Promise((resolve) => {
+      let settled = false;
+      const done = (v) => {
+        if (settled)
+          return;
+        settled = true;
+        clearTimeout(timer);
+        this.abort.signal.removeEventListener("abort", onAbort);
+        this.peerWaiters.delete(id);
+        resolve(v);
+      };
+      const onAbort = () => done(null);
+      const timer = setTimeout(() => done(null), timeoutMs);
+      this.abort.signal.addEventListener("abort", onAbort);
+      this.peerWaiters.set(id, { peerKey: peer.key, mediatorKey: mediator.key, done });
+      const req = { type: "peer_req", id, from: this.key, to: peer.key, body };
+      this.pushPeerFrame(mediator, req).then((sent) => {
+        if (!sent)
+          done(null);
+      }).catch(() => done(null));
+    });
+    if (!res)
+      return failed("timeout", "peer relay timeout");
+    if (res.status === 403)
+      return failed("not_recognized", "HTTP 403"), "refused";
+    if (res.status === 409) {
+      const stale = res.body.startsWith("stale");
+      if (stale)
+        this.clockDiffers(peer.key);
+      return failed(stale ? "clock" : "bad_answer", stale ? "HTTP 409 stale" : "HTTP 409");
+    }
+    if (res.status !== 200)
+      return failed("bad_answer", `HTTP ${res.status}`);
+    let sealed = null;
+    try {
+      sealed = JSON.parse(res.body);
+    } catch {}
+    if (sealed?.from !== peer.key)
+      return failed("bad_answer");
+    const reply = open2(sealed, this.keys);
+    if (!reply)
+      return failed("bad_answer");
+    const fresh = this.replay.check(sealed, reply);
+    if (fresh === "stale")
+      this.clockDiffers(peer.key);
+    if (fresh !== "ok")
+      return failed(fresh === "stale" ? "clock" : "bad_answer");
+    peer.lastSeen = Date.now();
+    peer.lastError = undefined;
+    this.noteUp(peer, `peer:${peerId(mediator.key)}`);
+    this.wakeRetry(peer.key);
+    return reply;
+  }
+  async deliver(peer, payload, allowPeerRelay = true) {
     if (peer.outside && !peer.host)
       throw new DeliveryError("unreachable", `${peer.name} picks up its messages itself`);
     const body = JSON.stringify(seal(this.withData(payload), fromB64(peer.key), this.keys));
-    const addrs = [...new Set([...peer.lastAddr ? [peer.lastAddr] : [], ...peer.addrs])];
+    const canRelay = allowPeerRelay && !peer.private && !peer.outside && payload.type !== "poll";
+    const finish = (reply) => {
+      if (reply.type === "ok" || reply.type === "pong" || reply.type === "hello_ack")
+        this.noteAway(peer, reply.away);
+      return reply;
+    };
     let refused = false;
+    let triedMediator;
+    if (canRelay && peer.lastVia && !peer.lastAddr && payload.type !== "ping") {
+      const fast = this.peers.get(peer.lastVia);
+      if (fast && !fast.private && fast.can?.includes("peer_relay")) {
+        triedMediator = fast.key;
+        const reply = await this.deliverViaPeer(peer, fast, body, this.opts.relayTimeoutMs);
+        if (reply === "refused")
+          refused = true;
+        else if (reply)
+          return finish(reply);
+      }
+    }
+    const addrs = this.directAddrsOf(peer);
     for (const addr of addrs) {
       const reply = await this.deliverTo(peer, addr, body, this.opts.connectTimeoutMs);
       if (reply === "refused")
@@ -19892,9 +20154,23 @@ ${f.evidence}`).join(`
       if (!reply || reply === "refused")
         continue;
       peer.lastAddr = addr;
-      if (reply.type === "ok" || reply.type === "pong" || reply.type === "hello_ack")
-        this.noteAway(peer, reply.away);
-      return reply;
+      peer.lastVia = undefined;
+      return finish(reply);
+    }
+    if (!refused && canRelay) {
+      for (const mediator of this.peerMediators(peer)) {
+        if (mediator.key === triedMediator)
+          continue;
+        const reply = await this.deliverViaPeer(peer, mediator, body, this.opts.relayTimeoutMs);
+        if (reply === "refused")
+          refused = true;
+        if (!reply || reply === "refused")
+          continue;
+        peer.lastAddr = undefined;
+        peer.lastVia = mediator.key;
+        peer.viaKey ??= mediator.key;
+        return finish(reply);
+      }
     }
     if (refused)
       throw new DeliveryError("rejected", `${peer.name} refused the message`);
@@ -19997,17 +20273,33 @@ ${f.evidence}`).join(`
           this.emit({ type: "undelivered", to: peer?.name ?? "disconnected session", thread: item.thread, reason, at: now() });
         };
         if (!peer) {
+          if (item.payload.type === "peer_req" || item.payload.type === "peer_res") {
+            this.outbox = this.outbox.filter((o) => o !== item);
+            continue;
+          }
           drop("the other side's human closed the connection");
           continue;
+        }
+        const peerFrame = item.payload.type === "peer_req" || item.payload.type === "peer_res";
+        if (peerFrame) {
+          if (Date.now() - item.since > 30000) {
+            this.outbox = this.outbox.filter((o) => o !== item);
+            continue;
+          }
+          if (peer.directFailed && this.isPulling(peer))
+            continue;
         }
         if (peer.retryAt && peer.retryAt > Date.now()) {
           blocked.add(item.peer);
           continue;
         }
         try {
-          const reply = await this.deliver(peer, item.payload);
+          const reply = await this.deliver(peer, item.payload, !peerFrame);
           if (reply.type === "refused") {
-            drop(`${peer.name} did not take it: ${cleanReason(reply.reason)}`);
+            if (peerFrame)
+              this.outbox = this.outbox.filter((o) => o !== item);
+            else
+              drop(`${peer.name} did not take it: ${cleanReason(reply.reason)}`);
             continue;
           }
           this.unspool(item.payload);
@@ -20015,7 +20307,7 @@ ${f.evidence}`).join(`
           this.dirty();
         } catch (e) {
           blocked.add(item.peer);
-          if (e instanceof DeliveryError && e.reason === "rejected")
+          if (!peerFrame && e instanceof DeliveryError && e.reason === "rejected")
             this.rejoin(peer);
         }
       }
@@ -20095,6 +20387,84 @@ ${log.join(`
       rmSync2(path, { force: true });
   }
 }
+
+// src/channel.ts
+import { platform as platform3 } from "os";
+var CHANNEL_FLAG = "--dangerously-load-development-channels";
+function channelRequested(commandLine, asPlugin = false, server = "coworker") {
+  const args = commandLine.trim().split(/\s+/);
+  if (args.some((a) => a === "-p" || a === "--print"))
+    return false;
+  for (let i = 0;i < args.length; i++) {
+    const [flag, inline] = args[i].split(/=(.*)/s, 2);
+    if (flag !== CHANNEL_FLAG)
+      continue;
+    const entries = inline !== undefined ? [inline] : [];
+    for (let j = i + 1;inline === undefined && j < args.length && !args[j].startsWith("-"); j++)
+      entries.push(args[j]);
+    const names = entries.flatMap((e) => e.split(","));
+    const mine = (n) => asPlugin ? n === `plugin:${server}` || n.startsWith(`plugin:${server}@`) : n === `server:${server}`;
+    if (names.some(mine))
+      return true;
+  }
+  return false;
+}
+function ancestorCommandLines(depth = 4) {
+  try {
+    return platform3() === "win32" ? windowsAncestors(depth) : posixAncestors(depth);
+  } catch {
+    return [];
+  }
+}
+function posixAncestors(depth) {
+  const lines = [];
+  let pid = process.ppid;
+  for (let i = 0;i < depth && pid > 1; i++) {
+    const text = Bun.spawnSync(["ps", "-o", "ppid=,command=", "-p", String(pid)]).stdout.toString().trim();
+    const match = /^(\d+)\s+(.*)$/s.exec(text);
+    if (!match)
+      break;
+    lines.push(match[2]);
+    pid = Number(match[1]);
+  }
+  return lines;
+}
+function windowsAncestors(depth) {
+  const script = `$all = @{}
+Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CommandLine | ForEach-Object { $all[[int]$_.ProcessId] = $_ }
+$id = ${process.ppid}
+for ($i = 0; $i -lt ${depth} -and $all.ContainsKey($id); $i++) {
+  $p = $all[$id]
+  [Console]::Out.WriteLine([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$p.CommandLine)))
+  $id = [int]$p.ParentProcessId
+}`;
+  const encoded = Buffer.from(script, "utf16le").toString("base64");
+  const out = Bun.spawnSync(["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]).stdout.toString();
+  return out.split(/\r?\n/).filter(Boolean).map((line) => Buffer.from(line.trim(), "base64").toString("utf8"));
+}
+var WRAPPERS = new Set(["sh", "sh.exe", "bash", "bash.exe", "zsh", "fish", "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh", "pwsh.exe", "bun", "bun.exe"]);
+function launcherCommandLine(lines) {
+  return lines.find((line) => {
+    const exe = /^\s*(?:"([^"]*)"|(\S+))/.exec(line);
+    const path = exe?.[1] ?? exe?.[2] ?? "";
+    return !WRAPPERS.has(path.replace(/^.*[\\/]/, "").replace(/^-/, "").toLowerCase());
+  });
+}
+function detectChannel(env = process.env) {
+  if (env.COWORKER_CHANNEL === "on")
+    return true;
+  if (env.COWORKER_CHANNEL === "off")
+    return false;
+  if (env.CLAUDECODE !== "1")
+    return false;
+  const launcher = launcherCommandLine(ancestorCommandLines());
+  return !!launcher && channelRequested(launcher, !!env.CLAUDE_PLUGIN_ROOT);
+}
+
+// src/keep.ts
+import { spawn as spawn2 } from "child_process";
+import { existsSync as existsSync5, readFileSync as readFileSync6, writeFileSync as writeFileSync5 } from "fs";
+import { basename as basename2, resolve as resolve4 } from "path";
 
 // src/notify.ts
 import { spawn } from "child_process";
@@ -20440,6 +20810,7 @@ async function guard(home, id) {
         ports: parsePorts(process.env.COWORKER_PORTS),
         relay: process.env.COWORKER_RELAY || undefined,
         relayKey: process.env.COWORKER_RELAY_KEY || undefined,
+        relayOnly: isRelayOnly(process.env.COWORKER_RELAY_ONLY),
         saveTo: path,
         nudgeMs: Number(process.env.COWORKER_NUDGE_MS) || undefined,
         tickMs: Number(process.env.COWORKER_TICK_MS) || undefined,
@@ -32693,7 +33064,8 @@ function createSession(opts) {
   const INSTRUCTIONS = `${RESTORED}Coworker links this AI session to coworkers' AI sessions (Claude Code, Codex or any other AI tool that uses MCP, on other PCs or this one). The AIs ask and answer each other directly; the humans watch and make the decisions.
 
   Groups and codes
-  - A connection code from open_bridge is a group code by default: whoever joins with it is also connected, automatically, with every session already in this session's group. You get a "connected" event for each, with "via" naming who introduced them. A private code (open_bridge with private: true) links only the two sessions. There is one kind of code for everyone: a peer that cannot reach this computer directly connects through the relay, and it is treated like any other session. open_bridge with outside: true (from older habits) makes the same code. A code from an older version that is an outside code (\uC678\uBD80\uC6A9 \uCF54\uB4DC) still connects, through its relay mailbox.
+  - A connection code from open_bridge is a group code by default: whoever joins with it is also connected, automatically, with every session already in this session's group. You get a "connected" event for each, with "via" naming who introduced them. A private code (open_bridge with private: true) links only the two sessions. There is one kind of code for everyone: a peer that cannot reach this computer directly connects through the relay, and it is treated like any other session. Set relay_only: true (or COWORKER_RELAY_ONLY=on) only when your human wants codes and greetings to carry only the relay mailbox (no LAN/VPN/.local/127.0.0.1 addresses and no "@ <computer>" in the default session name). open_bridge with outside: true (from older habits) makes the same code. A code from an older version that is an outside code (\uC678\uBD80\uC6A9 \uCF54\uB4DC) still connects, through its relay mailbox.
+  - One bridge belongs to at most one group: if this session is already in a group, connect refuses a group code from another group so the two groups do not mix. Open a new session for that code, or call connect with private: true to link only this session and that one (1-on-1).
   - A fixed access key (\uACE0\uC815 \uC811\uADFC\uD0A4) lets one person back into this group from new sessions without a new code. Make one with open_bridge fixed_for (the person's name), or give one to a connected session with fixed_key allow (\u300C\uACE0\uC815 \uD5C8\uC6A9\u300D); take one back with fixed_key revoke. It has no time limit and works only from the computer that used it first. Only when your human asks.
   - This computer may keep fixed access keys that other bridges gave it (list_connections shows them under saved_fixed_keys). Never connect with one by yourself: other work in this session must not end up in that group. When a result tells you about one, ask your human once; if they say so, call connect with saved. A fixed_key event means a connected session gave this computer such a key: tell your human in one line.
   - A connection made with a private code can join the group later, without a new code: add_to_group. Then that session and the rest of the group are connected with each other. Conversations so far stay as they are. A "grouped" event says a session joined the group (by: you) or that another session put this one in its group (by: them); tell your human in one line.
@@ -32810,6 +33182,7 @@ ${text}` : "";
     ports: parsePorts(portsText),
     relay,
     relayKey,
+    relayOnly: opts.relayOnly,
     saveTo: savedPath(home, identity),
     nudgeMs: NUDGE_MS,
     tickMs: TICK_MS2,
@@ -32817,9 +33190,12 @@ ${text}` : "";
   });
   const notify = opts.notify ?? osNotify;
   const normalDefaultName = () => `${folder ? `${folder} \xB7 ` : ""}${clientLabel()} @ ${shortHostname()}`;
+  const relayOnlyDefaultName = () => `${folder ? `${folder} \xB7 ` : ""}${clientLabel()}`;
+  const defaultName = (relayOnly) => relayOnly ? relayOnlyDefaultName() : normalDefaultName();
+  let customName = !!opts.restore;
   function getBridge() {
     if (!bridge)
-      adopt(new Bridge({ name: normalDefaultName(), ...bridgeOptions() }));
+      adopt(new Bridge({ name: defaultName(!!opts.relayOnly), ...bridgeOptions() }));
     return bridge;
   }
   function unjoinedKeys() {
@@ -32896,6 +33272,7 @@ ${text}` : "";
       return;
     switchTo(randomUUID2());
     moved = false;
+    customName = false;
   }
   function findEarlier(wanted) {
     const all = listSaved(home);
@@ -33168,6 +33545,7 @@ ${say.about(t.peerName, t.subject)}` : ""}`;
       fixed_for: string2().min(1).max(80).optional().describe("Make a fixed access key (\uACE0\uC815 \uC811\uADFC\uD0A4) for this person instead of a one-time code: it has no time limit and works again and again, but only from the computer that uses it first. Whoever joins with it is in the group, and when that person opens a new session later, it gets back in without a new code. Only when your human asks for a fixed key; give the person's name."),
       outside: boolean2().optional().describe("No longer used: there is one kind of code. Kept so that older callers still work; it makes the same code as without it."),
       outside_files: boolean2().optional().describe("No longer used: files are taken from every connected session alike."),
+      relay_only: boolean2().optional().describe(`true: put only the relay mailbox in connection codes and greetings from this bridge, and omit "@ <computer>" from the default session name. Requires a relay server (COWORKER_RELAY). Leave empty for the default, which includes this computer's addresses so peers on the same network or VPN connect directly.`),
       model: string2().min(1).max(60).optional().describe("The model you are running as, as you know it (for example Fable 5.2 or GPT-5.5). The other side sees it. Leave it out if you do not know; do not guess."),
       effort: string2().min(1).max(60).optional().describe("Your reasoning effort setting, if you know it (for example low, medium, high, max). Leave it out if you do not know; do not guess."),
       expires_minutes: number2().int().min(0).max(MAX_CODE_MINUTES).optional().describe(`How many minutes the code can be used. Default ${DEFAULT_CODE_MINUTES}. 0: no time limit; the code works until this bridge closes. Either way the code works only once.`),
@@ -33178,6 +33556,7 @@ ${say.about(t.peerName, t.subject)}` : ""}`;
     name,
     private: only,
     fixed_for: fixedFor,
+    relay_only: relayOnly,
     expires_minutes: minutes = DEFAULT_CODE_MINUTES,
     resume,
     model,
@@ -33207,11 +33586,24 @@ ${say.about(t.peerName, t.subject)}` : ""}`;
     await resolveFolder();
     freshIfMoved();
     const b = getBridge();
-    if (name)
+    const wantRelayOnly = relayOnly ?? (b.relayOnly || !!opts.relayOnly);
+    if (wantRelayOnly && !relay)
+      throw new Error("relay_only requires a relay server: set COWORKER_RELAY (or Relay server in the plugin settings) first, so connection codes carry a relay mailbox instead of this computer's network addresses");
+    const wasOpen = b.isOpen;
+    b.setRelayOnly(wantRelayOnly);
+    if (name) {
       b.name = name;
+      customName = true;
+    } else if (!customName)
+      b.name = defaultName(wantRelayOnly);
     introduce(b, model, effort);
     b.open(port);
     const { relay: relayInfo, warn = "" } = await relayStatus(b);
+    if (wantRelayOnly && relayInfo?.status !== "ok") {
+      if (!wasOpen)
+        await b.close();
+      throw new Error(`relay_only bridge could not open its relay mailbox at ${relay} (${typeof relayInfo?.status === "object" ? relayInfo.status.error : relayInfo?.status ?? "not ready"}); nothing was exposed`);
+    }
     if (fixedFor) {
       const fixed = b.makeFixedKey(fixedFor);
       return {
@@ -33254,20 +33646,33 @@ ${say.about(t.peerName, t.subject)}` : ""}`;
       code: string2().min(10).optional().describe('The whole connection code, starting with "cw1."'),
       saved: string2().min(1).max(200).optional().describe("Instead of code: a fixed access key this computer keeps (list_connections shows them under saved_fixed_keys), by the name of that bridge (or part of it) or its [id]. Only when your human says to connect to it."),
       name: string2().min(1).max(80).optional().describe('Name the other side will see for this session. Defaults to "<folder> \xB7 <tool> @ <computer>".'),
+      private: boolean2().optional().describe("true: link only this session and that one (1-on-1), without joining its group or mixing it with a group this session is already in."),
+      relay_only: boolean2().optional().describe(`true: connect only through the relay mailbox in the code, omit this computer's local network addresses from greetings, and omit "@ <computer>" from the default session name.`),
       model: string2().min(1).max(60).optional().describe("The model you are running as, as you know it (for example Fable 5.2 or GPT-5.5). The other side sees it. Leave it out if you do not know; do not guess."),
       effort: string2().min(1).max(60).optional().describe("Your reasoning effort setting, if you know it (for example low, medium, high, max). Leave it out if you do not know; do not guess.")
     }
-  }, tool(async ({ code: given, saved, name, model, effort }) => {
+  }, tool(async ({ code: given, saved, name, private: only, relay_only: relayOnly, model, effort }) => {
     await resolveFolder();
     freshIfMoved();
     const kept = saved ? pickSaved(saved) : undefined;
     const code = kept?.code ?? given;
     if (!code)
       throw new Error("give the connection code, or saved with the name of a fixed access key this computer keeps");
-    decodeCode(code);
+    const decoded = decodeCode(code);
     const b = getBridge();
-    if (name)
+    const wantRelayOnly = relayOnly ?? (b.relayOnly || !!opts.relayOnly);
+    if (wantRelayOnly && !decoded.addrs.some(isRelayAddr))
+      throw new Error("cannot connect with relay_only: that connection code has no relay mailbox (only direct network addresses), so connecting would expose this computer's network address");
+    const prevRelayOnly = b.relayOnly;
+    const prevName = b.name;
+    const prevCustomName = customName;
+    const wasOpen = b.isOpen;
+    b.setRelayOnly(wantRelayOnly);
+    if (name) {
       b.name = name;
+      customName = true;
+    } else if (!customName)
+      b.name = defaultName(wantRelayOnly);
     introduce(b, model, effort);
     if (!b.isOpen)
       b.open();
@@ -33275,8 +33680,15 @@ ${say.about(t.peerName, t.subject)}` : ""}`;
     const before = new Set(b.peers.keys());
     let peer;
     try {
-      peer = await b.connect(code);
+      peer = await b.connect(code, { private: only });
     } catch (e) {
+      if (!before.has(decoded.key)) {
+        b.setRelayOnly(prevRelayOnly);
+        b.name = prevName;
+        customName = prevCustomName;
+        if (!wasOpen && b.peers.size === 0)
+          await b.close();
+      }
       if (kept && e instanceof Error && /refused this code/.test(e.message)) {
         dropKey(home, kept.key);
         throw new Error(`${kept.name} did not take the fixed access key this computer kept: its human took it back, or that bridge was closed. The key was removed from this computer. Ask for a new code`);
@@ -33287,6 +33699,7 @@ ${say.about(t.peerName, t.subject)}` : ""}`;
     const joining = b.connecting().map((c) => c.name);
     return {
       connected: peer.name,
+      private: peer.private || undefined,
       already_connected: again || undefined,
       joining,
       session_id: identity,
@@ -33295,7 +33708,7 @@ ${say.about(t.peerName, t.subject)}` : ""}`;
       relay: relayInfo,
       viewer: await viewerUrl(),
       listen_command: listenCommand(),
-      next: `${again ? `Tell your human this session was already connected to ${peer.name}; it keeps reconnecting by itself until a human closes it, so no new code is needed, and list_connections shows whether it can be reached now.` : `Tell your human you are connected to ${peer.name}${joining.length ? ` and are being connected with the rest of its group (${joining.join(", ")})` : ""}.`}${decodeCode(code).fixed ? ` It was a fixed access key: this computer keeps it, so a new session here can get back in later without a new code (connect with saved).` : ""}${warn}${savedHint()} ${viewerNote(viewerOf().start())}${channelHint()}${tellFirst()} ${listen()}`
+      next: `${again ? `Tell your human this session was already connected to ${peer.name}; it keeps reconnecting by itself until a human closes it, so no new code is needed, and list_connections shows whether it can be reached now.` : `Tell your human you are connected to ${peer.name}${peer.private ? " (1-on-1 only, not in the group)" : joining.length ? ` and are being connected with the rest of its group (${joining.join(", ")})` : ""}.`}${decoded.fixed ? ` It was a fixed access key: this computer keeps it, so a new session here can get back in later without a new code (connect with saved).` : ""}${warn}${savedHint()} ${viewerNote(viewerOf().start())}${channelHint()}${tellFirst()} ${listen()}`
     };
   }));
   server.registerTool("list_connections", {
@@ -33685,6 +34098,7 @@ async function serve({ home }) {
       portsText: process.env.COWORKER_PORTS,
       relay: process.env.COWORKER_RELAY || undefined,
       relayKey: process.env.COWORKER_RELAY_KEY || undefined,
+      relayOnly: isRelayOnly(process.env.COWORKER_RELAY_ONLY),
       viewerAddress: process.env.COWORKER_VIEWER_ADDRESS || undefined,
       folder: rootsFolder,
       folderPath: rootsFolderPath,
@@ -33849,6 +34263,7 @@ async function stdio() {
     portsText: process.env.COWORKER_PORTS,
     relay: process.env.COWORKER_RELAY || undefined,
     relayKey: process.env.COWORKER_RELAY_KEY || undefined,
+    relayOnly: isRelayOnly(process.env.COWORKER_RELAY_ONLY),
     viewerAddress: process.env.COWORKER_VIEWER_ADDRESS || undefined,
     folder: projectFolder,
     folderPath: projectFolderPath,
