@@ -49,7 +49,7 @@ export class Viewer {
   // listenMs: 듣기 명령이 스스로 끝나는 시간. 주지 않으면 이 세션이 도는 곳을 보고 정한다. cutFloorMs · cutMinuteMs 는 시험용이다.
   constructor(
     private readonly bridge: Bridge,
-    private readonly options: { pushes?: boolean; quietAfterMs?: number; address?: string; at?: ViewAddressSetting; listenMs?: number; cutFloorMs?: number; cutMinuteMs?: number } & ViewAddressDeps = {},
+    private readonly options: { pushes?: boolean; quietAfterMs?: number; address?: string; at?: ViewAddressSetting; listenMs?: number; cutFloorMs?: number; cutMinuteMs?: number; gatherMs?: number } & ViewAddressDeps = {},
   ) {
     this.token = bridge.viewerAt?.token ?? randomToken()
     this.address = options.at ?? (options.address?.trim() ? viewAddress(options.address, options) : undefined)
@@ -539,15 +539,22 @@ export class Viewer {
         if (this.listener === finish) this.listener = undefined
         unwatch()
         clearTimeout(timer)
+        clearTimeout(gather)
         resolve(new Response(text && `${text}\n`, { headers: { ...headers, 'content-type': 'text/plain; charset=utf-8' } }))
       }
+      // 소식이 오면 바로 끝내지 않고 잠깐(gatherMs) 더 모은다. 한꺼번에 오는 소식에 AI가 여러 번 깨지 않게 한다.
+      // 깨울 때마다 AI가 한 차례 돌아 사용량이 든다(외부 세션 피드백 B3, 2026-12-10).
+      let gather: ReturnType<typeof setTimeout> | undefined
+      const gatherMs = this.options.gatherMs ?? GATHER_MS
       const check = () => {
-        const text = newsLine(this.bridge.unread(), this.bridge.isOpen)
-        if (text) finish(text)
+        const unread = this.bridge.unread()
+        if (!this.bridge.isOpen) return finish(newsLine(unread, false) ?? '')
+        if (gather || !unread.length) return
+        gather = setTimeout(() => finish(newsLine(this.bridge.unread(), this.bridge.isOpen) ?? NOTHING_NEW), gatherMs)
       }
       this.listener = finish
       unwatch = this.bridge.watch(check)
-      if (Number.isFinite(this.limit)) timer = setTimeout(() => finish(NOTHING_NEW), this.limit)
+      if (Number.isFinite(this.limit)) timer = setTimeout(() => finish(newsLine(this.bridge.unread(), this.bridge.isOpen) ?? NOTHING_NEW), this.limit)
       // 명령이 멈췄으면(사람이 백그라운드 작업을 멈췄거나, 세션이 끝났거나, Claude Code 가 시간 상한으로 끊었다) 더 기다리지 않는다.
       // 시간 상한으로 끊긴 것으로 보이면 다음부터는 그보다 먼저 스스로 끝나게 기다림을 줄인다.
       req.signal.addEventListener(
@@ -676,6 +683,10 @@ export function newsLine(events: readonly BridgeEvent[], open: boolean, when: 'l
   }
   if (!open) return "coworker: this session's bridge is closed, so there is nothing to listen for. Do not run this command again."
 }
+
+// 상태 소식(연결, 소개, 고정키)을 아예 미뤄 두지는 않는다. 터미널 세션은 기다림에 끝이 없어서 「연결됐다」가 한없이 늦어진다(Gemini 가 짚음).
+// 첫 소식 뒤에 더 모으는 시간.
+export const GATHER_MS = 2_000
 
 const WHAT: Record<Exclude<BridgeEvent['type'], 'message'>, string> = {
   connected: 'connected',

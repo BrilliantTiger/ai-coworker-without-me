@@ -366,7 +366,7 @@ export type BridgeEvent =
   | { type: 'clock'; peer: string; fix: string; at: string }
   // 이쪽 사람이 질문 창에 답했다. 고른 것과 쓴 말은 상대에게 이미 보냈다. closed: 답하지 않고 창을 닫았다. error: 보내지 못한 까닭.
   // via web: 사람이 질문 창이 아니라 대화 보기 화면에서 정했다.
-  | { type: 'decision'; thread: string; peer: string; choice?: string; text?: string; delivery?: 'delivered' | 'queued'; closed?: boolean; opens_again_at?: string; error?: string; via?: 'window' | 'web'; at: string }
+  | { type: 'decision'; thread: string; peer: string; choice?: string; text?: string; delivery?: 'delivered' | 'queued'; closed?: boolean; answered?: false; asked_at?: string; opens_again_at?: string; error?: string; via?: 'window' | 'web'; at: string }
   // 이쪽 사람이 대화 보기 화면에서 상대에게 직접 물었다(2026-12-03). 이미 보냈다. AI는 같은 질문을 다시 보내지 않는다.
   // to: 받은 세션마다 이름, id, 대화, 보낸 결과. room: 화면이 여는 방. failed: 보내지 못한 세션과 까닭.
   | {
@@ -424,6 +424,19 @@ const DEFERS_TO_HUMAN = [
   /\b(get back to you|let you know)\b[^.\n]{0,30}\b(once|when|after|as soon as)\b/i,
 ]
 export const defersToHuman = (text: string) => DEFERS_TO_HUMAN.some(r => r.test(text))
+// 미루는 말을 뺀 나머지가 이만큼 안 되면 「미루기만 한 답」이다.
+const DEFERS_ONLY_REST = 40
+// 답이 사실상 「사람에게 넘겼다, 정해지면 알리겠다」뿐인가. 긴 설명 속에 그런 문장이 한 줄 들어 있는 답은 아니다.
+// 처음에는 글 어디든 한 번 걸리면 막았는데, 용어를 설명하는 평범한 답까지 막혔다(외부 세션 피드백 B1, 2026-12-10).
+export function onlyDefersToHuman(text: string): boolean {
+  if (!defersToHuman(text)) return false
+  const rest = text
+    .split(/(?<=[.!?。])\s+|\n+/)
+    .filter(s => !defersToHuman(s))
+    .join('')
+    .replace(/\s+/g, '')
+  return rest.length < DEFERS_ONLY_REST
+}
 
 type WireMessage = {
   id: string
@@ -639,6 +652,8 @@ export type SavedBridge = {
   keptSince?: string
   // 이 브릿지가 준 고정 접근키(0.18.0부터).
   grants?: Grant[]
+  // 짝 세션(세션 키). 대화가 열리면 같은 방에 함께 들어온다(0.19.0부터).
+  partners?: string[]
   pid: number
   savedAt: string
 }
@@ -808,6 +823,8 @@ export class Bridge {
   private down = new Map<string, { since: number; tries: number; what: string }>()
   private addedAt = new Map<string, number>()
   private invites = new Map<string, Invite>()
+  // 짝 세션의 키. 대화가 열리면 같은 방에 함께 들어온다.
+  private partners = new Set<string>()
   private closedAsks = new Map<string, string>()
   private seen = new Set<string>()
   // 예전 봉투를 다시 보내 오는 것을 거른다. 받는 요청과 받은 답 모두.
@@ -927,6 +944,7 @@ export class Bridge {
     for (const u of saved.used ?? [])
       if (typeof u?.token === 'string' && typeof u.key === 'string') b.used.set(u.token, { key: u.key, private: !!u.private || !!u.outside, outside: u.outside || undefined })
     for (const g of saved.grants ?? []) if (isGrant(g)) b.grants.set(g.id, g)
+    for (const k of saved.partners ?? []) if (typeof k === 'string' && b.peers.has(k)) b.partners.add(k)
     b.ended = (saved.ended ?? []).filter(e => typeof e?.name === 'string' && typeof e.id === 'string')
     b.seen = new Set(saved.seen)
     b.closedAsks = new Map(saved.closedAsks)
@@ -1029,6 +1047,7 @@ export class Bridge {
         .map(([token, t]) => ({ token, expires: Number.isFinite(t.expires) ? t.expires : null, private: t.private, outside: t.outside || undefined })),
       used: [...this.used].map(([token, u]) => ({ token, key: u.key, private: u.private, outside: u.outside || undefined })),
       grants: this.grants.size ? [...this.grants.values()] : undefined,
+      partners: this.partners.size ? [...this.partners] : undefined,
       ended: this.ended,
       relaySecret: this.keptRelaySecret,
       seen: [...this.seen].slice(-2000),
@@ -1642,6 +1661,66 @@ export class Bridge {
     return { name: peer.name, id: peerId(peer.key), thread: thread.id, delivery: String(delivery) }
   }
 
+  // 짝 세션(2026-12-10, 사람이 정함: 「대화가 열리면 애미나이도 같이 들어가는거야!」, 「하나의 피드백은 같은 대화방에서만 해!」).
+  // 짝으로 정한 세션은 이 세션의 대화가 열릴 때마다(상대가 물어 왔거나 이쪽이 물었을 때) 같은 방에 함께 들어온다.
+  // 처음 글은 새 대화로 가고, 그 대화는 원래 대화와 한 방에 묶인다(room). 그 뒤 방에서 오가는 글은 짝에게 알림으로 간다.
+  // 짝이 연 대화나 짝끼리의 대화에는 다시 끌어오지 않는다.
+  setPartners(add: string[] = [], remove: string[] = []) {
+    const pick = (n: string) => {
+      const found = [...this.peers.values()].filter(p => p.name === n || peerId(p.key) === n)
+      const loose = found.length ? found : [...this.peers.values()].filter(p => p.name.includes(n))
+      if (loose.length !== 1) throw new Error(loose.length ? `more than one session matches "${n}"; use its id` : `no connected session matches "${n}"`)
+      return loose[0]!
+    }
+    for (const n of add) this.partners.add(pick(n).key)
+    for (const n of remove) {
+      const p = [...this.partners].map(k => this.peers.get(k)).find(p => p && (p.name === n || peerId(p.key) === n || p.name.includes(n)))
+      if (p) this.partners.delete(p.key)
+    }
+    this.dirty()
+    return this.partnerList()
+  }
+
+  // 짝의 대화에 알림을 이어 쓴다. 사람이 쓴 글이 아니므로 byHuman 표시는 붙이지 않는다.
+  private async noteIn(thread: Thread, peer: Peer, text: string) {
+    this.checkText({ question: text })
+    const msg: WireMessage = { id: randomUUID(), thread: thread.id, kind: 'question', text: wireText(peer, text, false), noAnswer: true, at: now() }
+    thread.messages.push({ id: msg.id, from: 'me', kind: 'question', text, noAnswer: true, at: msg.at })
+    this.changed()
+    await this.sendMessage(peer, msg, thread.id)
+  }
+
+  partnerList() {
+    return [...this.partners].map(k => this.peers.get(k)).filter((p): p is Peer => !!p).map(p => ({ name: p.name, id: peerId(p.key) }))
+  }
+
+  // what: opened(대화가 막 열림), later(열린 방에 새 글). who: 그 글을 쓴 쪽.
+  withPartners(thread: Thread, what: 'opened' | 'later', who: string, text: string, context?: string) {
+    if (!this.partners.size || this.partners.has(thread.peer)) return
+    const room = this.roomKey(thread)
+    const inRoom = this.roomThreads(room)
+    const ko = KOREAN.test(text + thread.subject)
+    for (const key of this.partners) {
+      const p = this.peers.get(key)
+      if (!p || p.key === thread.peer || p.outside) continue
+      const theirs = inRoom.find(t => t.peer === key)
+      if (what === 'later' && !theirs) continue
+      if (what === 'opened' && theirs) continue
+      thread.room = room
+      const head =
+        what === 'opened'
+          ? ko
+            ? `${thread.peerName} 와 ${this.name} 사이에 대화가 열렸습니다. 이 세션의 짝이라 같은 방에 함께 들어왔습니다. 첫 글(${who}):`
+            : `A conversation opened between ${thread.peerName} and ${this.name}. You are this session's partner, so you join the same room. First message (${who}):`
+          : ko
+            ? `같은 방에 새 글(${who}):`
+            : `New in the same room (${who}):`
+      const body = `${head}${String.fromCharCode(10)}${text}`.slice(0, 20000)
+      if (theirs && theirs.status !== 'closed' && theirs.status !== 'agreed') void this.noteIn(theirs, p, body).catch(() => {})
+      else if (!theirs) void this.sendQuestion(p, body, context, undefined, false, thread.category, [], { room }).catch(() => {})
+    }
+  }
+
   // AI가 이 대화를 읽었다(read_conversation). 사람이 화면에서 쓴 것을 이제 안다.
   readByAi(threadId: string) {
     const t = this.threads.get(threadId)
@@ -1700,7 +1779,10 @@ export class Bridge {
     thread.messages.push({ id: msg.id, from: 'me', kind: msg.kind, text: question, context: msg.context, ...notice, ...mark, ...(files.length ? { files } : {}), at: msg.at })
     this.changed()
     try {
-      return { thread: thread.id, to: peer.name, delivery: await this.sendMessage(peer, msg, thread.id), ...this.awayNote(peer), ...sentFiles(files) }
+      const delivery = await this.sendMessage(peer, msg, thread.id)
+      // 짝이나 화면이 끌어온 대화(room 이 정해짐)가 아니면 짝을 같은 방에 들인다.
+      if (!extra.room) this.withPartners(thread, 'opened', this.name, question, context)
+      return { thread: thread.id, to: peer.name, delivery, ...this.awayNote(peer), ...sentFiles(files) }
     } catch (e) {
       // 보내다 만 파일 조각과 사본도 함께 치운다.
       this.outbox = this.outbox.filter(o => o.thread !== thread.id)
@@ -1731,6 +1813,7 @@ export class Bridge {
     const delivery = await this.sendMessage(peer, msg, thread.id).catch(e => {
       throw this.unsaid(thread, msg, before, e)
     })
+    this.withPartners(thread, 'later', this.name, text)
     return { thread: thread.id, to: peer.name, delivery, ...this.awayNote(peer), status: thread.status, ...sentFiles(files) }
   }
 
@@ -2748,7 +2831,7 @@ export class Bridge {
     else if (thread.status === 'agreed') {
     } else if (msg.kind === 'note') this.peerAsksHuman(thread, false)
     // 옛 판 상대가 「사람에게 올렸다」고 답 글로만 알렸다. 사람이 정한 답은 아니다.
-    else if (msg.kind === 'answer' && !msg.human && defersToHuman(text)) this.peerAsksHuman(thread, true)
+    else if (msg.kind === 'answer' && !msg.human && onlyDefersToHuman(text)) this.peerAsksHuman(thread, true)
     else {
       thread.status = 'your_turn'
       this.peerAnswered(thread)
@@ -2760,6 +2843,7 @@ export class Bridge {
       if (msg.kind === 'answer' && thread.ask.answers === 'one' && !this.closedAsks.has(thread.ask.id)) this.closeSiblings(thread.ask, peer, thread.id)
       ask = this.askProgress(thread.ask)
     }
+    if (msg.kind === 'question' || msg.kind === 'answer') this.withPartners(thread, known ? 'later' : 'opened', peer.name, shown, context)
     this.emit({ type: 'message', thread: thread.id, from: peer.name, kind: msg.kind, text: shown, context, status: thread.status, ask, agreement, file, ...(agreement && !file ? { not_saved: AGREEMENT_NOT_SAVED } : {}), ...(files ? { files: files.map(seenFile) } : {}), ...human, ...(byHuman ? { by_human: true } : {}), ...(thread.startedByHuman ? { started_by_human: true } : {}), ...(forHuman ? { answers_your_human: true } : {}), ...(needsHuman ? { needs_human_decision: true } : {}), ...(notice ? { no_answer_needed: true } : {}), ...(thread.category ? { category: thread.category } : {}), at: now() })
     return undefined
   }

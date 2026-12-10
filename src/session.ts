@@ -2,7 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { version } from '../package.json'
-import { Bridge, defersToHuman, KOREAN, MAX_CATEGORY, MAX_FILE_BYTES, MAX_FILES, MAX_FILES_BYTES, parsePorts, peerId, saysNoAnswer, type BridgeEvent, type HumanQuestion, type SavedBridge } from './bridge'
+import { Bridge, defersToHuman, onlyDefersToHuman, KOREAN, MAX_CATEGORY, MAX_FILE_BYTES, MAX_FILES, MAX_FILES_BYTES, parsePorts, peerId, saysNoAnswer, type BridgeEvent, type HumanQuestion, type SavedBridge } from './bridge'
 import { decodeCode } from './code'
 import { dropKey, savedKeys } from './fixed'
 import { firstTimeHint } from './hint'
@@ -90,6 +90,11 @@ function fullPaths(files: string[] | undefined) {
     return path
   })
 }
+// check_with_human 의 입력이 0.5 무렵부터 바뀌었다(note 만 받던 것이 question 과 options 를 받는다). 옛 습관으로 부르면 일반 검증 오류만 나왔다(외부 세션 피드백 B2).
+const NEEDS_QUESTION = 'check_with_human needs question: the question for your human, in their language and complete on its own. It also needs options (2 to 6 choices); note is only the one line the other side sees while your human decides.'
+const NEEDS_OPTIONS = 'check_with_human needs options: 2 to 6 short choices for your human, as a list of strings. question is the question itself; note is only the one line the other side sees while your human decides.'
+const DEFERRED_IN_ANSWER =
+  'This answer also says a decision goes to your human. If something there is still for your human to decide, call check_with_human on this conversation now, so a question window opens and the other side sees you are asking.'
 const FILES_SENT = 'Tell your human which files went and how large they are. The other side checks each file when it arrives; read_conversation shows ok: true on a file once the other side has confirmed its size and sha256.'
 
 export function createSession(opts: SessionOptions) {
@@ -544,7 +549,7 @@ export function createSession(opts: SessionOptions) {
         if (!picked && !written) {
           if (!still()) return
           b.humanClosedWindow(asked.thread, true)
-          return b.tell({ type: 'decision', thread: asked.thread, peer, closed: true, opens_again_at: new Date(Date.now() + REMIND_MS).toISOString(), at: now() })
+          return b.tell({ type: 'decision', thread: asked.thread, peer, closed: true, answered: false, asked_at: asked.at, opens_again_at: new Date(Date.now() + REMIND_MS).toISOString(), at: now() })
         }
         const done = await b.decide(asked.thread, picked, written, 'window')
         // 보내지 못했다(쓴 말에 보낼 수 없는 것이 있었거나 상대가 거절했다). 묻던 것은 남아 있고 창은 다음 알림 때 다시 뜬다.
@@ -985,6 +990,24 @@ export function createSession(opts: SessionOptions) {
   )
 
   server.registerTool(
+    'partners',
+    {
+      title: 'Partners',
+      annotations: { readOnlyHint: false, openWorldHint: false },
+      description:
+        "Partner sessions join every conversation of this session in the same room: when a conversation opens (another session asks you, or you ask another session), the first message goes to each partner too, and later messages in that room go to them as notices. Use it when your human says a session should always be in your conversations (for example a second AI that works with you). Only when your human asks. With no input it lists the partners.",
+      inputSchema: {
+        add: z.array(z.string().min(1).max(200)).max(10).optional().describe('Connected sessions to make partners, by name (or part of it) or id.'),
+        remove: z.array(z.string().min(1).max(200)).max(10).optional().describe('Partners to remove, by name (or part of it) or id.'),
+      },
+    },
+    tool(async ({ add, remove }: { add?: string[]; remove?: string[] }) => {
+      const partners = getBridge().setPartners(add, remove)
+      return { partners, next: 'Tell your human in one line who joins every conversation of this session now.' }
+    }),
+  )
+
+  server.registerTool(
     'reply',
     {
       title: 'Reply',
@@ -1012,7 +1035,8 @@ export function createSession(opts: SessionOptions) {
     tool(async ({ thread, text, decided_by_human, files, files_reviewed_by_human }: { thread: string; text: string; decided_by_human?: boolean; files?: string[]; files_reviewed_by_human?: boolean }) => {
       const b = getBridge()
       // 「사람에게 올렸다, 정해지면 알리겠다」만 답 글로 보내면, 상대는 창이 열렸는지 사람이 봤는지 모른 채 기다린다.
-      if (!decided_by_human && defersToHuman(text) && !b.humanQuestions().some(q => q.thread === thread))
+      const asking = b.humanQuestions().some(q => q.thread === thread)
+      if (!decided_by_human && onlyDefersToHuman(text) && !asking)
         throw new Error(
           'Not sent: this answer says you passed the decision to your human, but no question is open for them. Call check_with_human on this conversation instead, with the question, 2 to 6 options and your recommendation (put a one-line notice for the other side in note). It opens a question window with a desktop notification, reminds your human until they answer, and lets the other side see that you are waiting and for how long. If your answer does not leave anything to your human, reword it without saying you will ask them.',
         )
@@ -1032,7 +1056,9 @@ export function createSession(opts: SessionOptions) {
       const sent = await b.reply(thread, text, { human: decided_by_human, files: fullPaths(files), reviewed: files_reviewed_by_human === true })
       // 대화 글로 사람의 결정을 보냈거나, 그 대화에 답이 나갔다. 띄워 둔 창과 다시 알리기를 멈춘다.
       if (decided_by_human || b.humanQuestions().some(q => q.thread === thread)) humanAnswered(b, thread)
-      return { ...sent, next: `Tell your human what you answered and whether it was settled from facts or decided by your human. ${listen()}` + (files?.length ? ` ${FILES_SENT}` : '') }
+      // 긴 답 속에 사람에게 넘긴다는 말이 있었다. 보내기는 했으니, 정말 사람이 정할 것이 남았으면 창을 열게 한다.
+      const deferred = !decided_by_human && !asking && defersToHuman(text) ? ` ${DEFERRED_IN_ANSWER}` : ''
+      return { ...sent, next: `Tell your human what you answered and whether it was settled from facts or decided by your human.${deferred} ${listen()}` + (files?.length ? ` ${FILES_SENT}` : '') }
     }),
   )
 
@@ -1046,11 +1072,14 @@ export function createSession(opts: SessionOptions) {
       inputSchema: {
         thread: z.string().min(1).describe('Conversation id.'),
         question: z
-          .string()
+          .string({ error: iss => (iss.input === undefined ? NEEDS_QUESTION : undefined) })
           .min(1)
           .max(2000)
           .describe('The question for your human, in their language and complete on its own: who asks, what needs deciding, and what follows from each choice if that is not obvious.'),
-        options: z.array(z.string().min(1).max(300)).min(2).max(6).describe("2 to 6 choices in your human's language, each short and complete on its own."),
+        options: z
+          .array(z.string().min(1).max(300), { error: iss => (iss.input === undefined ? NEEDS_OPTIONS : undefined) })
+          .min(2, NEEDS_OPTIONS)
+          .max(6).describe("2 to 6 choices in your human's language, each short and complete on its own."),
         recommend: z.number().int().min(1).max(6).optional().describe('The number (1-based) of the option you recommend, if any.'),
         note: z.string().max(2000).optional().describe('What the other side sees while your human decides, in one line. Defaults to a short notice.'),
       },
