@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdtempSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Bridge, defersToHuman, isSavedBridge, parsePorts, routeId, saysNoAnswer, type BridgeEvent, type SavedBridge } from '../src/bridge'
+import { Bridge, defersToHuman, onlyDefersToHuman, isSavedBridge, parsePorts, routeId, saysNoAnswer, type BridgeEvent, type SavedBridge } from '../src/bridge'
 import { decodeCode, encodeCode } from '../src/code'
 import { newKeyPair, open, ReplayGuard, seal, fromB64 } from '../src/crypto'
 import { NOTHING_NEW, Viewer } from '../src/viewer'
@@ -1512,4 +1512,45 @@ describe('waiting for the other side\'s human', () => {
     for (const t of ['네, 설치하셔도 됩니다.', '확인했습니다. 7판이 맞습니다.', '사람에게 보이는 화면은 viewer.ts 에 있습니다.', 'The human-readable log is in logs/.', 'Yes, Monday works.'])
       expect([t, defersToHuman(t)]).toEqual([t, false])
   })
+
+  test('only an answer that does nothing but defer is held back, not a long answer that mentions it once', () => {
+    expect(onlyDefersToHuman('담당자에게 올렸습니다. 정해지면 알리겠습니다.')).toBe(true)
+    const long = 'check_with_human 은 사람에게 묻는 창을 엽니다. 「사람에게 넘겼다」는 말만 보내면 상대는 창이 열렸는지 모릅니다. 그래서 reply 는 그런 짧은 답을 막고, 창을 열어 묻게 합니다. 창은 데스크톱 알림과 소리를 내고, 답할 때까지 10분마다 다시 알립니다. 사람이 고른 답은 그 대화로 저절로 갑니다.'
+    expect(defersToHuman(long)).toBe(true)
+    expect(onlyDefersToHuman(long)).toBe(false)
+  })
+})
+
+describe('partners', () => {
+  test('a partner joins every conversation of the session in the same room, and later messages reach it as notices', async () => {
+    const { a, b, c } = await team()
+    // A 가 C 를 짝으로 정한다. B 가 A 에게 물으면 C 에게도 첫 글이 간다.
+    expect(a.setPartners(['C · Claude Code'])).toEqual([expect.objectContaining({ name: 'C · Claude Code' })])
+    const asked = await b.ask('A · Claude Code', '0.18.2 에서 reply 가 막혀요.')
+    const [atA] = await messages(a, 1)
+    expect(atA).toMatchObject({ thread: asked.thread, kind: 'question' })
+    const [atC] = await messages(c, 1)
+    expect(atC!.text).toContain('B · Codex')
+    expect(atC!.text).toContain('0.18.2 에서 reply 가 막혀요.')
+    // 두 대화는 A 에서 한 방이다.
+    const room = (t: string) => (a.threads.get(t) as { room?: string }).room
+    expect(room(asked.thread)).toBeDefined()
+    const partnerThread = [...a.threads.values()].find(t => t.peer !== asked.thread && t.peerName === 'C · Claude Code')!
+    expect(room(partnerThread.id)).toBe(room(asked.thread))
+    // A 의 답과 B 의 다음 글은 C 의 같은 대화에 알림으로 이어진다.
+    await a.reply(asked.thread, '정규식이 너무 넓습니다. 고칩니다.')
+    expect((await messages(b, 1))[0]).toMatchObject({ thread: asked.thread, kind: 'answer' })
+    const [note] = await messages(c, 1)
+    expect(note).toMatchObject({ thread: atC!.thread, no_answer_needed: true })
+    expect(note!.text).toContain('정규식이 너무 넓습니다.')
+    // C 가 A 에게 연 대화에는 C 를 다시 끌어오지 않는다. B 에게도 가지 않는다.
+    await c.ask('A · Claude Code', '저도 봤습니다.')
+    await messages(a, 1)
+    expect((await messages(b, 1, 10)).length).toBe(0)
+    // 짝을 빼면 다음 대화에는 들어가지 않는다.
+    expect(a.setPartners([], ['C · Claude Code'])).toEqual([])
+    await b.ask('A · Claude Code', '하나 더요.')
+    await messages(a, 1)
+    expect((await messages(c, 1, 10)).length).toBe(0)
+  }, 20_000)
 })

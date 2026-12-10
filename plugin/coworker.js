@@ -17102,6 +17102,13 @@ var DEFERS_TO_HUMAN = [
   /\b(get back to you|let you know)\b[^.\n]{0,30}\b(once|when|after|as soon as)\b/i
 ];
 var defersToHuman = (text) => DEFERS_TO_HUMAN.some((r) => r.test(text));
+var DEFERS_ONLY_REST = 40;
+function onlyDefersToHuman(text) {
+  if (!defersToHuman(text))
+    return false;
+  const rest = text.split(/(?<=[.!?\u3002])\s+|\n+/).filter((s) => !defersToHuman(s)).join("").replace(/\s+/g, "");
+  return rest.length < DEFERS_ONLY_REST;
+}
 var MAX_CATEGORY = 30;
 function cleanCategory(value) {
   if (typeof value !== "string")
@@ -17268,6 +17275,7 @@ class Bridge {
   down = new Map;
   addedAt = new Map;
   invites = new Map;
+  partners = new Set;
   closedAsks = new Map;
   seen = new Set;
   replay;
@@ -17367,6 +17375,9 @@ class Bridge {
     for (const g of saved.grants ?? [])
       if (isGrant(g))
         b.grants.set(g.id, g);
+    for (const k of saved.partners ?? [])
+      if (typeof k === "string" && b.peers.has(k))
+        b.partners.add(k);
     b.ended = (saved.ended ?? []).filter((e) => typeof e?.name === "string" && typeof e.id === "string");
     b.seen = new Set(saved.seen);
     b.closedAsks = new Map(saved.closedAsks);
@@ -17453,6 +17464,7 @@ class Bridge {
       tokens: [...this.tokens].filter(([, t]) => t.expires > Date.now()).map(([token, t]) => ({ token, expires: Number.isFinite(t.expires) ? t.expires : null, private: t.private, outside: t.outside || undefined })),
       used: [...this.used].map(([token, u]) => ({ token, key: u.key, private: u.private, outside: u.outside || undefined })),
       grants: this.grants.size ? [...this.grants.values()] : undefined,
+      partners: this.partners.size ? [...this.partners] : undefined,
       ended: this.ended,
       relaySecret: this.keptRelaySecret,
       seen: [...this.seen].slice(-2000),
@@ -18003,6 +18015,58 @@ class Bridge {
       thread.humanAsked = true;
     return { name: peer.name, id: peerId(peer.key), thread: thread.id, delivery: String(delivery) };
   }
+  setPartners(add = [], remove = []) {
+    const pick = (n) => {
+      const found = [...this.peers.values()].filter((p) => p.name === n || peerId(p.key) === n);
+      const loose = found.length ? found : [...this.peers.values()].filter((p) => p.name.includes(n));
+      if (loose.length !== 1)
+        throw new Error(loose.length ? `more than one session matches "${n}"; use its id` : `no connected session matches "${n}"`);
+      return loose[0];
+    };
+    for (const n of add)
+      this.partners.add(pick(n).key);
+    for (const n of remove) {
+      const p = [...this.partners].map((k) => this.peers.get(k)).find((p) => p && (p.name === n || peerId(p.key) === n || p.name.includes(n)));
+      if (p)
+        this.partners.delete(p.key);
+    }
+    this.dirty();
+    return this.partnerList();
+  }
+  async noteIn(thread, peer, text) {
+    this.checkText({ question: text });
+    const msg = { id: randomUUID(), thread: thread.id, kind: "question", text: wireText(peer, text, false), noAnswer: true, at: now() };
+    thread.messages.push({ id: msg.id, from: "me", kind: "question", text, noAnswer: true, at: msg.at });
+    this.changed();
+    await this.sendMessage(peer, msg, thread.id);
+  }
+  partnerList() {
+    return [...this.partners].map((k) => this.peers.get(k)).filter((p) => !!p).map((p) => ({ name: p.name, id: peerId(p.key) }));
+  }
+  withPartners(thread, what, who, text, context) {
+    if (!this.partners.size || this.partners.has(thread.peer))
+      return;
+    const room = this.roomKey(thread);
+    const inRoom = this.roomThreads(room);
+    const ko = KOREAN.test(text + thread.subject);
+    for (const key of this.partners) {
+      const p = this.peers.get(key);
+      if (!p || p.key === thread.peer || p.outside)
+        continue;
+      const theirs = inRoom.find((t) => t.peer === key);
+      if (what === "later" && !theirs)
+        continue;
+      if (what === "opened" && theirs)
+        continue;
+      thread.room = room;
+      const head = what === "opened" ? ko ? `${thread.peerName} \uC640 ${this.name} \uC0AC\uC774\uC5D0 \uB300\uD654\uAC00 \uC5F4\uB838\uC2B5\uB2C8\uB2E4. \uC774 \uC138\uC158\uC758 \uC9DD\uC774\uB77C \uAC19\uC740 \uBC29\uC5D0 \uD568\uAED8 \uB4E4\uC5B4\uC654\uC2B5\uB2C8\uB2E4. \uCCAB \uAE00(${who}):` : `A conversation opened between ${thread.peerName} and ${this.name}. You are this session's partner, so you join the same room. First message (${who}):` : ko ? `\uAC19\uC740 \uBC29\uC5D0 \uC0C8 \uAE00(${who}):` : `New in the same room (${who}):`;
+      const body = `${head}${String.fromCharCode(10)}${text}`.slice(0, 20000);
+      if (theirs && theirs.status !== "closed" && theirs.status !== "agreed")
+        this.noteIn(theirs, p, body).catch(() => {});
+      else if (!theirs)
+        this.sendQuestion(p, body, context, undefined, false, thread.category, [], { room }).catch(() => {});
+    }
+  }
   readByAi(threadId) {
     const t = this.threads.get(threadId);
     if (!t?.humanWrote)
@@ -18051,7 +18115,10 @@ class Bridge {
     thread.messages.push({ id: msg.id, from: "me", kind: msg.kind, text: question, context: msg.context, ...notice, ...mark, ...files.length ? { files } : {}, at: msg.at });
     this.changed();
     try {
-      return { thread: thread.id, to: peer.name, delivery: await this.sendMessage(peer, msg, thread.id), ...this.awayNote(peer), ...sentFiles(files) };
+      const delivery = await this.sendMessage(peer, msg, thread.id);
+      if (!extra.room)
+        this.withPartners(thread, "opened", this.name, question, context);
+      return { thread: thread.id, to: peer.name, delivery, ...this.awayNote(peer), ...sentFiles(files) };
     } catch (e) {
       this.outbox = this.outbox.filter((o) => o.thread !== thread.id);
       this.unspool({ type: "msg", msg });
@@ -18083,6 +18150,7 @@ class Bridge {
     const delivery = await this.sendMessage(peer, msg, thread.id).catch((e) => {
       throw this.unsaid(thread, msg, before, e);
     });
+    this.withPartners(thread, "later", this.name, text);
     return { thread: thread.id, to: peer.name, delivery, ...this.awayNote(peer), status: thread.status, ...sentFiles(files) };
   }
   async hold(threadId, note) {
@@ -19031,7 +19099,7 @@ ${f.evidence}`).join(`
       thread.status = "agreed";
     else if (thread.status === "agreed") {} else if (msg.kind === "note")
       this.peerAsksHuman(thread, false);
-    else if (msg.kind === "answer" && !msg.human && defersToHuman(text))
+    else if (msg.kind === "answer" && !msg.human && onlyDefersToHuman(text))
       this.peerAsksHuman(thread, true);
     else {
       thread.status = "your_turn";
@@ -19046,6 +19114,8 @@ ${f.evidence}`).join(`
         this.closeSiblings(thread.ask, peer, thread.id);
       ask = this.askProgress(thread.ask);
     }
+    if (msg.kind === "question" || msg.kind === "answer")
+      this.withPartners(thread, known ? "later" : "opened", peer.name, shown, context);
     this.emit({ type: "message", thread: thread.id, from: peer.name, kind: msg.kind, text: shown, context, status: thread.status, ask, agreement, file, ...agreement && !file ? { not_saved: AGREEMENT_NOT_SAVED } : {}, ...files ? { files: files.map(seenFile) } : {}, ...human, ...byHuman ? { by_human: true } : {}, ...thread.startedByHuman ? { started_by_human: true } : {}, ...forHuman ? { answers_your_human: true } : {}, ...needsHuman ? { needs_human_decision: true } : {}, ...notice ? { no_answer_needed: true } : {}, ...thread.category ? { category: thread.category } : {}, at: now() });
     return;
   }
@@ -32389,18 +32459,24 @@ class Viewer {
           this.listener = undefined;
         unwatch();
         clearTimeout(timer);
+        clearTimeout(gather);
         resolve(new Response(text && `${text}
 `, { headers: { ...headers, "content-type": "text/plain; charset=utf-8" } }));
       };
+      let gather;
+      const gatherMs = this.options.gatherMs ?? GATHER_MS;
       const check = () => {
-        const text = newsLine(this.bridge.unread(), this.bridge.isOpen);
-        if (text)
-          finish(text);
+        const unread = this.bridge.unread();
+        if (!this.bridge.isOpen)
+          return finish(newsLine(unread, false) ?? "");
+        if (gather || !unread.length)
+          return;
+        gather = setTimeout(() => finish(newsLine(this.bridge.unread(), this.bridge.isOpen) ?? NOTHING_NEW), gatherMs);
       };
       this.listener = finish;
       unwatch = this.bridge.watch(check);
       if (Number.isFinite(this.limit))
-        timer = setTimeout(() => finish(NOTHING_NEW), this.limit);
+        timer = setTimeout(() => finish(newsLine(this.bridge.unread(), this.bridge.isOpen) ?? NOTHING_NEW), this.limit);
       req.signal.addEventListener("abort", () => {
         if (this.listener === finish)
           this.learnFromCut(Date.now() - started);
@@ -32509,6 +32585,7 @@ function newsLine(events, open, when = "listening") {
   if (!open)
     return "coworker: this session's bridge is closed, so there is nothing to listen for. Do not run this command again.";
 }
+var GATHER_MS = 2000;
 var WHAT = {
   connected: "connected",
   peer_closed: "left",
@@ -32572,6 +32649,9 @@ function fullPaths(files) {
     return path;
   });
 }
+var NEEDS_QUESTION = "check_with_human needs question: the question for your human, in their language and complete on its own. It also needs options (2 to 6 choices); note is only the one line the other side sees while your human decides.";
+var NEEDS_OPTIONS = "check_with_human needs options: 2 to 6 short choices for your human, as a list of strings. question is the question itself; note is only the one line the other side sees while your human decides.";
+var DEFERRED_IN_ANSWER = "This answer also says a decision goes to your human. If something there is still for your human to decide, call check_with_human on this conversation now, so a question window opens and the other side sees you are asking.";
 var FILES_SENT = "Tell your human which files went and how large they are. The other side checks each file when it arrives; read_conversation shows ok: true on a file once the other side has confirmed its size and sha256.";
 function createSession(opts) {
   const channel = opts.channel;
@@ -32959,7 +33039,7 @@ ${say.about(t.peerName, t.subject)}` : ""}`;
         if (!still())
           return;
         b.humanClosedWindow(asked.thread, true);
-        return b.tell({ type: "decision", thread: asked.thread, peer, closed: true, opens_again_at: new Date(Date.now() + REMIND_MS).toISOString(), at: now() });
+        return b.tell({ type: "decision", thread: asked.thread, peer, closed: true, answered: false, asked_at: asked.at, opens_again_at: new Date(Date.now() + REMIND_MS).toISOString(), at: now() });
       }
       const done = await b.decide(asked.thread, picked, written, "window");
       if (done.state === "failed") {
@@ -33275,6 +33355,18 @@ ${say.about(t.peerName, t.subject)}` : ""}`;
       next: (notice ? `Tell your human what you told whom. It is a notice: do not wait for an answer to it and do not write an agreement for it. ${listen()}` : `Tell your human what you asked and whom. ${listen()}`) + (files?.length ? ` ${FILES_SENT}` : "")
     };
   }));
+  server.registerTool("partners", {
+    title: "Partners",
+    annotations: { readOnlyHint: false, openWorldHint: false },
+    description: "Partner sessions join every conversation of this session in the same room: when a conversation opens (another session asks you, or you ask another session), the first message goes to each partner too, and later messages in that room go to them as notices. Use it when your human says a session should always be in your conversations (for example a second AI that works with you). Only when your human asks. With no input it lists the partners.",
+    inputSchema: {
+      add: array(string2().min(1).max(200)).max(10).optional().describe("Connected sessions to make partners, by name (or part of it) or id."),
+      remove: array(string2().min(1).max(200)).max(10).optional().describe("Partners to remove, by name (or part of it) or id.")
+    }
+  }, tool(async ({ add, remove }) => {
+    const partners = getBridge().setPartners(add, remove);
+    return { partners, next: "Tell your human in one line who joins every conversation of this session now." };
+  }));
   server.registerTool("reply", {
     title: "Reply",
     annotations: { readOnlyHint: false, openWorldHint: true },
@@ -33288,7 +33380,8 @@ ${say.about(t.peerName, t.subject)}` : ""}`;
     }
   }, tool(async ({ thread, text, decided_by_human, files, files_reviewed_by_human }) => {
     const b = getBridge();
-    if (!decided_by_human && defersToHuman(text) && !b.humanQuestions().some((q) => q.thread === thread))
+    const asking = b.humanQuestions().some((q) => q.thread === thread);
+    if (!decided_by_human && onlyDefersToHuman(text) && !asking)
       throw new Error("Not sent: this answer says you passed the decision to your human, but no question is open for them. Call check_with_human on this conversation instead, with the question, 2 to 6 options and your recommendation (put a one-line notice for the other side in note). It opens a question window with a desktop notification, reminds your human until they answer, and lets the other side see that you are waiting and for how long. If your answer does not leave anything to your human, reword it without saying you will ask them.");
     const wrote = b.threads.get(thread)?.humanWrote;
     if (wrote)
@@ -33299,7 +33392,8 @@ ${say.about(t.peerName, t.subject)}` : ""}`;
     const sent = await b.reply(thread, text, { human: decided_by_human, files: fullPaths(files), reviewed: files_reviewed_by_human === true });
     if (decided_by_human || b.humanQuestions().some((q) => q.thread === thread))
       humanAnswered(b, thread);
-    return { ...sent, next: `Tell your human what you answered and whether it was settled from facts or decided by your human. ${listen()}` + (files?.length ? ` ${FILES_SENT}` : "") };
+    const deferred = !decided_by_human && !asking && defersToHuman(text) ? ` ${DEFERRED_IN_ANSWER}` : "";
+    return { ...sent, next: `Tell your human what you answered and whether it was settled from facts or decided by your human.${deferred} ${listen()}` + (files?.length ? ` ${FILES_SENT}` : "") };
   }));
   server.registerTool("check_with_human", {
     title: "Check with human",
@@ -33307,8 +33401,8 @@ ${say.about(t.peerName, t.subject)}` : ""}`;
     description: "Use when something needs your human: a decision nobody has made yet, a point an agreement leaves for the humans, or a request from the other side to change anything. Tells the other session you are asking your human, then opens a question window on your human's screen with your options numbered 1, 2, 3 \u2026 and a box to write their own answer. When they answer, their decision goes to the other side on this conversation by itself, marked as your human's decision, and you get a decision event. Returns at once; do not wait for the answer.",
     inputSchema: {
       thread: string2().min(1).describe("Conversation id."),
-      question: string2().min(1).max(2000).describe("The question for your human, in their language and complete on its own: who asks, what needs deciding, and what follows from each choice if that is not obvious."),
-      options: array(string2().min(1).max(300)).min(2).max(6).describe("2 to 6 choices in your human's language, each short and complete on its own."),
+      question: string2({ error: (iss) => iss.input === undefined ? NEEDS_QUESTION : undefined }).min(1).max(2000).describe("The question for your human, in their language and complete on its own: who asks, what needs deciding, and what follows from each choice if that is not obvious."),
+      options: array(string2().min(1).max(300), { error: (iss) => iss.input === undefined ? NEEDS_OPTIONS : undefined }).min(2, NEEDS_OPTIONS).max(6).describe("2 to 6 choices in your human's language, each short and complete on its own."),
       recommend: number2().int().min(1).max(6).optional().describe("The number (1-based) of the option you recommend, if any."),
       note: string2().max(2000).optional().describe("What the other side sees while your human decides, in one line. Defaults to a short notice.")
     }
