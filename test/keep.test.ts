@@ -120,23 +120,33 @@ const alive = (pid: number | undefined) => {
   }
 }
 
-async function until<T>(look: () => T | undefined | false | Promise<T | undefined | false>, ms = 20_000): Promise<T> {
-  const end = Date.now() + ms
+// what 은 무엇을 기다렸는지다. 시간을 넘기면 오류에 함께 적는다(2026-12-11: 「did not happen in time」만으로는 어느 기다림인지 몰랐다).
+async function until<T>(look: () => T | undefined | false | Promise<T | undefined | false>, ms = 20_000, what = String(look).replace(/\s+/g, ' ').slice(0, 160)): Promise<T> {
+  const start = Date.now()
+  const end = start + ms
   for (;;) {
     const found = await look()
     if (found) return found
-    if (Date.now() > end) throw new Error('did not happen in time')
+    if (Date.now() > end) throw new Error(`did not happen in time (${Date.now() - start} ms): ${what}`)
     await Bun.sleep(50)
   }
 }
 
 // AI가 읽어 간 소식은 0.1초 뒤에 저장한 상태에서도 빠진다(bridge.ts 의 dirty). 그 전에 세션이 죽으면, 다시 켠 세션이 같은 소식을 한 번 더 받는다.
 // 소식을 잃는 것보다 한 번 더 받는 쪽으로 둔 것이다. 시험은 읽은 것이 저장된 뒤에 세션을 끝낸다. 그래야 다시 켠 뒤에 받는 소식이 늘 같다.
-const settled = (path: string) =>
-  until(() => {
-    const saved = readSaved(path)
-    return !!saved && !saved.events?.length
-  })
+// 기다리는 동안 inbox 로 남은 소식을 계속 읽어 간다. wait_for_message 는 첫 소식에서 돌아오므로, 그 뒤에 온 소식(느린 Windows 러너에서
+// 연결 직후 늦게 닿는 소식)은 아무도 읽지 않아 저장한 상태에 영영 남았다. 그래서 2026-12-10 v0.20.0 릴리스 CI 의 windows-latest 에서
+// 이 기다림이 20초를 넘겼다.
+const settled = (path: string, call: Tool) =>
+  until(
+    async () => {
+      await call('inbox')
+      const saved = readSaved(path)
+      return !!saved && !saved.events?.length
+    },
+    20_000,
+    `no unread event left in the saved state ${path}`,
+  )
 
 // Claude Code 세션 A(지킴이를 켬)와 Codex 세션 B를 잇는다. A의 다리가 이 시험에서 지켜볼 다리다.
 // enter 는 A가 뜬 뒤, 다리를 열기 전에(지킴이가 뜨기 전에) 부른다.
@@ -165,7 +175,7 @@ async function pairUp(tag: string, extra: Record<string, string> = {}, cwd?: str
   await b.call('connect', { code: opened.code })
   await a.call('wait_for_message', { timeout_sec: 5 })
   const path = savedPath(home, id)
-  await settled(path)
+  await settled(path, a.call)
   const saved = readSaved(path)!
   const logFile = join(home, 'logs', `${routeId(saved.publicKey)}.log`)
   const log = (): Row[] => {
@@ -177,14 +187,18 @@ async function pairUp(tag: string, extra: Record<string, string> = {}, cwd?: str
     for (const r of rows) if (r.event.startsWith('keeper_') && r.keeper) keepers.add(r.keeper)
     return rows
   }
-  const row = (event: string, nth = 0) => until(() => log().filter(r => r.event === event)[nth])
+  const row = (event: string, nth = 0) => until(() => log().filter(r => r.event === event)[nth], 20_000, `log row ${event} #${nth}`)
   // B가 받은 소식을 모은다. 찾는 것이 올 때까지 기다린다.
   const heard: any[] = []
   const hears = (ok: (e: any) => boolean) =>
-    until(async () => {
-      heard.push(...(await b.call('inbox')).events)
-      return heard.find(ok)
-    })
+    until(
+      async () => {
+        heard.push(...(await b.call('inbox')).events)
+        return heard.find(ok)
+      },
+      20_000,
+      `B hears ${String(ok)}`,
+    )
   return { home, env, id, path, a, b, opened, saved, log, row, heard, hears, notifyLog }
 }
 
@@ -581,7 +595,7 @@ function keeperLog(home: string, id: string) {
     for (const r of rows) if (r.event.startsWith('keeper_') && r.keeper) keepers.add(r.keeper)
     return rows
   }
-  return { saved, log, row: (event: string, nth = 0) => until(() => log().filter(r => r.event === event)[nth]) }
+  return { saved, log, row: (event: string, nth = 0) => until(() => log().filter(r => r.event === event)[nth], 20_000, `log row ${event} #${nth}`) }
 }
 
 // Codex 에는 세션 ID가 없다. 다시 켠 세션의 AI가 open_bridge resume 으로 지킴이에게서 넘겨받는다.
@@ -595,7 +609,7 @@ test('a Codex session that ends keeps its bridge too, and the session started ag
   const opened = await codex.call('open_bridge', {})
   await claude.call('connect', { code: opened.code })
   await codex.call('wait_for_message', { timeout_sec: 5 })
-  await settled(savedPath(home, opened.session_id))
+  await settled(savedPath(home, opened.session_id), codex.call)
   const k = keeperLog(home, opened.session_id)
   const waiting = await k.row('keeper_waiting')
 
