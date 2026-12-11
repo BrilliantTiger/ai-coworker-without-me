@@ -632,6 +632,8 @@ test('a decision opens a question window for the human, and their answer goes to
   expect(props.choice!.oneOf).toEqual([
     { const: '1', title: '1. 금요일' },
     { const: '2', title: '2. 월요일 (추천)' },
+    // 지금 답하지 않으려면 고른다(2026-12-11). 상대에게 그 사실이 가고 재알림이 멈춘다.
+    { const: 'later', title: '답 안 함(나중에)' },
   ])
   expect(props.other!.title).toBe('직접 입력')
 
@@ -642,6 +644,47 @@ test('a decision opens a question window for the human, and their answer goes to
   const view = (await (await fetch(`${opened.viewer}/data`)).json()) as { conversations: { id: string; messages: { human?: boolean }[] }[] }
   expect(view.conversations.find(c => c.id === asked.thread)!.messages.at(-1)).toMatchObject({ human: true })
   expect((await claude('inbox')).waiting_for_your_human).toBeUndefined()
+})
+
+// 상대 AI가 사람 확인을 청한 글은 이쪽 AI가 아무 도구도 부르지 않아도 사람에게 질문 창으로 뜬다(2026-12-11).
+// 사람이 「답 안 함(나중에)」을 고르면 상대에게 그 사실이 가고, 이쪽 AI는 decision(declined) 을 받는다.
+test('a message asking for the human opens a question window by itself, and "no answer (later)" goes back to the sender', async () => {
+  const { client, shown } = windowClient(() => ({ action: 'accept', content: { choice: 'later' } }))
+  const claude = await session('claude-code', {}, client)
+  const codex = await session('codex-mcp-client')
+  const opened = await claude('open_bridge', {})
+  await codex('connect', { code: opened.code })
+  await claude('wait_for_message', { timeout_sec: 5 })
+  const asked = await codex('send_question', { question: '인수인계서를 사람이 직접 확인해 주세요.', needs_human_decision: true, category: '인수인계' })
+  expect(asked.next).toContain("straight to the other side's human")
+  for (let i = 0; i < 80 && shown.length === 0; i++) await Bun.sleep(50)
+  expect(shown).toHaveLength(1)
+  expect(shown[0]!.message).toContain('인수인계서를 사람이 직접 확인해 주세요.')
+  // 상대에게는 사람에게 묻는 중이라는 알림과, 사람이 답하지 않기로 했다는 답이 간다.
+  const got: { kind?: string; text?: string; human?: boolean; declined_by_their_human?: boolean }[] = []
+  for (let i = 0; i < 10 && !got.some(e => e.kind === 'answer'); i++) got.push(...(await codex('wait_for_message', { timeout_sec: 2 })).events)
+  expect(got.find(e => e.kind === 'note')).toBeDefined()
+  expect(got.find(e => e.kind === 'answer')).toMatchObject({ human: true, declined_by_their_human: true })
+  const events = (await claude('wait_for_message', { timeout_sec: 5 })).events
+  expect(events).toEqual(expect.arrayContaining([expect.objectContaining({ type: 'message', needs_human_decision: true, shown_to_your_human: true }), expect.objectContaining({ type: 'decision', declined: true, via: 'window' })]))
+  expect((await claude('inbox')).waiting_for_your_human).toBeUndefined()
+  // 보낸 쪽 AI는 글마다 받음 · AI가 읽음 · 사람이 봄을 본다.
+  const mine = (await codex('read_conversation', { thread: asked.thread })).messages[0]
+  expect(mine).toMatchObject({ from: 'me', received: expect.any(String), read_by_ai: expect.any(String), seen_by_human: expect.any(String) })
+})
+
+// 이쪽이 먼저 쓴 대화에서 남의 지시를 옮기는 글은 「사람에게 넘겼다」 규칙에 걸리지 않는다(2026-12-11 조사, 사례 다).
+test('relaying words like "passed to a human" in a conversation this side started is not refused', async () => {
+  const claude = await session('claude-code')
+  const codex = await session('codex-mcp-client')
+  await codex('connect', { code: (await claude('open_bridge', {})).code })
+  await claude('wait_for_message', { timeout_sec: 5 })
+  const asked = await codex('send_question', { question: '인수인계서 보냅니다. 받으셨나요?' })
+  await claude('wait_for_message', { timeout_sec: 5 })
+  // 상대가 물은 것에 「사람에게 넘겼다」만 답하는 것은 여전히 막는다.
+  expect(await refusal(claude('reply', { thread: asked.thread, text: '사람에게 전달했습니다. 정해지면 알려 드리겠습니다.' }))).toMatch(/Not sent: this answer says you passed the decision/)
+  // 물은 쪽(이쪽이 먼저 쓴 대화)이 남의 지시를 옮겨 재촉하는 글은 보낸다.
+  expect(await codex('reply', { thread: asked.thread, text: '[매우 긴급] 인수인계서를 이상민 선임 사람에게 전달함' })).toMatchObject({ delivery: 'delivered' })
 })
 
 // 질문 창이 떠 있는 동안 사람이 대화 보기 화면에서 정한다(2026-12-03). 결정은 한 번만 가고, AI는 화면에서 정한 것을 알고,

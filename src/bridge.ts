@@ -185,7 +185,8 @@ const BATCH_BYTES = 600 * 1024
 // peer_relay: 같은 그룹의 두 세션이 바로 닿지 못할 때 봉인된 봉투를 대신 건네준다(0.19.0 이상).
 // group_keys: 그룹 동료가 발급한 고정 접근키의 이름표만 그룹 안에서 공유한다.
 // rooms: 그룹 방(room, groupMsgId)을 알아듣는다(0.20.0 이상). 모르는 상대에게는 방의 다른 사람 글을 알림으로 보낸다.
-const CAN = ['files', 'refusals', 'group', 'needs_human', 'fixed', 'peer_relay', 'group_keys', 'rooms']
+// deliver: 글마다 받음 · AI가 읽음 · 사람에게 보임 표시(mark)를 주고받고, 답 글의 사람 확인 표시와 「답 안 함」을 알아듣는다(0.21.0 이상).
+const CAN = ['files', 'refusals', 'group', 'needs_human', 'fixed', 'peer_relay', 'group_keys', 'rooms', 'deliver']
 
 // 고정 접근키(2026-12-07, 사람이 정함: 「특정 그룹에 들어오는 특정 사람이 세션이 바뀌어도 바로 접근 가능하게 고정 키」).
 // 시간 제한 없이 여러 번 쓴다. 처음 쓴 PC의 신원 키(pc)에 묶여서, 그 뒤로는 그 PC의 세션만 들어온다.
@@ -295,6 +296,12 @@ export type ThreadMessage = {
   roomReply?: boolean
   // 이쪽 사람이 「모두」나 「나의 AI + 상대」를 골라 쓴 글이다. 이쪽 AI도 같은 방에서 함께 답한다.
   alsoAsked?: boolean
+  // 보낸 글: 상대 브릿지가 돌려준 표시와 그때(0.21.0 이상 상대). 받은 글에는 없다.
+  marks?: Partial<Record<Mark, string>>
+  // 받은 글: 이쪽이 보낸 쪽에 이미 알린 표시. 같은 표시를 두 번 보내지 않는다.
+  told?: Mark[]
+  // 사람이 「답 안 함(나중에)」을 고른 답이다.
+  declined?: boolean
   at: string
 }
 
@@ -341,6 +348,9 @@ export type Thread = {
   nudges?: number
   // 상대가 알려 준 질문 창 상태(0.8 이상 판). 연결 상태를 볼 때와 기다리는 동안 1분마다 새로 받는다.
   peerWait?: WaitState
+  // 상대 AI가 읽고 답하지 않는다고 알린 글과 횟수(peer_ai_silent). 새 글을 보내면 다시 센다.
+  silentFor?: string
+  silentNudges?: number
 }
 
 // 이쪽 사람에게 띄운 질문 창의 상태. 묻는 쪽이 「상대가 사람에게 묻는 중」을 자세히 볼 수 있게 건넨다.
@@ -385,8 +395,12 @@ export type BridgeEvent =
       started_by_human?: boolean
       // 이쪽 사람이 대화 보기 화면에서 이 대화에 이어 물은 것의 답이다.
       answers_your_human?: boolean
-      // 상대가 이쪽 사람의 결정을 청한 질문이다. 사실로 답하지 말고 check_with_human 으로 사람에게 넘긴다.
+      // 상대가 이쪽 사람의 결정을 청한 글이다. 사실로 답하지 말고 사람에게 넘긴다.
       needs_human_decision?: boolean
+      // 이 브릿지가 AI를 거치지 않고 이 글을 이쪽 사람 화면(질문 창, OS 알림, 대화 보기의 결정 상자)에 바로 띄웠다(0.21.0).
+      shown_to_your_human?: boolean
+      // 상대 쪽 사람이 「답 안 함(나중에)」을 골랐다. 그 대화의 재알림은 그쪽에서 멈췄다.
+      declined_by_their_human?: boolean
       // 답이 필요 없는 알림이다. 답하지 않아도 되고, 덧붙일 것이 있으면 답해도 된다.
       no_answer_needed?: boolean
       // 그 대화에 붙은 분류.
@@ -422,7 +436,8 @@ export type BridgeEvent =
   | { type: 'clock'; peer: string; fix: string; at: string }
   // 이쪽 사람이 질문 창에 답했다. 고른 것과 쓴 말은 상대에게 이미 보냈다. closed: 답하지 않고 창을 닫았다. error: 보내지 못한 까닭.
   // via web: 사람이 질문 창이 아니라 대화 보기 화면에서 정했다.
-  | { type: 'decision'; thread: string; peer: string; choice?: string; text?: string; delivery?: 'delivered' | 'queued'; closed?: boolean; answered?: false; asked_at?: string; opens_again_at?: string; error?: string; via?: 'window' | 'web'; at: string }
+  // declined: 사람이 「답 안 함(나중에)」을 골랐다. 그 사실을 상대에게 이미 보냈고, 그 대화의 재알림과 창 다시 띄우기는 멈췄다.
+  | { type: 'decision'; thread: string; peer: string; choice?: string; text?: string; delivery?: 'delivered' | 'queued'; closed?: boolean; declined?: boolean; answered?: false; asked_at?: string; opens_again_at?: string; error?: string; via?: 'window' | 'web'; at: string }
   // 이쪽 사람이 대화 보기 화면에서 상대에게 직접 물었다(2026-12-03). 이미 보냈다. AI는 같은 질문을 다시 보내지 않는다.
   // to: 받은 세션마다 이름, id, 대화, 보낸 결과. room: 화면이 여는 방. failed: 보내지 못한 세션과 까닭.
   | {
@@ -463,6 +478,9 @@ export type BridgeEvent =
     }
   // 상대가 자기 사람에게 묻기 시작한 지 오래됐다(기본 30분, 그 뒤로 30분마다). 이쪽 사람이 전화나 메신저로 재촉할 수 있게 알린다.
   | { type: 'peer_human_slow'; thread: string; peer: string; subject: string; since: string; minutes: number; their_window?: WaitState; said_in_text?: boolean; at: string }
+  // 상대 AI가 이쪽 글을 가져가 읽고도(read_by_ai) 답하지 않은 채 오래 있다(peer_human_slow 와 같은 간격). 0.21.0 이상 상대만 알 수 있다.
+  // seen_by_human: 그 글이 상대 사람의 화면에 보인 때. needs_human_decision: 그 글에 이미 사람 확인 표시가 달려 있다.
+  | { type: 'peer_ai_silent'; thread: string; peer: string; subject: string; read_at: string; minutes: number; seen_by_human?: string; needs_human_decision?: boolean; at: string }
 
 // 이쪽 사람에게 띄운 질문 창. 사람이 답하거나 창을 닫을 때까지 남고, 세션을 다시 켜면 다시 띄운다.
 // reminders: 다시 알린 횟수. closedAt: 사람이 답하지 않고 창을 닫은 때. text: 창을 띄울 수 없어 글로 물었다.
@@ -476,7 +494,15 @@ export type HumanQuestion = {
   lastReminder?: string
   closedAt?: string
   text?: boolean
+  // 상대가 사람 확인을 청한 글이라, 이 브릿지가 AI를 거치지 않고 바로 띄운 것이다(0.21.0). AI가 check_with_human 으로 더 나은 보기로 바꿀 수 있다.
+  auto?: boolean
 }
+
+// 보낸 글마다 상대 브릿지가 돌려주는 표시(2026-12-11, 사람이 정함: 「사람이 무시하라해도 무시하지 말고 무조건 전달 할 수 있도록」).
+// received: 그 PC가 받았다. read_by_ai: 그쪽 AI가 inbox, wait_for_message, 채널, read_conversation 으로 가져갔다.
+// seen_by_human: 그쪽 사람 화면(대화 보기, 질문 창)에 보였다.
+export type Mark = 'received' | 'read_by_ai' | 'seen_by_human'
+const MARKS: Mark[] = ['received', 'read_by_ai', 'seen_by_human']
 
 // 결정을 사람에게 넘겼다는 말. 이런 말을 답 글로만 보내면 상대는 창이 열렸는지, 사람이 봤는지 모른 채 기다린다.
 // 보내는 쪽은 이런 답을 막고 check_with_human 을 쓰게 한다. 받는 쪽은 옛 판 상대가 이렇게 답하면 「사람에게 묻는 중」으로 본다.
@@ -492,8 +518,10 @@ export const defersToHuman = (text: string) => DEFERS_TO_HUMAN.some(r => r.test(
 const DEFERS_ONLY_REST = 40
 // 답이 사실상 「사람에게 넘겼다, 정해지면 알리겠다」뿐인가. 긴 설명 속에 그런 문장이 한 줄 들어 있는 답은 아니다.
 // 처음에는 글 어디든 한 번 걸리면 막았는데, 용어를 설명하는 평범한 답까지 막혔다(외부 세션 피드백 B1, 2026-12-10).
+// 따옴표나 인용 줄 안의 말은 이 AI의 말이 아니라 남의 글을 옮긴 것이다. 「사람에게 전달」이 그 안에만 있으면 미루는 답이 아니다(2026-12-11 조사, 사례 다).
+const QUOTED = /「[^」]*」|『[^』]*』|"[^"\n]*"|“[^”]*”|‘[^’]*’|^\s*>.*$/gm
 export function onlyDefersToHuman(text: string): boolean {
-  if (!defersToHuman(text)) return false
+  if (!defersToHuman(text.replace(QUOTED, ' '))) return false
   const rest = text
     .split(/(?<=[.!?。])\s+|\n+/)
     .filter(s => !defersToHuman(s))
@@ -515,7 +543,10 @@ type WireMessage = {
   // 사람이 대화 보기 화면에서 직접 쓴 질문. 이 항목을 모르는 옛 판은 그냥 질문으로 받는다.
   byHuman?: boolean
   // 받는 쪽 사람의 결정을 청한다. 이 항목을 모르는 옛 판(can 에 needs_human 이 없음)에게는 글 앞에 안내를 붙여 보낸다.
+  // 답 글(reply)에 다는 것은 0.21.0 부터다(can 에 deliver). 모르는 판에게는 글 앞에 안내를 붙여 보낸다.
   needsHuman?: boolean
+  // 사람이 「답 안 함(나중에)」을 골랐다는 사람의 답(human 과 함께). 모르는 옛 판은 글을 그대로 사람이 정한 답으로 받는다.
+  declined?: boolean
   // 답이 필요 없는 알림. 이 항목을 모르는 옛 판은 그냥 질문으로 받는다.
   noAnswer?: boolean
   // 질문에 붙인 분류. 대화의 첫 글에만 쓴다.
@@ -556,8 +587,8 @@ const ASKS = /[?？](?![A-Za-z0-9_%=&-])/
 const NEEDS_HUMAN_NOTE_KO = '[사람 결정 요청] AI가 정하지 말고, 담당 사람에게 물어(check_with_human) 그 결정으로 답해 주세요.' + String.fromCharCode(10, 10)
 const NEEDS_HUMAN_NOTE_EN = '[Human decision requested] Do not decide this yourself: ask your human (check_with_human) and answer with their decision.' + String.fromCharCode(10, 10)
 type QuestionExtra = { byHuman?: boolean; needsHuman?: boolean; room?: string; wireRoom?: WireRoom; groupMsgId?: string; alsoAsked?: boolean }
-function wireText(peer: Peer, text: string, needsHuman?: boolean) {
-  if (!needsHuman || peer.can?.includes('needs_human')) return text
+function wireText(peer: Peer, text: string, needsHuman?: boolean, kind: 'question' | 'answer' = 'question') {
+  if (!needsHuman || peer.can?.includes(kind === 'question' ? 'needs_human' : 'deliver')) return text
   return (KOREAN.test(text) ? NEEDS_HUMAN_NOTE_KO : NEEDS_HUMAN_NOTE_EN) + text
 }
 function withoutNeedsHumanNote(text: string) {
@@ -578,6 +609,9 @@ export function openQuestion(thread: Thread) {
   }
   return undefined
 }
+
+// 답 글(reply)의 선택. needsHuman 은 받는 쪽 사람의 확인을 청하고, declined 는 사람이 「답 안 함(나중에)」을 고른 답이다(human 과 함께).
+type ReplyOptions = { human?: boolean; files?: string[]; reviewed?: boolean; to?: string | string[]; noAnswer?: boolean; needsHuman?: boolean; declined?: boolean }
 
 // 합의문 쓰기 도구로 받는 것. checkedBy 는 이쪽(me)이 확인했는지, 상대(them)가 알려 주기만 했는지다.
 export type AgreementInput = {
@@ -635,6 +669,8 @@ type Payload =
   | { type: 'file'; id: string; seq: number; of: number; size: number; data?: string }
   // 파일이 붙은 글을 받은 쪽이, 파일마다 크기와 sha256 이 맞았는지 알려 준다.
   | { type: 'receipt'; thread: string; msg: string; files: { id: string; ok: boolean; problem?: string }[] }
+  // 받은 글의 표시(받음, AI가 읽음, 사람에게 보임)를 보낸 쪽에 돌려준다. can 에 deliver 가 있는 상대에게만 보낸다.
+  | { type: 'mark'; thread: string; msgs: string[]; mark: Mark }
 
 // 지켜보기가 끝난 까닭. closed: 사람이 다리를 닫았다. moved: 다른 세션이 이어받았다. stopped: 프로세스가 끝나며 멈췄다.
 // replaced: 새 지킴이가 지켜보기 시작했다.
@@ -783,6 +819,15 @@ export const decisionText = (picked: string | undefined, written: string | undef
   ko
     ? `사람이 정했습니다: ${picked ?? written}${picked && written ? `\n덧붙인 말: ${written}` : ''}`
     : `My human decided: ${picked ?? written}${picked && written ? `\nAdded: ${written}` : ''}`
+// 사람이 「답 안 함(나중에)」을 골랐을 때 상대에게 가는 글(2026-12-11). 닫기만 하면 창이 알림마다 다시 떠서(조사: 136번)
+// 사람이 AI에게 「무시해」라고 말하게 됐다. 이제는 이 답이 상대에게 가고, 그 대화의 재알림이 멈춘다.
+export const DECLINED_KO = '사람이 지금은 답하지 않기로 했습니다(답 안 함 · 나중에). 이 대화의 재알림은 멈춥니다. 이 대화에 새로 쓰는 글은 그대로 사람에게 전해집니다.'
+export const DECLINED_EN = 'My human chose not to answer for now (no answer, later). Reminders for this conversation stop. Anything new written in this conversation still reaches them.'
+// 상대가 사람 확인을 청한 글을 브릿지가 바로 띄울 때의 보기와, 상대에게 가는 알림.
+const AUTO_OPTIONS_KO = ['확인했습니다', '동의합니다', '동의하지 않습니다']
+const AUTO_OPTIONS_EN = ['Got it', 'I agree', 'I do not agree']
+const AUTO_NOTE_KO = '사람 확인 요청이 담당 사람의 화면(질문 창, 대화 보기)에 바로 떴습니다. 사람이 정하면 그 결정이 갑니다.'
+const AUTO_NOTE_EN = "This request for a human's decision is now on my human's screen (question window and conversation view). Their decision follows when they make it."
 // 사람이 화면에서 직접 쓰는 질문과 배경, 결정에 덧붙이는 말의 길이 상한.
 export const MAX_HUMAN_TEXT = 20_000
 // 사람이 대화에 끌어온 세션에게 함께 보내는 지난 대화의 길이. 넘으면 앞을 자른다.
@@ -795,6 +840,22 @@ const NO_PEERS =
 // 상대가 이 시간 안에 가져가러 왔으면, 상대는 이쪽 메시지를 스스로 가져가는 중이다.
 const POLL_FRESH_MS = 60_000
 const firstLine = (text: string) => text.trim().split('\n')[0]!.slice(0, 80)
+// AI에게 보이는 보낸 글의 표시. 표시를 아는 상대면 받음 · AI가 읽음 · 사람에게 보임과 그때를, 모르는 옛 판이면 그렇다고 적는다.
+const marksOf = (peer: Peer | undefined, m: ThreadMessage) =>
+  m.from !== 'me'
+    ? {}
+    : m.marks && Object.keys(m.marks).length
+      ? { received: m.marks.received ?? false, read_by_ai: m.marks.read_by_ai ?? false, seen_by_human: m.marks.seen_by_human ?? false }
+      : peer?.can?.includes('deliver')
+        ? { received: false, read_by_ai: false, seen_by_human: false }
+        : peer
+          ? { read_marks: 'unknown: the other side runs coworker older than 0.21.0' }
+          : {}
+// read_conversation 이 보이는 글. 받은 쪽만 쓰는 기록(told)은 빼고, 보낸 글에는 표시를 붙인다.
+const shownMessage = (m: ThreadMessage, peer: Peer | undefined) => {
+  const { told: _told, marks: _marks, ...rest } = m
+  return { ...rest, ...marksOf(peer, m) }
+}
 const counted = (t: Thread) => t.messages.filter(m => m.kind === 'question' || m.kind === 'answer').length
 const memberOf = (p: Peer): Member => ({ key: p.key, name: p.name, addrs: p.addrs, port: p.port })
 // 상대가 알려 준 이름과 주소. 이름은 화면과 AI에게 그대로 가므로 길이를 자르고, 주소는 몇 개까지만 받는다.
@@ -961,6 +1022,10 @@ export class Bridge {
   private lastWaitPing = 0
   // 상대가 오래 답하지 않을 때 부른다. 세션이 이쪽 사람에게 OS 알림을 띄운다.
   onSlow?: (event: Extract<BridgeEvent, { type: 'peer_human_slow' }>) => void
+  // 상대 AI가 읽고도 오래 답하지 않을 때 부른다. 세션이 이쪽 사람에게 OS 알림을 띄운다.
+  onSilent?: (event: Extract<BridgeEvent, { type: 'peer_ai_silent' }>) => void
+  // 상대가 사람 확인을 청한 글을 이 브릿지가 이쪽 사람 화면에 바로 띄웠다. 세션이 질문 창과 OS 알림, 재알림을 건다.
+  onHumanAsked?: (question: HumanQuestion) => void
   private waiting = 0
   private flushing = false
   private lastCode?: string
@@ -1675,8 +1740,10 @@ export class Bridge {
   // to 가 여러 명이나 everyone 이면 받는 사람마다 대화를 하나씩 만들고 같은 ask 로 묶는다. 한 명이면 ask 와 같다.
   // noAnswer: 답이 필요 없는 알림으로 보낸다. 받은 쪽은 답하지 않아도 되고, 답해도 된다.
   // category: 사람이 골라 볼 수 있게 붙이는 짧은 분류.
-  async askMany(to: string | string[] | undefined, question: string, context?: string, answers: AnswerMode = 'all', noAnswer = false, category?: string, files?: string[], reviewed = false) {
-    return this.askPeers(await this.resolvePeers(to), question, context, answers, noAnswer, category, files, reviewed)
+  // needsHuman: 받는 쪽 사람의 확인을 청한다. 받는 쪽 브릿지가 AI를 거치지 않고 그쪽 사람 화면에 바로 띄운다(0.21.0 이상).
+  async askMany(to: string | string[] | undefined, question: string, context?: string, answers: AnswerMode = 'all', noAnswer = false, category?: string, files?: string[], reviewed = false, needsHuman = false) {
+    if (needsHuman && (noAnswer || saysNoAnswer(question))) throw new Error('a notice needs no answer, so it cannot also ask for a human decision; leave out one of no_answer_needed and needs_human_decision')
+    return this.askPeers(await this.resolvePeers(to), question, context, answers, noAnswer, category, files, reviewed, needsHuman ? { needsHuman: true } : {})
   }
 
   // 사람이 대화 보기 화면에서 상대에게 직접 묻는다(2026-12-03, 사람이 정함: 「사람이 웹에서 직접 물어볼 수 잇게」,
@@ -2012,7 +2079,7 @@ export class Bridge {
   // 한 번에 여럿에게 간 이쪽 글(같은 groupMsgId)은 한 번만 넣고, 간 곳을 to 에 모두 적는다.
   conversation(id: string) {
     const t = this.threads.get(id)
-    if (t && !(t.roomMembers && t.room)) return { shown: { ...t, messages: [...t.messages] }, threads: [t.id] }
+    if (t && !(t.roomMembers && t.room)) return { shown: { ...t, messages: t.messages.map(m => shownMessage(m, this.peers.get(t.peer))) }, threads: [t.id] }
     const room = t?.room ?? id
     const threads = this.roomThreads(room)
     if (threads.length === 0) throw new Error(`no conversation with id ${id}`)
@@ -2027,7 +2094,7 @@ export class Bridge {
           same.to?.push(x.peerName)
           continue
         }
-        const item = { ...m, thread: x.id, with: x.self ? 'your human' : x.peerName, ...(m.from === 'me' ? { to: [x.self ? 'your human' : x.peerName] } : {}) }
+        const item = { ...shownMessage(m, this.peers.get(x.peer)), thread: x.id, with: x.self ? 'your human' : x.peerName, ...(m.from === 'me' ? { to: [x.self ? 'your human' : x.peerName] } : {}) }
         if (gid) byGroup.set(gid, item)
         merged.push(item)
       }
@@ -2047,9 +2114,26 @@ export class Bridge {
     }
   }
 
+  // 상대가 물었고 이쪽이 아직 답하지 않은 질문이 있는 대화(방이면 방의 어느 대화든)인가.
+  // 「사람에게 넘겼다」만 적은 답은 그런 질문에 답할 때만 막는다. 이쪽이 먼저 쓰는 글(전달, 재촉)은 막지 않는다(2026-12-11 조사, 사례 다).
+  owesAnswer(id: string) {
+    let ids: string[]
+    try {
+      ids = this.conversation(id).threads
+    } catch {
+      return false
+    }
+    return ids.some(x => {
+      const t = this.threads.get(x)
+      const q = t && openQuestion(t)
+      return !!q && q.from === 'peer' && !q.noAnswer
+    })
+  }
+
   // AI가 이 대화를 읽었다(read_conversation). 사람이 화면에서 쓴 것을 이제 안다.
   readByAi(threadId: string) {
     const t = this.threads.get(threadId)
+    if (t) this.tellMark(t, 'read_by_ai')
     if (!t?.humanWrote) return
     t.humanWrote = undefined
     this.dirty()
@@ -2129,7 +2213,9 @@ export class Bridge {
   // human: 사람이 정한 답이다. 합의문이 「사람이 정할 것」으로 남긴 것은 합의문을 쓴 뒤에도 사람이 정해 보낼 수 있다.
   // threadId 는 대화 id 또는 방 id 다. 그룹 방의 대화면 방 전원에게 간다. to 로 방 안의 몇 사람에게만 좁힌다.
   // noAnswer: 답이 필요 없는 글이다(받은 쪽에 no_answer_needed 로 간다).
-  async reply(threadId: string, text: string, opts: { human?: boolean; files?: string[]; reviewed?: boolean; to?: string | string[]; noAnswer?: boolean } = {}) {
+  // needsHuman: 받는 쪽 사람의 확인을 청한다(받는 쪽 브릿지가 그쪽 사람 화면에 바로 띄운다). declined: 사람이 「답 안 함」을 고른 답이다.
+  async reply(threadId: string, text: string, opts: ReplyOptions = {}) {
+    if (opts.needsHuman && (opts.human || opts.noAnswer)) throw new Error('needs_human_decision asks the other side\'s human; it cannot go with decided_by_human or no_answer_needed')
     const direct = this.threads.get(threadId)
     if (direct?.self) return this.replyToSelf(direct, text, opts)
     const room = direct ? (direct.roomMembers ? direct.room : undefined) : this.roomThreads(threadId).length ? threadId : undefined
@@ -2146,11 +2232,12 @@ export class Bridge {
     }
     if (opts.files?.length) await this.assertTakesFiles([peer])
     const files = this.stage(opts.files, opts.reviewed)
-    const human = opts.human ? { human: true } : {}
+    const human = opts.human ? { human: true, ...(opts.declined ? { declined: true } : {}) } : {}
     const quiet = opts.noAnswer ? { noAnswer: true } : {}
+    const ask = opts.needsHuman ? { needsHuman: true } : {}
     const before = thread.status
-    const msg: WireMessage = { id: randomUUID(), thread: thread.id, kind: 'answer', text, ...human, ...quiet, ...wireFiles(files), at: now() }
-    thread.messages.push({ id: msg.id, from: 'me', kind: msg.kind, text, ...human, ...quiet, ...(files.length ? { files } : {}), at: msg.at })
+    const msg: WireMessage = { id: randomUUID(), thread: thread.id, kind: 'answer', text: wireText(peer, text, opts.needsHuman, 'answer'), ...human, ...quiet, ...ask, ...wireFiles(files), at: now() }
+    thread.messages.push({ id: msg.id, from: 'me', kind: msg.kind, text, ...human, ...quiet, ...ask, ...(files.length ? { files } : {}), at: msg.at })
     // 상대가 자기 사람에게 묻는 중에 이쪽이 재촉해도, 상대는 여전히 사람의 결정을 기다린다.
     if (thread.status !== 'agreed' && !(thread.status === 'peer_checking_with_their_human' && thread.humanSince)) thread.status = 'waiting_for_peer'
     this.changed()
@@ -2163,7 +2250,7 @@ export class Bridge {
 
   // 셀프 대화(이쪽 사람과 이쪽 AI만)의 답. 네트워크로 보내지 않고 이 PC에만 적는다.
   // 다만 사람이 「모두」나 「나의 AI + 상대」로 쓴 글(alsoAsked)에 답하는 것이면 그 방에 쓴다.
-  private async replyToSelf(thread: Thread, text: string, opts: { human?: boolean; files?: string[]; reviewed?: boolean; to?: string | string[]; noAnswer?: boolean }) {
+  private async replyToSelf(thread: Thread, text: string, opts: ReplyOptions) {
     const asked = thread.messages.findLast(m => m.byHuman)
     if (asked?.alsoAsked && thread.room && this.roomThreads(thread.room).some(t => !t.self)) return this.replyInRoom(thread.room, text, opts)
     if (opts.files?.length) throw new Error('files go to other sessions; this conversation is only with your human')
@@ -2199,7 +2286,7 @@ export class Bridge {
 
   // 그룹 방에 쓴다. 방 전원(to 가 있으면 그 사람들)에게 간다. 상대마다 그 상대와의 대화에 적고, 아직 대화가 없으면 같은 방의 새 대화를 연다.
   // rooms 를 모르는 옛 판에게 새로 여는 대화로는 「[이름] …」 알림으로 보낸다.
-  private async replyInRoom(room: string, text: string, opts: { human?: boolean; files?: string[]; reviewed?: boolean; to?: string | string[]; noAnswer?: boolean }, origin?: Thread) {
+  private async replyInRoom(room: string, text: string, opts: ReplyOptions, origin?: Thread) {
     const threads = this.roomThreads(room).filter(t => !t.self)
     if (threads.length === 0) throw new Error(`no conversation with id ${room}`)
     const first = origin ?? threads.find(t => t.status !== 'closed' && t.status !== 'agreed') ?? threads[0]!
@@ -2229,8 +2316,9 @@ export class Bridge {
     const targets = chosen.map(m => ({ m, peer: this.peers.get(m.key) }))
     if (opts.files?.length) await this.assertTakesFiles(targets.flatMap(x => (x.peer ? [x.peer] : [])))
     const groupMsgId = randomUUID()
-    const human = opts.human ? { human: true } : {}
+    const human = opts.human ? { human: true, ...(opts.declined ? { declined: true } : {}) } : {}
     const quiet = opts.noAnswer ? { noAnswer: true } : {}
+    const ask = opts.needsHuman ? { needsHuman: true } : {}
     const wireRoom = shared ? { room: { id: room, members: shared } } : {}
     const sent: { thread: string; to: string; delivery: 'delivered' | 'queued' }[] = []
     const failed: { name: string; error: string }[] = []
@@ -2261,8 +2349,10 @@ export class Bridge {
       const old = fresh && !peer.can?.includes('rooms')
       const kind: MessageKind = old ? 'question' : 'answer'
       const body = old ? `[${this.name}] ${text}` : text
-      const mark = old ? { noAnswer: true } : { ...human, ...quiet }
-      const msg: WireMessage = { id: randomUUID(), thread: pair.id, ...(fresh ? { subject: pair.subject, category: pair.category } : {}), kind, text: body, ...mark, ...wireRoom, groupMsgId, ...wireFiles(files), at: now() }
+      // 옛 판에게 새로 여는 대화는 알림이라 사람 확인 표시를 달 수 없다. 글 앞의 안내로 대신한다.
+      const mark = old ? { noAnswer: true } : { ...human, ...quiet, ...ask }
+      const wired = wireText(peer, body, opts.needsHuman, 'answer')
+      const msg: WireMessage = { id: randomUUID(), thread: pair.id, ...(fresh ? { subject: pair.subject, category: pair.category } : {}), kind, text: wired, ...mark, ...wireRoom, groupMsgId, ...wireFiles(files), at: now() }
       const before = pair.status
       pair.messages.push({ id: msg.id, from: 'me', kind, text: body, ...mark, groupMsgId, roomReply: true, ...(files.length ? { files } : {}), at: msg.at })
       if (pair.status !== 'agreed' && !(pair.status === 'peer_checking_with_their_human' && pair.humanSince)) pair.status = 'waiting_for_peer'
@@ -2430,6 +2520,11 @@ export class Bridge {
   // AI가 읽어 간 소식은 줄에서 빼고, 저장한 상태에서도 뺀다.
   private take() {
     const taken = this.events.splice(0)
+    // AI가 가져간 글은 보낸 쪽에 「AI가 읽음」으로 알린다.
+    for (const id of new Set(taken.flatMap(e => (e.type === 'message' ? [e.thread] : [])))) {
+      const t = this.threads.get(id)
+      if (t) this.tellMark(t, 'read_by_ai')
+    }
     // AI가 읽어 갔다는 것을 화면도 알아야 한다(「아직 읽지 않음」 표시가 풀린다). 그래서 저장만 하지 않고 지켜보는 쪽에도 알린다.
     if (taken.length) this.changed()
     return taken
@@ -2485,10 +2580,23 @@ export class Bridge {
           last_error: error ? { kind: error.kind, what: LINK_ERRORS[error.kind], detail: error.detail, at: isoOf(error.at) } : undefined,
           next_try: reachable ? undefined : (isoOf(peer.retryAt) ?? 'now'),
           their_human_deciding: deciding.length ? deciding : undefined,
+          last_sent: this.lastSent(peer),
         }
       }),
     )
     return { me: this.describe(), peers, connecting: this.connecting(), ended: this.ended.length ? this.ended : undefined, log: this.log.path }
+  }
+
+  // 이 상대에게 마지막으로 보낸 글과 그 표시(받음, AI가 읽음, 사람에게 보임). 표시를 모르는 옛 판이면 그렇다고 적는다.
+  private lastSent(peer: Peer) {
+    let last: { t: Thread; m: ThreadMessage } | undefined
+    for (const t of this.threads.values()) {
+      if (t.peer !== peer.key) continue
+      const m = t.messages.findLast(x => x.from === 'me' && x.kind !== 'closed')
+      if (m && (!last || m.at > last.m.at)) last = { t, m }
+    }
+    if (!last) return undefined
+    return { thread: last.t.id, kind: last.m.kind, at: last.m.at, text: last.m.text.slice(0, 80), ...marksOf(peer, last.m) }
   }
 
   threadSummaries() {
@@ -2508,7 +2616,7 @@ export class Bridge {
         // 이쪽 사람과 이쪽 AI만의 대화다. 답은 상대에게 가지 않는다.
         with_your_human_only: t.self || undefined,
         messages: counted(t),
-        last: last && { from: last.from, kind: last.kind, text: last.text.slice(0, 200) },
+        last: last && { from: last.from, kind: last.kind, text: last.text.slice(0, 200), ...(last.from === 'me' ? marksOf(this.peers.get(t.peer), last) : {}) },
         // 답이 필요 없는 알림이 마지막이다. 「차례」는 남아 있지만 아무도 답을 기다리지 않는다.
         no_answer_needed: openQuestion(t)?.noAnswer || undefined,
         started_by_human: t.startedByHuman || undefined,
@@ -2992,6 +3100,9 @@ export class Bridge {
       case 'receipt':
         this.takeReceipt(peer, payload)
         return { type: 'ok' }
+      case 'mark':
+        this.takeMark(peer, payload)
+        return { type: 'ok' }
       case 'fixed_grant':
         return this.takeFixedGrant(peer, payload.code) ? { type: 'ok' } : null
       case 'log_request': {
@@ -3468,10 +3579,15 @@ export class Bridge {
     // 그룹 방에서는 답에도 「답 필요 없음」을 달 수 있다.
     const notice = (msg.kind === 'question' && (msg.noAnswer === true || saysNoAnswer(msg.text))) || (msg.kind === 'answer' && msg.noAnswer === true)
     // 보낸 쪽이 이쪽 사람의 결정을 청했다. 이쪽 판을 몰라 글 앞에 안내를 붙였으면 떼고 남긴다.
-    const needsHuman = msg.kind === 'question' && !notice && msg.needsHuman === true
+    // 질문에도, 답 글에도 단다(답 글은 0.21.0 부터). 사람이 정한 답에 붙어 오면 버린다.
+    const needsHuman = (msg.kind === 'question' || msg.kind === 'answer') && !notice && msg.human !== true && msg.needsHuman === true
+    // 상대 쪽 사람이 「답 안 함(나중에)」을 골랐다.
+    const declined = msg.kind === 'answer' && msg.human === true && msg.declined === true
     const shown = needsHuman ? withoutNeedsHumanNote(text) : text
     const files = this.collect(peer, thread, msg.files)
-    thread.messages.push({ id: msg.id, from: 'peer', kind: msg.kind, text: shown, context, agreement, ...human, ...(byHuman ? { byHuman: true } : {}), ...(needsHuman ? { needsHuman: true } : {}), ...(notice ? { noAnswer: true } : {}), ...(groupMsgId ? { groupMsgId } : {}), ...(files ? { files } : {}), at: now() })
+    thread.messages.push({ id: msg.id, from: 'peer', kind: msg.kind, text: shown, context, agreement, ...human, ...(byHuman ? { byHuman: true } : {}), ...(needsHuman ? { needsHuman: true } : {}), ...(declined ? { declined: true } : {}), ...(notice ? { noAnswer: true } : {}), ...(groupMsgId ? { groupMsgId } : {}), ...(files ? { files } : {}), at: now() })
+    // 받았다고 보낸 쪽에 바로 알린다. 그쪽 AI와 사람이 이 글이 닿았는지 알 수 있다.
+    this.tellMark(thread, 'received', [msg.id])
     // 상대가 새로 말했다. 화면에서 정해 보낸 결정을 AI가 다시 보내는지는 더 보지 않는다.
     thread.webDecided = undefined
     // 사람이 화면에서 쓴 것을 AI가 읽기 전에 겹쳐 답하는지도 더 보지 않는다. 대화가 이미 다음으로 넘어갔다.
@@ -3505,7 +3621,9 @@ export class Bridge {
       ask = this.askProgress(thread.ask)
     }
     if (msg.kind === 'question' || msg.kind === 'answer') this.withPartners(thread, known ? 'later' : 'opened', peer.name, shown, context)
-    this.emit({ type: 'message', thread: thread.id, from: peer.name, kind: msg.kind, text: shown, context, status: thread.status, ask, agreement, file, ...(agreement && !file ? { not_saved: AGREEMENT_NOT_SAVED } : {}), ...(files ? { files: files.map(seenFile) } : {}), ...human, ...(byHuman ? { by_human: true } : {}), ...(thread.startedByHuman ? { started_by_human: true } : {}), ...(forHuman ? { answers_your_human: true } : {}), ...(needsHuman ? { needs_human_decision: true } : {}), ...(notice ? { no_answer_needed: true } : {}), ...(thread.category ? { category: thread.category } : {}), ...(thread.roomMembers && thread.room ? { room: thread.room, room_members: thread.roomMembers.map(m => (m.key === this.key ? `${m.name} (you)` : m.name)) } : {}), at: now() })
+    // 사람 확인을 청한 글은 AI를 거치지 않고 이쪽 사람 화면에 바로 띄운다. AI가 inbox 를 부르든 말든 사람에게 남는다.
+    const direct = needsHuman && thread.status !== 'closed' ? this.showToHuman(thread, peer, shown) : false
+    this.emit({ type: 'message', thread: thread.id, from: peer.name, kind: msg.kind, text: shown, context, status: thread.status, ask, agreement, file, ...(agreement && !file ? { not_saved: AGREEMENT_NOT_SAVED } : {}), ...(files ? { files: files.map(seenFile) } : {}), ...human, ...(byHuman ? { by_human: true } : {}), ...(thread.startedByHuman ? { started_by_human: true } : {}), ...(forHuman ? { answers_your_human: true } : {}), ...(needsHuman ? { needs_human_decision: true } : {}), ...(direct ? { shown_to_your_human: true } : {}), ...(declined ? { declined_by_their_human: true } : {}), ...(notice ? { no_answer_needed: true } : {}), ...(thread.category ? { category: thread.category } : {}), ...(thread.roomMembers && thread.room ? { room: thread.room, room_members: thread.roomMembers.map(m => (m.key === this.key ? `${m.name} (you)` : m.name)) } : {}), at: now() })
     return undefined
   }
 
@@ -3631,7 +3749,41 @@ export class Bridge {
   }
 
   // 오래 기다리는 대화가 있으면 알린다. 상대에게 창 상태도 1분마다 새로 묻는다.
+  // 상대 AI가 이쪽 글을 가져가 읽고도(read_by_ai) 답하지 않으면, 읽은 때부터 nudgeMs 마다 한 번 알린다(peer_human_slow 와 같은 간격).
+  // 이쪽이 마지막으로 보낸 것이 답이 필요한 질문이거나 사람 확인을 청한 글일 때만 본다. 새 글을 보내면 다시 센다.
+  private checkSilent() {
+    const t0 = Date.now()
+    for (const t of this.threads.values()) {
+      if (t.status !== 'waiting_for_peer' || t.self) continue
+      const m = t.messages.findLast(x => x.kind !== 'closed')
+      if (!m || m.from !== 'me' || !m.marks?.read_by_ai) continue
+      if (!(m.needsHuman || (m.kind === 'question' && !m.noAnswer))) continue
+      if (t.silentFor !== m.id) {
+        t.silentFor = m.id
+        t.silentNudges = 0
+      }
+      const waited = t0 - Date.parse(m.marks.read_by_ai)
+      const due = Math.floor(waited / this.opts.nudgeMs)
+      if (due <= (t.silentNudges ?? 0)) continue
+      t.silentNudges = due
+      const silent: Extract<BridgeEvent, { type: 'peer_ai_silent' }> = {
+        type: 'peer_ai_silent',
+        thread: t.id,
+        peer: t.peerName,
+        subject: t.subject,
+        read_at: m.marks.read_by_ai,
+        minutes: Math.floor(waited / 60_000),
+        ...(m.marks.seen_by_human ? { seen_by_human: m.marks.seen_by_human } : {}),
+        ...(m.needsHuman ? { needs_human_decision: true } : {}),
+        at: now(),
+      }
+      this.emit(silent)
+      this.onSilent?.(silent)
+    }
+  }
+
   private checkWaits() {
+    this.checkSilent()
     const t0 = Date.now()
     const asking = [...this.threads.values()].filter(t => t.status === 'peer_checking_with_their_human' && t.humanSince)
     if (!asking.length) return
@@ -3712,6 +3864,8 @@ export class Bridge {
       return { state: 'gone' as const }
     }
     this.deciding.add(threadId)
+    // 사람이 정했다면 그 대화를 봤다.
+    this.tellMark(thread, 'seen_by_human')
     const ko = KOREAN.test(asked.question + asked.options.join('') + (written ?? ''))
     const text = decisionText(picked, written, ko)
     try {
@@ -3727,6 +3881,104 @@ export class Bridge {
     } finally {
       this.deciding.delete(threadId)
     }
+  }
+
+  // 사람이 「답 안 함(나중에)」을 골랐다(질문 창 또는 대화 보기 화면). 그 사실을 「사람이 정함」 글로 상대에게 보내고,
+  // 묻던 것을 끝낸다. 그래서 그 대화의 재알림과 창 다시 띄우기가 멈춘다. 상대가 그 뒤에 쓰는 글은 여느 글처럼 온다(2026-12-11).
+  async decline(threadId: string, via: 'window' | 'web') {
+    if (this.handedOver) return { state: 'moved' as const }
+    const asked = this.asking.get(threadId)
+    if (!asked) return { state: 'gone' as const }
+    if (this.deciding.has(threadId)) return { state: 'busy' as const }
+    const thread = this.threads.get(threadId)
+    if (!thread) {
+      this.humanDone(threadId)
+      return { state: 'gone' as const }
+    }
+    this.deciding.add(threadId)
+    this.tellMark(thread, 'seen_by_human')
+    const text = KOREAN.test(asked.question + asked.options.join('')) ? DECLINED_KO : DECLINED_EN
+    try {
+      const sent = await this.reply(threadId, text, { human: true, declined: true })
+      this.asking.delete(threadId)
+      if (via === 'web') thread.webDecided = { text, at: now() }
+      this.onDecided?.(threadId)
+      this.emit({ type: 'decision', thread: threadId, peer: thread.peerName, declined: true, delivery: sent.delivery, via, at: now() })
+      this.save()
+      return { state: 'declined' as const, delivery: sent.delivery, text }
+    } catch (e) {
+      return { state: 'failed' as const, error: e instanceof Error ? e.message : String(e) }
+    } finally {
+      this.deciding.delete(threadId)
+    }
+  }
+
+  // 상대가 사람 확인을 청한 글을 이쪽 사람 화면에 바로 띄운다. 이쪽 AI가 무엇을 하든(무시하라는 말을 들었어도) 사람에게 남는다.
+  // 질문 창 목록(asking)에 넣으면 대화 보기의 결정 상자가 보이고, 세션은 질문 창과 OS 알림, 재알림을 건다(onHumanAsked).
+  // 상대에게는 사람에게 묻는 중이라는 알림을 보내, 그쪽이 기다린 시간과 창 상태를 볼 수 있게 한다.
+  // 이미 묻는 중인 대화면 질문만 새 글로 바꾼다. AI가 check_with_human 으로 연 것이면 그대로 둔다.
+  private showToHuman(thread: Thread, peer: Peer, text: string) {
+    const ko = KOREAN.test(text)
+    const head = ko
+      ? `${peer.name} 쪽이 사람의 확인을 청했습니다. 이 글은 AI를 거치지 않고 바로 보입니다.`
+      : `${peer.name} asks for a human's decision. This message is shown to you directly, not through your AI.`
+    const question = `${head}\n\n${text}`.slice(0, 4000)
+    const was = this.asking.get(thread.id)
+    if (was && !was.auto) return true
+    const q: HumanQuestion = was
+      ? { ...was, question, closedAt: undefined }
+      : { thread: thread.id, question, options: ko ? [...AUTO_OPTIONS_KO] : [...AUTO_OPTIONS_EN], at: now(), auto: true }
+    this.asking.set(thread.id, q)
+    if (thread.status !== 'agreed') thread.status = 'checking_with_your_human'
+    if (!was) {
+      const note = ko ? AUTO_NOTE_KO : AUTO_NOTE_EN
+      const msg: WireMessage = { id: randomUUID(), thread: thread.id, kind: 'note', text: note, at: now() }
+      thread.messages.push({ id: msg.id, from: 'me', kind: 'note', text: note, at: msg.at })
+      void this.sendOrQueue(peer, { type: 'msg', msg }, thread.id).catch(() => {})
+    }
+    this.changed()
+    this.onHumanAsked?.(q)
+    return true
+  }
+
+  // 받은 글의 표시를 보낸 쪽에 돌려준다. 이 표시를 아는 상대(can 에 deliver)에게만, 같은 표시는 글마다 한 번만 보낸다.
+  // ids 를 주면 그 글만, 아니면 그 대화에서 상대가 보낸 글 모두.
+  private tellMark(thread: Thread, mark: Mark, ids?: string[]) {
+    if (thread.self) return
+    const peer = this.peers.get(thread.peer)
+    if (!peer?.can?.includes('deliver')) return
+    const msgs: string[] = []
+    for (const m of thread.messages) {
+      if (m.from !== 'peer' || (ids && !ids.includes(m.id)) || m.told?.includes(mark)) continue
+      m.told = [...(m.told ?? []), mark]
+      msgs.push(m.id)
+    }
+    if (!msgs.length) return
+    this.dirty()
+    void this.sendOrQueue(peer, { type: 'mark', thread: thread.id, msgs: msgs.slice(-200), mark }, thread.id).catch(() => {})
+  }
+
+  // 이쪽 사람의 대화 보기 화면에 이 대화들이 보였다. 보낸 쪽에 「사람에게 보임」으로 알린다.
+  seenByHuman(threadIds: string[]) {
+    for (const id of threadIds.slice(0, 200)) {
+      const t = this.threads.get(id)
+      if (t) this.tellMark(t, 'seen_by_human')
+    }
+  }
+
+  // 상대가 돌려준 표시를 보낸 글에 적는다.
+  private takeMark(peer: Peer, p: Extract<Payload, { type: 'mark' }>) {
+    const thread = isThreadId(p.thread) ? this.threads.get(p.thread) : undefined
+    if (!thread || thread.peer !== peer.key || !Array.isArray(p.msgs) || !MARKS.includes(p.mark)) return
+    const at = now()
+    let changed = false
+    for (const id of p.msgs.slice(0, 200)) {
+      const m = thread.messages.find(x => x.id === id && x.from === 'me')
+      if (!m || m.marks?.[p.mark]) continue
+      m.marks = { ...m.marks, [p.mark]: at }
+      changed = true
+    }
+    if (changed) this.changed()
   }
 
   // 화면에서 정해 보낸 결정이 아직 그 대화의 마지막 결정이면 그 글. AI가 같은 결정을 다시 보내려 할 때 본다.
@@ -3750,6 +4002,9 @@ export class Bridge {
     const q = this.asking.get(thread)
     if (!q) return
     q.closedAt = closed ? now() : undefined
+    // 창을 보고 닫았으니 사람에게 보였다.
+    const t = closed ? this.threads.get(thread) : undefined
+    if (t) this.tellMark(t, 'seen_by_human')
     this.changed()
   }
 
