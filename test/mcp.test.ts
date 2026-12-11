@@ -665,7 +665,9 @@ test('a message asking for the human opens a question window by itself, and "no 
   for (let i = 0; i < 10 && !got.some(e => e.kind === 'answer'); i++) got.push(...(await codex('wait_for_message', { timeout_sec: 2 })).events)
   expect(got.find(e => e.kind === 'note')).toBeDefined()
   expect(got.find(e => e.kind === 'answer')).toMatchObject({ human: true, declined_by_their_human: true })
-  const events = (await claude('wait_for_message', { timeout_sec: 5 })).events
+  // 받은 글 소식과 결정 소식은 한 번에 올 수도, 나뉘어 올 수도 있다(Windows 러너에서는 나뉘어 왔다).
+  const events: { type?: string }[] = []
+  for (let i = 0; i < 10 && !(events.some(e => e.type === 'message') && events.some(e => e.type === 'decision')); i++) events.push(...(await claude('wait_for_message', { timeout_sec: 2 })).events)
   expect(events).toEqual(expect.arrayContaining([expect.objectContaining({ type: 'message', needs_human_decision: true, shown_to_your_human: true }), expect.objectContaining({ type: 'decision', declined: true, via: 'window' })]))
   expect((await claude('inbox')).waiting_for_your_human).toBeUndefined()
   // 보낸 쪽 AI는 글마다 받음 · AI가 읽음 · 사람이 봄을 본다.
