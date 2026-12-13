@@ -55,12 +55,38 @@ test('Claude Code and Codex start the bundle with bun --no-install; the only com
   expect(claude.mcpServers.coworker.env.BUN_OPTIONS).toBeUndefined()
   const codex = json(join(pluginDir, '.codex-plugin', 'plugin.json'))
   expect(codex.mcpServers.coworker.args).toEqual(['--no-install', './coworker.js'])
-  // 세 매니페스트의 판 번호가 같아야 업데이트가 맞게 잡힌다.
+  // 다섯 매니페스트의 판 번호가 같아야 업데이트가 맞게 잡힌다.
   const version = json(join(root, 'package.json')).version
   expect(claude.version).toBe(version)
   expect(codex.version).toBe(version)
   expect(json(join(root, '.claude-plugin', 'marketplace.json')).plugins[0].source).toBe('./plugin')
   expect(json(join(root, '.agents', 'plugins', 'marketplace.json')).plugins[0].source.path).toBe('./plugin')
+})
+
+test('Antigravity plugin manifest, MCP config, assets, and rules are packaged cleanly alongside Claude Code and Codex', () => {
+  const version = json(join(root, 'package.json')).version
+  const manifestPath = join(pluginDir, '.antigravity-plugin', 'plugin.json')
+  expect(existsSync(manifestPath)).toBe(true)
+  const agy = json(manifestPath)
+  expect(agy.$schema).toBe('https://antigravity.google/schemas/v1/plugin.json')
+  expect(agy.name).toBe('coworker')
+  expect(agy.version).toBe(version)
+  expect(typeof agy.logo).toBe('string')
+  expect(existsSync(join(pluginDir, agy.logo))).toBe(true)
+
+  const mcpConfigPath = join(pluginDir, 'mcp_config.json')
+  expect(existsSync(mcpConfigPath)).toBe(true)
+  const mcpConfig = json(mcpConfigPath)
+  expect(mcpConfig.variables).toBeUndefined()
+  expect(mcpConfig.mcpServers.coworker).toEqual({
+    command: 'bun',
+    args: ['--no-install', '${PLUGIN_ROOT}/coworker.js'],
+  })
+  expect(mcpConfig.mcpServers.coworker.variables).toBeUndefined()
+  expect(mcpConfig.mcpServers.coworker.cwd).toBeUndefined()
+
+  expect(existsSync(join(pluginDir, 'rules', 'AGENTS.md'))).toBe(true)
+  expect(existsSync(join(pluginDir, 'hooks'))).toBe(false)
 })
 
 test('the band above the prompt is a Claude Code hooks module that Codex never reads and that only talks to this PC', () => {

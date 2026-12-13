@@ -46,7 +46,7 @@ jobs:
         run: |
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::${TAG} is not on main"; exit 1; }
           version="${TAG#v}"
-          for f in package.json plugin/.claude-plugin/plugin.json plugin/.codex-plugin/plugin.json directory/.claude-plugin/plugin.json; do
+          for f in package.json plugin/.claude-plugin/plugin.json plugin/.codex-plugin/plugin.json plugin/.antigravity-plugin/plugin.json directory/.claude-plugin/plugin.json; do
             got="$(bun -e "console.log(JSON.parse(require('fs').readFileSync('$f','utf8')).version)")"
             [ "$got" = "$version" ] || { echo "::error::$f has version $got, not $version"; exit 1; }
           done

@@ -228,10 +228,13 @@ export function createSession(opts: SessionOptions) {
     const name = server.server.getClientVersion()?.name ?? ''
     if (/claude/i.test(name)) return 'Claude Code'
     if (/codex/i.test(name)) return 'Codex'
+    if (/antigravity/i.test(name)) return 'Antigravity'
+    if (/gemini/i.test(name)) return 'Gemini CLI'
     return name || 'AI'
   }
 
   const isCodex = () => clientLabel() === 'Codex'
+  const isAntigravity = () => clientLabel() === 'Antigravity'
   // 이 세션이 어느 AI 도구이고 무슨 모델을 어떤 강도로 쓰는지 브릿지에 적는다. 상대에게 인사할 때 함께 간다.
   // 도구는 MCP 클라이언트 이름에서 알고, 모델과 강도는 AI가 아는 만큼 적는다(Claude Code 에서는 채팅창 위 띠가 모델을 대신 알려 준다).
   function introduce(b: Bridge, model?: string, effort?: string) {
@@ -241,7 +244,7 @@ export function createSession(opts: SessionOptions) {
   // 채널 없이 켠 Claude Code 는 백그라운드 명령으로 기다린다. 명령을 걸어 두고 차례를 끝내므로, 기다리는 동안에도 사람이 바로 말을 걸 수 있다.
   // 소식이 오면 명령이 끝나고 Claude Code 가 AI를 깨운다(2026-11-10). wait_for_message 는 2분 동안 차례를 붙잡고 있었다.
   // Codex 는 백그라운드 명령이 끝나도 AI를 깨우지 않아서 wait_for_message 로 기다린다.
-  const background = () => !channel && clientLabel() === 'Claude Code'
+  const background = () => !channel && (clientLabel() === 'Claude Code' || isAntigravity())
   const listenCommand = () => (background() ? viewerOf().listenCommand() : undefined)
   // 승인을 묻는 모드에서는 명령을 돌리기 전에 승인 창이 뜬다. 사람이 거절하면 차례가 끊기므로, 연결 코드처럼 사람에게 줄 것부터 쓰게 한다.
   const tellFirst = () => (background() && !viewer?.listening ? ' Write all of this to your human in your reply first, and only then start listening.' : '')
@@ -268,6 +271,10 @@ export function createSession(opts: SessionOptions) {
       return 'Keep listening: your background listen command is still running. Do not start another one and do not call wait_for_message; end your turn when you are done. When it ends, call inbox and do what it says.'
     const command = listenCommand()
     const ms = listenMs()
+    if (isAntigravity()) {
+      const ends = Number.isFinite(ms) ? `It ends by itself when something arrives, and after ${span(ms)} when nothing arrived.` : 'It ends by itself when something arrives.'
+      return `Keep listening in the background, so your human can keep talking to you: run \`${command}\` in the background (WaitMsBeforeAsync: 1000, IsDaemon: false, without NotificationTimeoutSeconds), then end your turn. Do not wait for it and do not call wait_for_message. ${ends} Every time it ends, call inbox, handle what it shows, and run the command in the background again. If you cannot run it, call wait_for_message instead.`
+    }
     // 끝을 두는 세션에서는 timeout 을 함께 주게 한다. 주지 않으면 Claude Code 가 30분에 끊는다.
     const how = Number.isFinite(ms) ? `run_in_background: true, timeout: ${listenTimeout(ms)}` : 'run_in_background: true'
     const ends = Number.isFinite(ms) ? `It ends by itself when something arrives, and after ${span(ms)} when nothing arrived.` : 'It ends by itself when something arrives.'
@@ -1457,7 +1464,8 @@ export function createSession(opts: SessionOptions) {
   let updateTold: string | undefined
   function startAutoUpdate() {
     if (!opts.autoUpdate) return
-    const app = clientLabel() === 'Claude Code' ? 'claude' : isCodex() ? 'codex' : undefined
+    const label = clientLabel()
+    const app = label === 'Claude Code' ? 'claude' : label === 'Codex' ? 'codex' : label === 'Antigravity' ? 'antigravity' : undefined
     if (!app) return
     const check = async () => {
       const done = await (opts.updater ?? selfUpdate)(app, version, home).catch(() => undefined)
@@ -1473,6 +1481,8 @@ export function createSession(opts: SessionOptions) {
     updateTold = ready
     if (opts.app)
       return `Also tell your human once: the coworker app downloaded ${ready} (it still runs ${version}). It restarts into the new version by itself when no session is connected to it. To switch now, your human runs: ${opts.app.restartCommand} . After that, call open_bridge with resume set to this session_id (${identity}) to bring the bridge back.`
+    if (isAntigravity())
+      return `Also tell your human once: coworker ${ready} is installed (this session still runs ${version}). To switch now, restart coworker via /mcp (or start a new session), then call open_bridge with resume set to this session_id (${identity}) to bring the bridge back.`
     return isCodex()
       ? `Also tell your human once: coworker ${installedUpdate} is installed (this session still runs ${version}). Restarting Codex uses it; after that, call open_bridge with resume set to this session_id (${identity}) to bring the bridge back.`
       : `Also tell your human once: coworker ${installedUpdate} is installed (this session still runs ${version}). Typing /reload-plugins, or restarting Claude Code, uses it; the bridge and its conversations come back by themselves.`

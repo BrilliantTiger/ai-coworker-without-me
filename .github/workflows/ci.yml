@@ -95,3 +95,14 @@ jobs:
           claude plugin validate .
       - name: Mod test of the card above the chat box
         run: bun scripts/mod-test.ts
+      - name: Install Antigravity CLI
+        run: curl -fsSL https://antigravity.google/cli/install.sh | bash
+      - name: Validate the Antigravity plugin
+        run: |
+          "$HOME/.local/bin/agy" plugin validate plugin
+          "$HOME/.local/bin/agy" plugin validate --json plugin | bun -e '
+            const r = JSON.parse(await Bun.stdin.text());
+            const ours = new Set([".antigravity-plugin/plugin.json", "mcp_config.json", "rules/AGENTS.md", "assets/icon.png"]);
+            const bad = (r.findings ?? []).filter(f => f.severity === "error" || (f.severity === "warning" && ours.has(f.file)));
+            if (bad.length) { console.error(bad); process.exit(1); }
+          '

@@ -250,7 +250,7 @@ export function pathInside(folder: string, name: string): string | undefined {
   return full
 }
 // 열쇠나 비밀번호를 담는 파일의 이름. 이런 파일은 보내지 않는다.
-const SECRET_FILE = /^(?:\.env(?:\..*)?|\.netrc|\.npmrc|\.pypirc|id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|.*\.(?:pem|key|p12|pfx|jks|keystore|kdbx))$/i
+const SECRET_FILE = /^(?:\.env(?:\..*)?|relay\.env|\.netrc|\.npmrc|\.pypirc|id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|.*\.(?:pem|key|p12|pfx|jks|keystore|kdbx))$/i
 // 받은 파일의 이름에서 폴더와 제어 글자를 뺀다. 숨김 파일이 되지 않게 앞의 점도 뺀다. 상대가 적어 보낸 이름은 믿지 않는다.
 export function safeFileName(name: unknown): string {
   const base = String(name ?? '').split(/[\\/]/).pop() ?? ''

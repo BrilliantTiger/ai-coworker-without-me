@@ -172,7 +172,7 @@ async function listen(port: number, fetch: (req: Request) => Promise<Response>) 
 // COWORKER_AUTO_UPDATE=off 면 끈다.
 function appUpdates(script: string) {
   if (/^(off|false|0|no)$/i.test(process.env.COWORKER_AUTO_UPDATE ?? '')) return false
-  return basename(script) === 'coworker.js' && !process.env.CLAUDE_PLUGIN_ROOT && !/[\\/]plugins[\\/]/.test(script)
+  return basename(script) === 'coworker.js' && !process.env.CLAUDE_PLUGIN_ROOT && !process.env.PLUGIN_ROOT && !/[\\/]plugins[\\/]/.test(script)
 }
 
 // 새 판으로 다시 켠다. Mac 로그인 항목(LaunchAgent)으로 켰으면 끝나기만 하면 launchd 가 다시 켠다.

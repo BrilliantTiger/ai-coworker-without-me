@@ -16410,8 +16410,9 @@ class StdioServerTransport {
 }
 
 // src/mcp.ts
+import { readFileSync as readFileSync7 } from "fs";
 import { homedir as homedir3 } from "os";
-import { basename as basename4, join as join9, resolve as resolve6 } from "path";
+import { basename as basename4, isAbsolute as isAbsolute3, join as join9, relative as relative2, resolve as resolve6 } from "path";
 
 // src/autostart.ts
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "fs";
@@ -17005,7 +17006,7 @@ function pathInside(folder, name) {
     return;
   return full;
 }
-var SECRET_FILE = /^(?:\.env(?:\..*)?|\.netrc|\.npmrc|\.pypirc|id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|.*\.(?:pem|key|p12|pfx|jks|keystore|kdbx))$/i;
+var SECRET_FILE = /^(?:\.env(?:\..*)?|relay\.env|\.netrc|\.npmrc|\.pypirc|id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|.*\.(?:pem|key|p12|pfx|jks|keystore|kdbx))$/i;
 function safeFileName(name) {
   const base = String(name ?? "").split(/[\\/]/).pop() ?? "";
   const clean = base.replace(/[\x00-\x1f\x7f<>:"|?*]/g, "_").replace(/^\.+/, "").trim().slice(0, 150).replace(/[. ]+$/, "");
@@ -30084,6 +30085,8 @@ import { closeSync as closeSync2, mkdirSync as mkdirSync7, openSync as openSync2
 import { join as join7 } from "path";
 var MARKETPLACE = "ai-coworker-without-me";
 var PLUGIN = `coworker@${MARKETPLACE}`;
+var ANTIGRAVITY_PLUGIN = "coworker";
+var ANTIGRAVITY_SOURCE = "https://github.com/BrilliantTiger/ai-coworker-without-me/tree/release/plugin";
 var LATEST_URL = "https://raw.githubusercontent.com/BrilliantTiger/ai-coworker-without-me/release/plugin/.claude-plugin/plugin.json";
 var STALE_LOCK_MS = 10 * 60000;
 var UPDATE_EVERY_MS = Number(process.env.COWORKER_UPDATE_EVERY_MS) || 6 * 60 * 60000;
@@ -30127,6 +30130,17 @@ async function installed(app, exec = run3) {
       const found = list.find((p) => p.id === PLUGIN);
       return found?.version ? { version: found.version, scope: found.scope } : undefined;
     }
+    if (app === "antigravity") {
+      const { code, out } = await exec([command("agy"), "plugin", "list", "--json"]);
+      if (code !== 0)
+        return;
+      const parsed = JSON.parse(out);
+      const list = Array.isArray(parsed) ? parsed : parsed?.plugins;
+      if (!Array.isArray(list))
+        return;
+      const found = list.find((p) => p?.name === ANTIGRAVITY_PLUGIN || p?.id === ANTIGRAVITY_PLUGIN);
+      return typeof found?.version === "string" && /^\d+\.\d+\.\d+$/.test(found.version) ? { version: found.version } : undefined;
+    }
     const { code, out } = await exec([command("codex"), "plugin", "list"]);
     if (code !== 0)
       return;
@@ -30151,6 +30165,8 @@ async function selfUpdate(app, current, home, exec = run3) {
       if (app === "claude") {
         await exec([command("claude"), "plugin", "marketplace", "update", MARKETPLACE]);
         await exec([command("claude"), "plugin", "update", PLUGIN, ...before?.scope ? ["--scope", before.scope] : [], "--json"]);
+      } else if (app === "antigravity") {
+        await exec([command("agy"), "plugin", "install", ANTIGRAVITY_SOURCE]);
       } else {
         await exec([command("codex"), "plugin", "marketplace", "upgrade", MARKETPLACE]);
         await exec([command("codex"), "plugin", "add", PLUGIN]);
@@ -33968,14 +33984,19 @@ ${text}` : "";
       return "Claude Code";
     if (/codex/i.test(name))
       return "Codex";
+    if (/antigravity/i.test(name))
+      return "Antigravity";
+    if (/gemini/i.test(name))
+      return "Gemini CLI";
     return name || "AI";
   }
   const isCodex = () => clientLabel() === "Codex";
+  const isAntigravity = () => clientLabel() === "Antigravity";
   function introduce(b, model, effort) {
     const app = clientLabel();
     b.setAbout({ ...app === "AI" ? {} : { app }, ...model ? { model } : {}, ...effort ? { effort } : {} });
   }
-  const background = () => !channel && clientLabel() === "Claude Code";
+  const background = () => !channel && (clientLabel() === "Claude Code" || isAntigravity());
   const listenCommand = () => background() ? viewerOf().listenCommand() : undefined;
   const tellFirst = () => background() && !viewer?.listening ? " Write all of this to your human in your reply first, and only then start listening." : "";
   let keptLimit;
@@ -33994,6 +34015,10 @@ ${text}` : "";
       return "Keep listening: your background listen command is still running. Do not start another one and do not call wait_for_message; end your turn when you are done. When it ends, call inbox and do what it says.";
     const command = listenCommand();
     const ms = listenMs();
+    if (isAntigravity()) {
+      const ends = Number.isFinite(ms) ? `It ends by itself when something arrives, and after ${span(ms)} when nothing arrived.` : "It ends by itself when something arrives.";
+      return `Keep listening in the background, so your human can keep talking to you: run \`${command}\` in the background (WaitMsBeforeAsync: 1000, IsDaemon: false, without NotificationTimeoutSeconds), then end your turn. Do not wait for it and do not call wait_for_message. ${ends} Every time it ends, call inbox, handle what it shows, and run the command in the background again. If you cannot run it, call wait_for_message instead.`;
+    }
     const how = Number.isFinite(ms) ? `run_in_background: true, timeout: ${listenTimeout(ms)}` : "run_in_background: true";
     const ends = Number.isFinite(ms) ? `It ends by itself when something arrives, and after ${span(ms)} when nothing arrived.` : "It ends by itself when something arrives.";
     return `Keep listening in the background, so your human can keep talking to you: run \`${command}\` with Bash in the background (${how}), then end your turn. Do not wait for it and do not call wait_for_message. ${ends} Every time it ends, Claude Code tells you: call inbox, handle what it shows, and run the command in the background again. Do this also when Claude Code says it stopped the command at a time limit, whatever timeout it had; that is not an error. If you cannot run it, call wait_for_message instead.`;
@@ -34857,7 +34882,8 @@ ${say.about(t.peerName, t.subject)}` : ""}`;
   function startAutoUpdate() {
     if (!opts.autoUpdate)
       return;
-    const app = clientLabel() === "Claude Code" ? "claude" : isCodex() ? "codex" : undefined;
+    const label = clientLabel();
+    const app = label === "Claude Code" ? "claude" : label === "Codex" ? "codex" : label === "Antigravity" ? "antigravity" : undefined;
     if (!app)
       return;
     const check = async () => {
@@ -34878,6 +34904,8 @@ ${say.about(t.peerName, t.subject)}` : ""}`;
     updateTold = ready;
     if (opts.app)
       return `Also tell your human once: the coworker app downloaded ${ready} (it still runs ${version2}). It restarts into the new version by itself when no session is connected to it. To switch now, your human runs: ${opts.app.restartCommand} . After that, call open_bridge with resume set to this session_id (${identity}) to bring the bridge back.`;
+    if (isAntigravity())
+      return `Also tell your human once: coworker ${ready} is installed (this session still runs ${version2}). To switch now, restart coworker via /mcp (or start a new session), then call open_bridge with resume set to this session_id (${identity}) to bring the bridge back.`;
     return isCodex() ? `Also tell your human once: coworker ${installedUpdate} is installed (this session still runs ${version2}). Restarting Codex uses it; after that, call open_bridge with resume set to this session_id (${identity}) to bring the bridge back.` : `Also tell your human once: coworker ${installedUpdate} is installed (this session still runs ${version2}). Typing /reload-plugins, or restarting Claude Code, uses it; the bridge and its conversations come back by themselves.`;
   };
   server.server.oninitialized = () => {
@@ -35052,7 +35080,7 @@ async function listen(port, fetch2) {
 function appUpdates(script) {
   if (/^(off|false|0|no)$/i.test(process.env.COWORKER_AUTO_UPDATE ?? ""))
     return false;
-  return basename3(script) === "coworker.js" && !process.env.CLAUDE_PLUGIN_ROOT && !/[\\/]plugins[\\/]/.test(script);
+  return basename3(script) === "coworker.js" && !process.env.CLAUDE_PLUGIN_ROOT && !process.env.PLUGIN_ROOT && !/[\\/]plugins[\\/]/.test(script);
 }
 function restartApp(script) {
   if (process.env.XPC_SERVICE_NAME === LABEL)
@@ -35116,21 +35144,60 @@ async function wake(home, input) {
 }
 
 // src/mcp.ts
-var home = process.env.COWORKER_HOME ?? join9(homedir3(), ".coworker");
-var command2 = process.argv[2];
-if (command2 === "serve")
-  await serve({ home });
-else if (command2 === "autostart")
-  process.exit(await autostart(process.argv[3], home));
-else if (command2 === "wake")
-  process.exit(await wake(home, await Bun.stdin.text()));
-else if (command2 === "keep")
-  process.exit(await keep(home, process.argv.slice(3)));
-else if (command2 === "version")
-  console.log(version2);
-else
-  await stdio();
-async function stdio() {
+var RELAY_ENV_KEYS = new Set([
+  "COWORKER_PORTS",
+  "COWORKER_RELAY",
+  "COWORKER_RELAY_KEY",
+  "COWORKER_RELAY_ONLY",
+  "COWORKER_VIEWER_ADDRESS",
+  "COWORKER_AUTO_UPDATE"
+]);
+function loadRelayEnv(home, env = process.env) {
+  let text;
+  try {
+    text = readFileSync7(join9(home, "relay.env"), "utf8");
+  } catch {
+    return;
+  }
+  for (const raw of text.split(/\r?\n/)) {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.startsWith("#"))
+      continue;
+    const line = trimmed.replace(/^export\s+/, "");
+    const eq = line.indexOf("=");
+    if (eq <= 0)
+      continue;
+    const key = line.slice(0, eq).trim();
+    if (!RELAY_ENV_KEYS.has(key))
+      continue;
+    let value = line.slice(eq + 1).trim();
+    if (value.length >= 2 && (value.startsWith('"') && value.endsWith('"') || value.startsWith("'") && value.endsWith("'"))) {
+      value = value.slice(1, -1);
+    }
+    if (!env[key] && value)
+      env[key] = value;
+  }
+}
+if (import.meta.main) {
+  const home = process.env.COWORKER_HOME ?? join9(homedir3(), ".coworker");
+  const command = process.argv[2];
+  if (command === "serve") {
+    loadRelayEnv(home);
+    await serve({ home });
+  } else if (command === "autostart")
+    process.exit(await autostart(process.argv[3], home));
+  else if (command === "wake")
+    process.exit(await wake(home, await Bun.stdin.text()));
+  else if (command === "keep") {
+    loadRelayEnv(home);
+    process.exit(await keep(home, process.argv.slice(3)));
+  } else if (command === "version")
+    console.log(version2);
+  else
+    await stdio(home);
+}
+async function stdio(home) {
+  loadRelayEnv(home);
   const channel = detectChannel();
   pruneSaved(home);
   const id = process.env.CLAUDECODE === "1" ? process.env.CLAUDE_CODE_SESSION_ID : undefined;
@@ -35145,8 +35212,8 @@ async function stdio() {
     relayKey: process.env.COWORKER_RELAY_KEY || undefined,
     relayOnly: isRelayOnly(process.env.COWORKER_RELAY_ONLY),
     viewerAddress: process.env.COWORKER_VIEWER_ADDRESS || undefined,
-    folder: projectFolder,
-    folderPath: projectFolderPath,
+    folder: () => projectFolder(),
+    folderPath: () => projectFolderPath(),
     sessionId,
     restore,
     autoUpdate: installedAsPlugin(),
@@ -35172,27 +35239,46 @@ async function stdio() {
   await session.ready;
   await session.server.connect(new StdioServerTransport);
 }
-function installedAsPlugin() {
-  if (/^(off|false|0|no)$/i.test(process.env.COWORKER_AUTO_UPDATE ?? ""))
+function installedAsPlugin(env = process.env, script = process.argv[1] ?? "") {
+  if (/^(off|false|0|no)$/i.test(env.COWORKER_AUTO_UPDATE ?? ""))
     return false;
-  const script = process.argv[1] ?? "";
   if (basename4(script) !== "coworker.js")
     return false;
-  const root = process.env.CLAUDE_PLUGIN_ROOT;
-  return root ? resolve6(script).startsWith(resolve6(root)) : true;
+  const root = env.CLAUDE_PLUGIN_ROOT || env.PLUGIN_ROOT;
+  if (!root)
+    return true;
+  const rel = relative2(resolve6(root), resolve6(script));
+  return !!rel && !rel.startsWith("..") && !isAbsolute3(rel);
 }
-function projectFolderPath() {
-  const given = process.env.COWORKER_PROJECT_DIR;
-  if (given && !given.includes("${"))
+function isPluginDir(dir, env = process.env) {
+  if (/[\\/]plugins[\\/]cache[\\/]/.test(dir))
+    return true;
+  if (/[\\/]\.gemini[\\/]config[\\/]plugins(?:[\\/]|$)/.test(dir))
+    return true;
+  if (/[\\/]\.agents[\\/]plugins(?:[\\/]|$)/.test(dir))
+    return true;
+  const pluginRoot = env.PLUGIN_ROOT?.trim();
+  if (pluginRoot && !pluginRoot.includes("${")) {
+    const rel = relative2(resolve6(pluginRoot), resolve6(dir));
+    if (!rel || !rel.startsWith("..") && !isAbsolute3(rel))
+      return true;
+  }
+  return false;
+}
+function projectFolderPath(opts) {
+  const hasOpts = !!opts && typeof opts === "object" && (("cwd" in opts) || ("env" in opts));
+  const env = hasOpts && opts.env ? opts.env : process.env;
+  const given = env.COWORKER_PROJECT_DIR;
+  if (given && !given.includes("${") && !isPluginDir(given, env))
     return given;
-  const cwd = workingDir();
-  if (cwd && !/[\\/]plugins[\\/]cache[\\/]/.test(cwd))
+  const cwd = hasOpts && "cwd" in opts ? opts.cwd : workingDir();
+  if (cwd && !isPluginDir(cwd, env))
     return cwd;
-  const pwd = process.env.PWD;
-  return pwd && pwd !== cwd && !/[\\/]plugins[\\/]cache[\\/]/.test(pwd) ? pwd : undefined;
+  const pwd = env.PWD;
+  return pwd && pwd !== cwd && !isPluginDir(pwd, env) ? pwd : undefined;
 }
-function projectFolder() {
-  const path = projectFolderPath();
+function projectFolder(opts) {
+  const path = projectFolderPath(opts);
   return path ? basename4(path) : undefined;
 }
 function workingDir() {
@@ -35202,3 +35288,11 @@ function workingDir() {
     return;
   }
 }
+export {
+  RELAY_ENV_KEYS,
+  installedAsPlugin,
+  isPluginDir,
+  loadRelayEnv,
+  projectFolder,
+  projectFolderPath
+};
