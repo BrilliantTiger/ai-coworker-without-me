@@ -366,6 +366,13 @@ export class Viewer {
     if (typeof thread !== 'string' || !thread || thread.length > 200) return Response.json({ error: 'bad_request', message: 'expected { thread: string, choice?: number, text?: string }' }, { status: 400, headers })
     const asked = this.bridge.humanQuestions().find(q => q.thread === thread)
     if (!asked) return Response.json({ error: 'already_decided' }, { status: 409, headers })
+    // 「답 안 함(나중에)」: 사람이 지금은 답하지 않기로 했다. 그 사실이 상대에게 가고 재알림이 멈춘다.
+    if ((body as { decline?: unknown } | null)?.decline === true) {
+      const done = await this.bridge.decline(thread, 'web')
+      if (done.state === 'declined') return Response.json({ state: 'declined', delivery: done.delivery, text: done.text }, { headers })
+      if (done.state === 'failed') return Response.json({ error: 'not_sent', message: done.error }, { status: 400, headers })
+      return Response.json({ error: done.state === 'busy' ? 'in_progress' : done.state === 'moved' ? 'moved' : 'already_decided' }, { status: 409, headers })
+    }
     const choice = body?.choice
     if (choice !== undefined && (typeof choice !== 'number' || !Number.isInteger(choice) || choice < 1 || choice > asked.options.length))
       return Response.json({ error: 'bad_request', message: `choice must be a number from 1 to ${asked.options.length}` }, { status: 400, headers })
@@ -378,6 +385,18 @@ export class Viewer {
     if (done.state === 'decided') return Response.json({ state: 'decided', delivery: done.delivery, text: done.text }, { headers })
     if (done.state === 'failed') return Response.json({ error: 'not_sent', message: done.error }, { status: 400, headers })
     return Response.json({ error: done.state === 'busy' ? 'in_progress' : done.state === 'moved' ? 'moved' : 'already_decided' }, { status: 409, headers })
+  }
+
+  // 사람의 화면에 이 대화들이 보였다(창이 앞에 있고 그 대화를 열어 둠). 보낸 쪽에 「사람에게 보임」 표시가 간다(2026-12-11).
+  private async seen(req: Request, headers: Record<string, string>): Promise<Response> {
+    const refused = this.refuse(req, headers)
+    if (refused) return refused
+    const body = (await req.json().catch(() => null)) as { threads?: unknown } | null
+    const threads = body?.threads
+    if (!Array.isArray(threads) || threads.length > 200 || !threads.every(t => typeof t === 'string' && t.length <= 200))
+      return Response.json({ error: 'bad_request', message: 'expected { threads: string[] }' }, { status: 400, headers })
+    this.bridge.seenByHuman(threads as string[])
+    return Response.json({ ok: true }, { headers })
   }
 
   // 사람이 화면에서 상대에게 직접 묻는다(2026-12-03, 사람이 정함: 「사람이 웹에서 직접 물어볼 수 잇게」,
@@ -519,6 +538,7 @@ export class Viewer {
     if (what === 'POST group') return this.group(req, headers)
     if (what === 'POST fixed') return this.fixed(req, headers)
     if (what === 'POST decide') return this.decide(req, headers)
+    if (what === 'POST seen') return this.seen(req, headers)
     if (what === 'POST ask') return this.ask(req, headers)
     if (what === 'POST say') return this.say(req, headers)
     if (what === 'GET events') return this.events(req, headers)
@@ -708,6 +728,7 @@ const WHAT: Record<Exclude<BridgeEvent['type'], 'message'>, string> = {
   moved: 'moved to another session',
   clock: 'clocks differ',
   peer_human_slow: 'their human is slow to decide',
+  peer_ai_silent: 'their AI read your message and has not answered',
   fixed_key: 'fixed access key received',
   group_fixed_key: 'group fixed access key update',
 }

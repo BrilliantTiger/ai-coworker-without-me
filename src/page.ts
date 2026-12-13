@@ -438,6 +438,7 @@ dialog p { margin: 0 0 10px; font-size: 13.5px; color: var(--muted); }
 .code.stale { opacity: .4; filter: blur(.6px); -webkit-user-select: none; user-select: none; }
 
 /* 사람이 정할 것: AI가 넘긴 결정을 대화 카드 안에서 바로 정한다(2026-12-03) */
+.marks { margin-top: 6px; font-size: 11px; opacity: .7; }
 .decide { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
 .decide[hidden] { display: none; }
 .dbox { padding: 12px 14px; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--note-b) 38%, var(--line)); background: color-mix(in srgb, var(--note) 72%, var(--card)); }
@@ -1163,6 +1164,7 @@ function activate(id, byHand) {
   }
   showItem(next.item)
   toBottom(next, false)
+  tellSeen()
   if (byHand) {
     const top = next.wrap.getBoundingClientRect().top
     if (top < 60) scrollBy({ top: top - 76, behavior: moving() ? 'smooth' : 'auto' })
@@ -1355,6 +1357,12 @@ function bubble(c, m, everyone, to) {
     d.append(el('summary', '', past ? '함께 보낸 지난 대화' : '함께 보낸 배경'), el('div', 'text', m.context))
     b.append(d)
   }
+  // 보낸 글마다 상대가 돌려준 표시(2026-12-11): 받음 · AI가 읽음 · 사람이 봄. 표시를 모르는 옛 판 상대에게 보낸 글에는 없다.
+  if (m.from === 'me' && m.marks) {
+    const got = [['received', '받음'], ['read_by_ai', 'AI가 읽음'], ['seen_by_human', '사람이 봄']].filter(([k]) => m.marks[k]).map(([k, w]) => w + ' ' + shortTime(m.marks[k]))
+    if (got.length) b.append(el('div', 'marks', got.join(' · ')))
+  }
+  if (m.declined) who.append(el('span', 'hum', '답 안 함'))
   li.append(b)
   return li
 }
@@ -1544,7 +1552,7 @@ function syncDecide(v, convs, group) {
 }
 function decideBox(c, q, group) {
   const box = el('div', 'dbox'), head = el('div', 'dhead', '내 결정이 필요합니다'), opts = el('div', 'opts'), text = el('textarea', 'dtext')
-  const foot = el('div', 'dfoot'), info = el('span', 'dinfo'), send = el('button', 'chip main', '정해서 보내기')
+  const foot = el('div', 'dfoot'), info = el('span', 'dinfo'), send = el('button', 'chip main', '정해서 보내기'), later = el('button', 'chip', '답 안 함(나중에)')
   if (group) head.append(el('span', 'dsub', nameOf(c) + '와(과)의 대화'))
   head.append(el('span', 'dsub', q.text ? 'AI가 대화창에서도 묻고 있습니다' : '질문 창에서도 답할 수 있습니다'))
   info.setAttribute('role', 'status')
@@ -1567,7 +1575,11 @@ function decideBox(c, q, group) {
   text.setAttribute('aria-label', '직접 쓰기 또는 덧붙일 말')
   send.type = 'button'
   send.addEventListener('click', () => sendDecision(q.thread, picked, text, info, send))
-  foot.append(info, send)
+  // 지금 답하지 않는다. 상대에게 그 사실이 가고, 이 대화의 재알림과 창 다시 띄우기가 멈춘다(2026-12-11).
+  later.type = 'button'
+  later.title = '상대에게 「지금은 답하지 않음」이 가고, 이 대화의 재알림이 멈춥니다. 상대가 새로 쓰는 글은 그대로 옵니다.'
+  later.addEventListener('click', () => sendDecline(q.thread, info, later, send))
+  foot.append(info, later, send)
   box.append(head, el('p', 'dq', q.question), opts, text, foot)
   return box
 }
@@ -1607,6 +1619,35 @@ async function sendDecision(thread, picked, text, info, button) {
     say(info, e instanceof TypeError ? UNREACHED : e.message, true)
     button.disabled = false
   }
+}
+
+async function sendDecline(thread, info, button, other) {
+  button.disabled = true
+  other.disabled = true
+  say(info, '보내는 중…', false)
+  try {
+    const res = await post('/decide', { thread, decline: true })
+    if (!res.ok) throw new Error(await refusal(res, DECIDE_ERROR, '보낼 수 없습니다'))
+    say(info, '보냈습니다. 상대에게 「지금은 답하지 않음」이 갔고, 재알림이 멈췄습니다.', false)
+    flash('「답 안 함」을 보냈습니다. 이 대화의 재알림이 멈췄습니다.')
+  } catch (e) {
+    say(info, e instanceof TypeError ? UNREACHED : e.message, true)
+    button.disabled = false
+    other.disabled = false
+  }
+}
+
+// 사람이 지금 보고 있는 대화를 세션에 알린다. 보낸 쪽에 「사람이 봄」 표시가 간다. 창이 앞에 있을 때만, 바뀐 것이 있을 때만 보낸다.
+let seenSig = ''
+function tellSeen() {
+  if (document.hidden || !active) return
+  const v = cards.get(active)
+  if (!v || !v.threads || !v.threads.length) return
+  const convs = (lastData && lastData.conversations || []).filter(c => v.threads.includes(c.id))
+  const sig = convs.map(c => c.id + ':' + c.messages.filter(m => m.from !== 'me').length).join('|')
+  if (!sig || sig === seenSig) return
+  seenSig = sig
+  post('/seen', { threads: v.threads }).catch(() => {})
 }
 
 // 여러 세션과 이어져 있으면 세션을 골라 그 세션과 나눈 대화만 본다. 연결 그림의 세션을 눌러도 된다.
@@ -2201,6 +2242,7 @@ function render(data) {
   settle(before)
   if (news.length) announce(news)
   if (openRoom && cards.has(openRoom)) showRoom(openRoom)
+  tellSeen()
 }
 
 // 사람이 보낸 질문의 대화를 여는 데 쓴다. 사람이 막 보낸 글은 새 글로 알리지 않는다.
@@ -2827,6 +2869,8 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) release()
   else {
     connect()
+    seenSig = ''
+    tellSeen()
   }
 })
 if (!document.hidden) connect()

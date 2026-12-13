@@ -100,6 +100,10 @@ test('the bundled server starts from a copy of the plugin folder with no package
     expect(tools.map(t => t.name).sort()).toEqual(
       ['add_to_group', 'check_with_human', 'close_bridge', 'connect', 'fixed_key', 'inbox', 'list_connections', 'open_bridge', 'read_conversation', 'reply', 'send_question', 'wait_for_message', 'write_agreement', 'connection_log', 'partners'].sort(),
     )
+    // 받는 쪽 사람의 확인을 청하는 표시는 질문과 답 글 모두에 있다(2026-12-11).
+    const fields = (n: string) => Object.keys((tools.find(t => t.name === n)!.inputSchema as { properties: Record<string, unknown> }).properties)
+    expect(fields('send_question')).toContain('needs_human_decision')
+    expect(fields('reply')).toContain('needs_human_decision')
     const res = (await client.callTool({ name: 'open_bridge', arguments: {} })) as { content: { text: string }[] }
     const opened = JSON.parse(res.content[0]!.text)
     expect(opened.code).toStartWith('cw1.')
