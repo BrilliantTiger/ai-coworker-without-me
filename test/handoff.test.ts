@@ -89,7 +89,7 @@ describe('the handoff format', () => {
 describe('handing work over', () => {
   test('the receiver gets it as a handoff, and both PCs keep the same handoff as a Markdown file', async () => {
     const { s, r } = await linked()
-    const sent = (await s.handoff('Codex', INPUT, { note: '한도가 다 돼서 넘깁니다.', category: '결제' })) as { thread: string; file: string; delivery: string; sent_as?: string }
+    const sent = (await s.handoff('Codex', INPUT, { note: '한도가 다 돼서 넘깁니다.', category: '결제' })) as unknown as { thread: string; file: string; delivery: string; sent_as?: string }
     expect(sent.delivery).toBe('delivered')
     expect(sent.sent_as).toBeUndefined()
     expect(sent.file).toStartWith(join(home(s), 'handoffs'))
@@ -114,7 +114,7 @@ describe('handing work over', () => {
 
   test('the receiver asks back in the same conversation, the sender answers, and both files keep the exchange', async () => {
     const { s, r } = await linked()
-    const sent = (await s.handoff(undefined, INPUT)) as { thread: string; file: string }
+    const sent = (await s.handoff(undefined, INPUT)) as unknown as { thread: string; file: string }
     const got = await eventOf(r, 'message', e => e.thread === sent.thread)
     await r.reply(sent.thread, '부분 환불 시험에 쓸 금액 기준이 있나요?')
     expect(await eventOf(s, 'message', e => e.thread === sent.thread && e.kind === 'answer')).toMatchObject({ text: '부분 환불 시험에 쓸 금액 기준이 있나요?' })
@@ -130,7 +130,7 @@ describe('handing work over', () => {
 
   test('when the sending session is closed, the receiver is told', async () => {
     const { s, r } = await linked()
-    const sent = (await s.handoff(undefined, INPUT)) as { thread: string }
+    const sent = (await s.handoff(undefined, INPUT)) as unknown as { thread: string }
     await eventOf(r, 'message', e => e.thread === sent.thread)
     // 보낸 쪽 AI 세션이 닫혔다(지킴이가 브릿지를 잡고 있다).
     ;(s as any).awaySince = new Date().toISOString()
@@ -146,7 +146,7 @@ describe('handing work over', () => {
     await a.connect(s.newCode())
     await b.connect(s.newCode())
     await until('connected', () => s.peers.size === 2)
-    const sent = (await s.handoff(['Codex', 'Antigravity'], INPUT)) as { sent: { thread: string; to: string; file: string }[] }
+    const sent = (await s.handoff(['Codex', 'Antigravity'], INPUT)) as unknown as { sent: { thread: string; to: string; file: string }[] }
     expect(sent.sent.length).toBe(2)
     for (const [x, one] of [[a, sent.sent.find(o => o.to === a.name)!], [b, sent.sent.find(o => o.to === b.name)!]] as const) {
       expect(one.file).toStartWith(join(home(s), 'handoffs'))
@@ -156,7 +156,7 @@ describe('handing work over', () => {
 
   test('with needs_human_decision it is put on the receiving human\'s screen and the marks come back', async () => {
     const { s, r } = await linked()
-    const sent = (await s.handoff(undefined, INPUT, { needsHuman: true })) as { thread: string }
+    const sent = (await s.handoff(undefined, INPUT, { needsHuman: true })) as unknown as { thread: string }
     await until('on the human screen', () => r.humanQuestions().some(q => q.thread === sent.thread))
     expect(await eventOf(r, 'message', e => e.thread === sent.thread)).toMatchObject({ needs_human_decision: true, shown_to_your_human: true, handoff: { goal: INPUT.goal } })
     await until('received and read marks', () => !!s.threads.get(sent.thread)!.messages[0]!.marks?.received && !!s.threads.get(sent.thread)!.messages[0]!.marks?.read_by_ai)
@@ -176,7 +176,7 @@ describe('with an older peer (no handoff)', () => {
     const { s, r } = await linked('receiver')
     const extra = join(home(s), 'notes.md')
     writeFileSync(extra, '# notes\n')
-    const sent = (await s.handoff(undefined, INPUT, { attach: [extra] })) as { thread: string; sent_as?: string; file: string; files: { name: string }[] }
+    const sent = (await s.handoff(undefined, INPUT, { attach: [extra] })) as unknown as { thread: string; sent_as?: string; file: string; files: { name: string }[] }
     expect(sent.sent_as).toContain('older than 0.22.0')
     expect(sent.files.map(f => f.name).sort()).toEqual(['HANDOFF.md', 'notes.md'])
     // 보낸 쪽은 자기 PC에 인계 파일을 남기고, 잠깐 만든 HANDOFF.md 자리는 치운다.
