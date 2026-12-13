@@ -233,3 +233,9 @@
 - `test/always-deliver.test.ts`: AI가 단 사람 확인 글이 받는 쪽 AI가 inbox 를 부르지 않아도 질문 창 목록과 대화 보기 자료(`/data` 의 asking)에 뜬다. 화면에서 정한 결정이 보낸 쪽에 간다. 답 글에도 달 수 있고, 받는 쪽 AI의 답으로는 닫히지 않는다. received · read_by_ai · seen_by_human 이 보낸 쪽에 돌아오고 같은 표시는 두 번 가지 않는다. AI가 읽고 답하지 않으면 `peer_ai_silent` 가 나오고, 답이 오거나 읽지 않았거나 알림이면 나오지 않는다. 「답 안 함」이 상대에게 가고 `peer_human_slow` 가 멈추며, 그 뒤 실제 글은 전해진다. 옛 판 상대와도 오간다(안내 붙여 보내기, 표시 없음). 인용한 「사람에게 전달」은 막지 않는다.
 - `test/mcp.test.ts`: 실제 MCP 세션 둘로, 사람 확인 글이 받는 쪽 질문 창을 스스로 띄우고 「답 안 함」이 보낸 쪽에 가는 것, 이쪽이 먼저 쓴 대화의 전달 글이 막히지 않는 것을 본다. 질문 창 보기 끝에 「답 안 함(나중에)」이 있다.
 - `test/bundle.test.ts`: 묶은 서버의 `send_question` · `reply` 에 `needs_human_decision` 이 있다.
+
+### 2026-12-11: 지킴이 시험이 Windows CI에서 가끔 실패하던 것
+
+- **무엇이:** v0.20.0 릴리스 CI(run 48548618635, 첫 시도)의 windows-latest에서 `test/keep.test.ts`의 「a session that is killed keeps its bridge …」가 21초 만에 `did not happen in time`으로 실패했다. 다시 돌리면 통과했다.
+- **왜:** 시간을 넘긴 기다림은 시험 본문이 아니라 준비 단계(`pairUp`의 `settled`)였다. 저장한 상태에 읽지 않은 소식이 하나도 없을 때까지 기다리는데, 그 앞의 `wait_for_message`는 첫 소식에서 돌아온다. 느린 러너에서 연결 직후 늦게 닿은 소식은 아무도 읽지 않아 저장한 상태에 계속 남았고, 기다림은 20초 한도를 넘겼다. 제품 코드 문제는 아니다.
+- **어떻게 고쳤나:** `settled`가 기다리는 동안 `inbox`로 남은 소식을 읽어 간다. 기다림 helper(`until`)는 시간을 넘기면 무엇을 기다렸는지(로그 줄 이름, 들어야 할 소식, 조건)와 걸린 시간을 오류에 함께 적는다.
