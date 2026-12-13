@@ -204,3 +204,9 @@
 | 3. 합의문·비밀값 막기 | 됐다. 합의문 쓰기 도구, 보내기 전 비밀값 막기. 실제 Claude Code·Codex 세션으로 시험했다. 왕복 상한은 2026-10-30에 없앴다 |
 | 4. 플러그인 | 됐다. 설치되는 것은 `plugin/` 폴더(Claude Code `.claude-plugin/`, Codex `.codex-plugin/`, 묶은 서버 `coworker.js`)이고 마켓플레이스는 저장소 맨 위(`.claude-plugin/marketplace.json`, `.agents/plugins/marketplace.json`)에 있다. 로컬 마켓플레이스와 GitHub에서 설치해 시험했다. Claude 플러그인 디렉터리는 인증된 조직이 아니면 로컬 MCP 서버를 받지 않아 올리지 않았다(2026-11-09) |
 | 5. 외부망 | 됐다. 중계 서버(`src/relay.ts`)와 배포 파일(`relay/`). 중계 서버만으로 Windows↔Mac을 이어 시험했다. **실제 인터넷에 띄운 중계 서버로 집↔회사 시험은 아직 못 했다** |
+
+### 2026-12-11: 지킴이 시험이 Windows CI에서 가끔 실패하던 것
+
+- **무엇이:** v0.20.0 릴리스 CI(run 48548618635, 첫 시도)의 windows-latest에서 `test/keep.test.ts`의 「a session that is killed keeps its bridge …」가 21초 만에 `did not happen in time`으로 실패했다. 다시 돌리면 통과했다.
+- **왜:** 시간을 넘긴 기다림은 시험 본문이 아니라 준비 단계(`pairUp`의 `settled`)였다. 저장한 상태에 읽지 않은 소식이 하나도 없을 때까지 기다리는데, 그 앞의 `wait_for_message`는 첫 소식에서 돌아온다. 느린 러너에서 연결 직후 늦게 닿은 소식은 아무도 읽지 않아 저장한 상태에 계속 남았고, 기다림은 20초 한도를 넘겼다. 제품 코드 문제는 아니다.
+- **어떻게 고쳤나:** `settled`가 기다리는 동안 `inbox`로 남은 소식을 읽어 간다. 기다림 helper(`until`)는 시간을 넘기면 무엇을 기다렸는지(로그 줄 이름, 들어야 할 소식, 조건)와 걸린 시간을 오류에 함께 적는다.
