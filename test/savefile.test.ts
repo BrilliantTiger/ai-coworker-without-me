@@ -1,8 +1,68 @@
 import { afterEach, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { Bridge, type BridgeEvent } from '../src/bridge'
+import { writeOver } from '../src/savefile'
+
+const newDir = () => mkdtempSync(join(tmpdir(), 'coworker-savefile-'))
+// Windows 에서 다른 프로세스가 파일을 열고 있을 때 이름 바꾸기가 내는 오류.
+const heldByAnother = () => Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' })
+
+test('a file is replaced as a whole, in a folder that is made when it is missing, and no temporary file stays', () => {
+  const path = join(newDir(), 'sessions', 'a.json')
+  expect(writeOver(path, 'one')).toBe(true)
+  expect(writeOver(path, 'two')).toBe(true)
+  expect(readFileSync(path, 'utf8')).toBe('two')
+  expect(readdirSync(dirname(path))).toEqual(['a.json'])
+})
+
+test('when another process holds the file for a moment, the write is tried again and lands', () => {
+  const path = join(newDir(), 'a.json')
+  writeOver(path, 'old')
+  let tries = 0
+  const rename = (from: string, to: string) => {
+    if (++tries <= 3) throw heldByAnother()
+    renameSync(from, to)
+  }
+  expect(writeOver(path, 'new', { waitMs: 2000, rename, held: true })).toBe(true)
+  expect(tries).toBe(4)
+  expect(readFileSync(path, 'utf8')).toBe('new')
+})
+
+test('a file that stays held is given up after the wait: the caller is told, the old file stays whole and no temporary file stays', () => {
+  const path = join(newDir(), 'a.json')
+  writeOver(path, 'old')
+  let tries = 0
+  const rename = () => {
+    tries++
+    throw heldByAnother()
+  }
+  const started = Date.now()
+  expect(writeOver(path, 'new', { waitMs: 150, rename, held: true })).toBe(false)
+  expect(Date.now() - started).toBeGreaterThanOrEqual(150)
+  expect(tries).toBeGreaterThan(2)
+  expect(readFileSync(path, 'utf8')).toBe('old')
+  expect(readdirSync(dirname(path))).toEqual(['a.json'])
+})
+
+test('it is tried once only: without a wait, for another kind of error, and where an open file does not block a rename', () => {
+  const path = join(newDir(), 'a.json')
+  writeOver(path, 'old')
+  const count = (options: Parameters<typeof writeOver>[2], error: () => Error) => {
+    let tries = 0
+    const rename = () => {
+      tries++
+      throw error()
+    }
+    expect(writeOver(path, 'new', { ...options, rename })).toBe(false)
+    return tries
+  }
+  expect(count({ held: true }, heldByAnother)).toBe(1)
+  expect(count({ waitMs: 2000, held: true }, () => Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }))).toBe(1)
+  expect(count({ waitMs: 2000, held: false }, heldByAnother)).toBe(1)
+  expect(readFileSync(path, 'utf8')).toBe('old')
+})
 
 // 아래는 다리가 자기 상태를 저장하는 것을 본다.
 const opened: Bridge[] = []
