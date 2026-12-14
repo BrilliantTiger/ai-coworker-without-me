@@ -1,6 +1,6 @@
 # 소개 사이트
 
-https://brillianttigercorp.com/ai-coworker-without-me/ (한국어)와 `/en/`(영어)의 소스와 만든 결과다.
+https://coworker.brillianttiger.io/ (한국어)와 `/en/`(영어)의 소스와 만든 결과다.
 이 브랜치(`gh-pages`)에 push하면 GitHub Pages가 그대로 올린다. 제품의 코드는 `main`에 있다.
 
 ## 모습의 규칙

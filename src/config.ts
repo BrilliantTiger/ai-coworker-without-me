@@ -1,12 +1,12 @@
 // 사이트 전체가 쓰는 값. 판 번호와 GA 측정 ID는 여기 한 곳만 고친다.
 export const SITE = {
-  origin: 'https://brillianttigercorp.com',
-  path: '/ai-coworker-without-me/',
+  origin: 'https://coworker.brillianttiger.io',
+  path: '/',
   repo: 'https://github.com/BrilliantTiger/ai-coworker-without-me',
-  company: 'https://brillianttigercorp.com/',
+  company: 'https://brillianttiger.io/',
   version: '0.18.2',
   /** GA4 측정 ID(G-XXXXXXXXXX). 비어 있으면 방문 통계를 붙이지 않는다. */
-  gaId: 'G-BKLRZLRDGW',
+  gaId: 'G-DZS3N92HS0',
 }
 
 export const INSTALL = {
