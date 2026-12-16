@@ -610,6 +610,8 @@ html:not(.js) .cap, .no-stage .cap { padding-block: 22px; border-top: 1px solid 
 #setup[data-tool="claude"][data-os="win"] .todo[data-tool="claude"][data-os="win"],
 #setup[data-tool="codex"][data-os="mac"] .todo[data-tool="codex"][data-os="mac"],
 #setup[data-tool="codex"][data-os="win"] .todo[data-tool="codex"][data-os="win"],
+#setup[data-tool="antigravity"][data-os="mac"] .todo[data-tool="antigravity"][data-os="mac"],
+#setup[data-tool="antigravity"][data-os="win"] .todo[data-tool="antigravity"][data-os="win"],
 #setup[data-tool="other"][data-os="mac"] .todo[data-tool="other"][data-os="mac"],
 #setup[data-tool="other"][data-os="win"] .todo[data-tool="other"][data-os="win"] { display: grid; }
 .todo li { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.55rem; padding: 1.1rem 0 1.1rem 2.5rem; border-top: 1px solid var(--line); counter-increment: step; }
@@ -660,6 +662,8 @@ html:not(.js) .cap, .no-stage .cap { padding-block: 22px; border-top: 1px solid 
 .env li.no .i { color: var(--ink-3); }
 .env small { display: block; font-size: 0.82rem; color: var(--ink-3); }
 @media (max-width: 960px) { .setup-grid { grid-template-columns: minmax(0, 1fr); } }
+/* 도구 단추가 넷이라 좁은 화면에서는 한 줄에 들어가지 않는다(WebKit 320px에서 346px). 2×2로 놓는다. */
+@media (max-width: 520px) { .seg--tools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; } }
 @media (max-width: 480px) {
   .todo li { padding-left: 0; padding-top: 2.6rem; }
   .todo li::before { top: 1.25rem; }

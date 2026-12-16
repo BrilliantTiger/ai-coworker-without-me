@@ -132,33 +132,41 @@ export function render(t: Dict, assets: Assets): string {
     publisher: { '@type': 'Organization', name: 'Brilliant Tiger', url: SITE.company },
   }
   const faqItems = t.faq.items.filter((_, index) => ga || index !== t.faq.items.length - 1)
-  // 플러그인이 있는 둘(Claude Code, Codex)과, MCP 서버로 직접 등록하는 그 밖의 AI
+  // 플러그인이 있는 셋(Claude Code, Codex, Antigravity)과, MCP 서버로 직접 등록하는 그 밖의 AI
   const tools = [
     ['claude', 'Claude Code'],
     ['codex', 'Codex'],
+    ['antigravity', 'Antigravity'],
     ['other', t.setup.otherTab],
   ]
   const two = (n: number) => String(n).padStart(2, '0')
 
-  const installSteps = (tool: 'claude' | 'codex' | 'other', os: 'mac' | 'win') => {
+  type Tool = 'claude' | 'codex' | 'antigravity' | 'other'
+  const installSteps = (tool: Tool, os: 'mac' | 'win') => {
     const st = t.setup.steps
     const id = (name: string) => `c-${tool}-${os}-${name}`
     const where = os === 'mac' ? 'Terminal' : 'PowerShell'
+    const mac = os === 'mac'
+    const paras = (list: string[]) => list.map(text => `<p>${text}</p>`).join('')
     const steps: string[] = []
-    steps.push(`<li><h3>${os === 'mac' ? st.bun : st.bunWin}</h3>${cmd(t, id('bun'), os === 'mac' ? INSTALL.bunMac : INSTALL.bunWin, where, 'Bun')}<p>${os === 'mac' ? st.bunNoteMac : st.bunNoteWin}</p></li>`)
+    steps.push(`<li><h3>${mac ? st.bun : st.bunWin}</h3>${cmd(t, id('bun'), mac ? INSTALL.bunMac : INSTALL.bunWin, where, 'Bun')}<p>${mac ? st.bunNoteMac : st.bunNoteWin}</p></li>`)
     if (tool === 'other') {
       // 플러그인이 없는 AI: 파일 하나를 받고, 그 AI의 MCP 설정에 실행 명령을 넣는다
-      steps.push(`<li><h3>${st.otherGet}</h3>${cmd(t, id('get'), os === 'mac' ? INSTALL.otherGetMac : INSTALL.otherGetWin, where, 'coworker.js')}<p>${st.otherGetNote}</p></li>`)
-      steps.push(`<li><h3>${st.otherAdd}</h3>${cmd(t, id('json'), os === 'mac' ? INSTALL.otherJsonMac : INSTALL.otherJsonWin, st.otherWhere, st.otherWhere, true)}${(os === 'mac' ? st.otherAddNoteMac : st.otherAddNoteWin).map(text => `<p>${text}</p>`).join('')}</li>`)
+      steps.push(`<li><h3>${st.otherGet}</h3>${cmd(t, id('get'), mac ? INSTALL.otherGetMac : INSTALL.otherGetWin, where, 'coworker.js')}<p>${st.otherGetNote}</p></li>`)
+      steps.push(`<li><h3>${st.otherAdd}</h3>${cmd(t, id('json'), mac ? INSTALL.otherJsonMac : INSTALL.otherJsonWin, st.otherWhere, st.otherWhere, true)}${paras(mac ? st.otherAddNoteMac : st.otherAddNoteWin)}<p>${st.otherArrNote}</p>${cmd(t, id('arr'), mac ? INSTALL.otherArrMac : INSTALL.otherArrWin, st.otherArrWhere, st.otherArrWhere, true)}</li>`)
       steps.push(`<li><h3>${st.run}</h3><p>${st.otherRun}</p><p>${st.otherHttp}</p></li>`)
       return `<ol class="todo" data-tool="${tool}" data-os="${os}">${steps.join('')}</ol>`
     }
-    steps.push(`<li><h3>${st.plugin}</h3>${cmd(t, id('plugin'), tool === 'claude' ? INSTALL.claude : INSTALL.codex, where, tool === 'claude' ? 'Claude Code' : 'Codex')}</li>`)
+    const plugin = { claude: [INSTALL.claude, 'Claude Code'], codex: [INSTALL.codex, 'Codex'], antigravity: [INSTALL.antigravity, 'Antigravity'] }[tool]
+    steps.push(`<li><h3>${st.plugin}</h3>${cmd(t, id('plugin'), plugin[0], where, plugin[1])}${tool === 'antigravity' ? `<p>${st.agyNote}</p>` : ''}</li>`)
     if (tool === 'claude') {
-      steps.push(`<li><h3>${st.alias}</h3>${cmd(t, id('alias'), os === 'mac' ? INSTALL.aliasMac : INSTALL.aliasWin, where, 'claude-cw')}<p>${os === 'mac' ? st.aliasNoteMac : st.aliasNoteWin}</p></li>`)
-      steps.push(`<li><h3>${st.run}</h3>${cmd(t, id('run'), INSTALL.run, where, 'claude-cw')}<p>${os === 'mac' ? st.runNoteMac : st.runNoteWin}</p></li>`)
+      // 처음 켤 때 채널 허용 목록에 넣고, 그 뒤로는 claude만 쳐도 채널로 켜진다. 안 되면 그 PC에서 칠 명령을 안내한다.
+      steps.push(`<li><h3>${st.run}</h3>${cmd(t, id('run'), INSTALL.run, where, 'claude')}${paras(mac ? st.runNoteMac : st.runNoteWin)}</li>`)
+      steps.push(`<li><h3>${st.fix}</h3>${paras(mac ? st.fixNoteMac : st.fixNoteWin)}${cmd(t, id('setup'), mac ? INSTALL.setupMac : INSTALL.setupWin, where, 'setup-channel')}<p>${st.fixDev}</p>${cmd(t, id('dev'), INSTALL.runDev, where, st.fixDevLabel)}<p>${st.fixTeam}</p></li>`)
+    } else if (tool === 'codex') {
+      steps.push(`<li><h3>${st.run}</h3>${cmd(t, id('run'), INSTALL.runCodex, where, 'codex')}<p>${mac ? st.runCodex : st.runCodexWin}</p></li>`)
     } else {
-      steps.push(`<li><h3>${st.run}</h3>${cmd(t, id('run'), INSTALL.runCodex, where, 'codex')}<p>${os === 'mac' ? st.runCodex : st.runCodexWin}</p></li>`)
+      steps.push(`<li><h3>${st.run}</h3>${paras(mac ? st.runAgy : st.runAgyWin)}</li>`)
     }
     return `<ol class="todo" data-tool="${tool}" data-os="${os}">${steps.join('')}</ol>`
   }
@@ -354,13 +362,15 @@ ${SPRITE}
     <div class="setup-grid">
       <div class="setup" id="setup" data-tool="claude" data-os="mac" data-reveal>
         <div class="setup-top">
-          <div class="seg" role="group" aria-label="${t.setup.toolLabel}">${tools.map(([key, name], index) => `<button type="button" data-tool-pick="${key}" aria-pressed="${index === 0}">${name}</button>`).join('')}</div>
+          <div class="seg seg--tools" role="group" aria-label="${t.setup.toolLabel}">${tools.map(([key, name], index) => `<button type="button" data-tool-pick="${key}" aria-pressed="${index === 0}">${name}</button>`).join('')}</div>
           <div class="seg" role="group" aria-label="${t.setup.osLabel}"><button type="button" data-os-pick="mac" aria-pressed="true">Mac</button><button type="button" data-os-pick="win" aria-pressed="false">Windows</button></div>
         </div>
         ${installSteps('claude', 'mac')}
         ${installSteps('claude', 'win')}
         ${installSteps('codex', 'mac')}
         ${installSteps('codex', 'win')}
+        ${installSteps('antigravity', 'mac')}
+        ${installSteps('antigravity', 'win')}
         ${installSteps('other', 'mac')}
         ${installSteps('other', 'win')}
         <p class="setup-more">${t.setup.more}</p>

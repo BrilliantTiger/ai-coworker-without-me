@@ -212,7 +212,24 @@ async function buttons(browser: Browser) {
   })
   check('설치: 「다른 AI」의 설정 조각은 그대로 붙여 넣을 수 있는 JSON(bun, --no-install, 절대 경로)', config.command === 'bun' && /^--no-install \/.*\/\.coworker\/coworker\.js$/.test(config.args) && config.indented, JSON.stringify(config))
   check('설치: 「다른 AI」의 받는 명령은 릴리스의 파일을 가리킴', /releases\/latest\/download\/coworker\.js -o ~\/\.coworker\/coworker\.js$/.test(await page.evaluate(() => document.getElementById('c-other-mac-get')!.textContent!.trim())))
+  const arr = await page.evaluate(() => {
+    try {
+      const parsed = JSON.parse(document.getElementById('c-other-mac-arr')!.textContent!)
+      return parsed.mcp.coworker.command.join(' ')
+    } catch (error) {
+      return String(error)
+    }
+  })
+  check('설치: 「다른 AI」의 배열 모양 설정 조각도 그대로 붙여 넣을 수 있는 JSON', /^bun --no-install \/.*\/\.coworker\/coworker\.js$/.test(arr), arr)
+  // Antigravity: 플러그인 설치 한 줄
+  await page.click('[data-tool-pick="antigravity"]')
+  const agyLists = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.todo')].filter(list => getComputedStyle(list).display !== 'none').map(list => `${list.dataset.tool}-${list.dataset.os}:${list.children.length}`))
+  check('설치: Antigravity + Mac은 3단계 목록 하나', agyLists.join() === 'antigravity-mac:3', agyLists.join())
+  check('설치: Antigravity는 agy plugin install', /^agy plugin install https:\/\/github\.com\/BrilliantTiger\/ai-coworker-without-me\/tree\/release\/plugin$/.test(await page.evaluate(() => document.getElementById('c-antigravity-mac-plugin')!.textContent!.trim())))
   await page.click('[data-tool-pick="claude"]')
+  // Claude Code: 별칭 없이 claude로 켠다(v0.23.0, 채널 허용 목록). 개발용 옵션은 「안 될 때」에만 있다.
+  const claude = await page.evaluate(() => ({ steps: document.querySelector('.todo[data-tool="claude"][data-os="mac"]')!.children.length, run: document.getElementById('c-claude-mac-run')!.textContent!.trim(), alias: /claude-cw/.test(document.querySelector('.todo[data-tool="claude"][data-os="mac"]')!.textContent!) }))
+  check('설치: Claude Code는 4단계, 켜는 명령은 claude, claude-cw 별칭 없음', claude.steps === 4 && claude.run === 'claude' && !claude.alias, JSON.stringify(claude))
   await page.click('[data-os-pick="mac"]')
   // 클립보드는 읽지 않는다(권한 창이 뜬다). 쓰는 함수를 감싸서 받은 글을 본다.
   await page.evaluate(() => {
@@ -415,7 +432,7 @@ async function look(browser: Browser) {
     check(`${tag} 모습: 내 창의 딱지는 희고, 동료 창의 딱지는 산호색`, seen.who === 'rgb(255, 255, 255) / rgb(242, 132, 92)', seen.who)
     check(`${tag} 말: 눈썹 줄이 MCP를 말하고, Claude Code와 Codex만 된다고 하지 않음`, /MCP/.test(seen.eyebrow) && !/Codex/.test(seen.eyebrow) && !seen.onlyTwo, seen.eyebrow)
     check(`${tag} 말: 직접 돌려 보지 않은 AI의 이름을 쓰지 않음`, seen.unverified === '', seen.unverified)
-    check(`${tag} 말: 설치에 「다른 AI」 탭이 있고, 쓸 수 있는 곳에 그 밖의 MCP AI가 있음`, seen.tabs === 'claude,codex,other' && /그 밖의 MCP AI|Other MCP tools/.test(seen.env), seen.tabs)
+    check(`${tag} 말: 설치에 「다른 AI」 탭이 있고, 쓸 수 있는 곳에 그 밖의 MCP AI가 있음`, seen.tabs === 'claude,codex,antigravity,other' && /그 밖의 MCP AI|Other MCP tools/.test(seen.env), seen.tabs)
     check(`${tag} 말: 자주 묻는 것에 「Claude Code와 Codex에서만 되나요」가 있음`, /Claude Code와 Codex에서만|only in Claude Code and Codex/.test(seen.faq))
     await close()
   }

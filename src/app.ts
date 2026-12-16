@@ -155,7 +155,7 @@ if ('IntersectionObserver' in window) {
   for (const el of $$('[data-reveal]')) el.classList.add('is-in')
 }
 
-// ── 도구(Claude Code / Codex / 다른 AI)와 운영체제 고르기 ──
+// ── 도구(Claude Code / Codex / Antigravity / 다른 AI)와 운영체제 고르기 ──
 const setup = $('#setup')
 function pickTool(tool: string, keep = true) {
   if (setup) setup.dataset.tool = tool
@@ -167,7 +167,7 @@ function pickOs(os: string) {
   for (const button of $$('[data-os-pick]')) button.setAttribute('aria-pressed', String(button.dataset.osPick === os))
 }
 const kept = store.get('cw-tool')
-pickTool(kept === 'codex' || kept === 'other' ? kept : 'claude', false)
+pickTool(kept === 'codex' || kept === 'antigravity' || kept === 'other' ? kept : 'claude', false)
 const platform = ((navigator as any).userAgentData && (navigator as any).userAgentData.platform) || navigator.platform || ''
 pickOs(/win/i.test(platform) ? 'win' : 'mac')
 document.addEventListener('click', event => {
