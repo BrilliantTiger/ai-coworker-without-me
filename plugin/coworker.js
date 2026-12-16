@@ -17331,6 +17331,7 @@ class Bridge {
   viewerAddress;
   asking = new Map;
   deciding = new Set;
+  noting = new Map;
   onDecided;
   lastWaitPing = 0;
   onSlow;
@@ -20102,7 +20103,12 @@ ${text}`.slice(0, 4000);
       const note = ko ? AUTO_NOTE_KO : AUTO_NOTE_EN;
       const msg = { id: randomUUID(), thread: thread.id, kind: "note", text: note, at: now() };
       thread.messages.push({ id: msg.id, from: "me", kind: "note", text: note, at: msg.at });
-      this.sendOrQueue(peer, { type: "msg", msg }, thread.id).catch(() => {});
+      const sending = this.sendOrQueue(peer, { type: "msg", msg }, thread.id).catch(() => {});
+      this.noting.set(thread.id, sending);
+      sending.finally(() => {
+        if (this.noting.get(thread.id) === sending)
+          this.noting.delete(thread.id);
+      });
     }
     this.changed();
     this.onHumanAsked?.(q);
@@ -20499,6 +20505,7 @@ ${text}`.slice(0, 4000);
     });
   }
   async sendMessage(peer, msg, thread) {
+    await this.noting.get(thread);
     let queued = false;
     for (const f of msg.files ?? []) {
       const of = Math.max(1, Math.ceil(f.size / FILE_CHUNK));

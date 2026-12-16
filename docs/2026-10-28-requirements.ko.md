@@ -240,6 +240,12 @@
 - **왜:** 시간을 넘긴 기다림은 시험 본문이 아니라 준비 단계(`pairUp`의 `settled`)였다. 저장한 상태에 읽지 않은 소식이 하나도 없을 때까지 기다리는데, 그 앞의 `wait_for_message`는 첫 소식에서 돌아온다. 느린 러너에서 연결 직후 늦게 닿은 소식은 아무도 읽지 않아 저장한 상태에 계속 남았고, 기다림은 20초 한도를 넘겼다. 제품 코드 문제는 아니다.
 - **어떻게 고쳤나:** `settled`가 기다리는 동안 `inbox`로 남은 소식을 읽어 간다. 기다림 helper(`until`)는 시간을 넘기면 무엇을 기다렸는지(로그 줄 이름, 들어야 할 소식, 조건)와 걸린 시간을 오류에 함께 적는다.
 
+### 2026-12-13: 「답 안 함」 MCP 시험이 macOS CI에서 가끔 실패하던 것
+
+- **무엇이:** v0.21.0 main push CI(run 49046645375, 커밋 1ba2102)의 macos-latest에서 `test/mcp.test.ts`의 「a message asking for the human opens a question window by itself, and "no answer (later)" goes back to the sender」가 실패했다. 보낸 쪽이 받은 소식에 「사람에게 묻는 중」 알림(`kind: 'note'`)이 없었다. PR CI에서는 통과했다.
+- **왜:** 제품 코드 문제다. 받는 쪽이 사람 확인 글을 질문 창에 띄우면서 보내는 알림은 기다리지 않고 따로 날아가고, 사람이 곧바로 「답 안 함」을 고르면 그 답도 따로 날아간다. 두 글이 서로를 기다리지 않아 답이 알림을 앞지를 수 있었고, 시험은 답이 닿는 순간 모으기를 멈췄다. 보낸 쪽에서는 알림이 답 뒤에 오거나 놓친 것처럼 보였다.
+- **어떻게 고쳤나:** 그 대화의 다음 글(`sendMessage`)은 보내는 중인 알림이 끝난 뒤에 보낸다(`bridge.ts`의 `noting`). 시험은 알림이 답보다 먼저 닿는 것까지 본다. 기다림 helper(`until`, `gather`)는 실패하면 무엇을 기다렸는지와 그때까지 받은 소식을 오류에 적는다.
+
 ## 2026-12-13: 인계 모드 (F1)
 
 사람 요청(요지, X 트렌드 조사 세션을 거쳐 전달): X 트렌드 원문 대조로 나온 기능 아이디어 F1~F9 를 개발하라. 그 첫 번째가 인계 모드다. 한도나 모델 때문에 도구를 바꾸거나 다른 사람에게 일을 넘기면 받은 AI가 처음부터 시작한다. 지금은 사람이 복붙이나 md 파일로 맥락을 옮긴다. 근거 원문(X): @xevrion_the1, @Novlyx(「you hit the Claude Code limit, switch to Codex, and it starts from zero」, 「HANDOFF.md … what it was doing, what's done, what failed and the next step」), @BibekBhandari_(AGENT_STATUS.md).
