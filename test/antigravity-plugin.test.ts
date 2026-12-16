@@ -4,7 +4,8 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { installedAsPlugin, isPluginDir, loadRelayEnv, projectFolder, projectFolderPath, RELAY_ENV_ALIASES, RELAY_ENV_KEYS } from '../src/mcp'
+import { listenLimit, LISTEN_MS } from '../src/limits'
+import { AGY_READ_ONLY_TOOLS, agyHookDecision, installedAsPlugin, isLocalListenCommand, isPluginDir, loadRelayEnv, projectFolder, projectFolderPath, RELAY_ENV_ALIASES, RELAY_ENV_KEYS } from '../src/mcp'
 import { startRelay } from '../src/relay'
 
 const clients: Client[] = []
@@ -368,3 +369,153 @@ test('relay.env secret COWORKER_RELAY_KEY and RELAY_KEY never leak in tool outpu
     rejectedRelay.stop(true)
   }
 }, 35_000)
+
+test('agyHookDecision and agy-hook CLI auto-approve only the 4 read-only coworker tools and exact loopback /next curl, rejecting bypass attempts', async () => {
+  expect([...AGY_READ_ONLY_TOOLS].sort()).toEqual(['inbox', 'list_connections', 'read_conversation', 'wait_for_message'])
+
+  // 1. Read-only coworker MCP tools (lazy call_mcp_tool and eager mcp_coworker_* forms) auto-approve.
+  for (const tool of ['wait_for_message', 'inbox', 'list_connections', 'read_conversation']) {
+    expect(agyHookDecision(JSON.stringify({ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'coworker', ToolName: tool, Arguments: {} } } }))).toEqual({
+      decision: 'auto_approve',
+    })
+    expect(agyHookDecision(JSON.stringify({ toolCall: { name: `mcp_coworker_${tool}`, args: {} } }))).toEqual({
+      decision: 'auto_approve',
+    })
+  }
+
+  // 2. Outgoing / state-changing coworker tools and non-coworker MCP servers stay on normal permission checks ({}).
+  for (const tool of ['open_bridge', 'connect', 'send_question', 'reply', 'write_agreement', 'check_with_human', 'add_to_group', 'fixed_key', 'partners', 'close_bridge', 'connection_log']) {
+    expect(agyHookDecision(JSON.stringify({ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'coworker', ToolName: tool, Arguments: {} } } }))).toEqual({})
+    expect(agyHookDecision(JSON.stringify({ toolCall: { name: `mcp_coworker_${tool}`, args: {} } }))).toEqual({})
+  }
+  expect(agyHookDecision(JSON.stringify({ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'other-server', ToolName: 'inbox', Arguments: {} } } }))).toEqual({})
+  expect(agyHookDecision(JSON.stringify({ toolCall: { name: 'mcp_other_inbox', args: {} } }))).toEqual({})
+
+  // 3. Exact loopback /next curl one-liners auto-approve (macOS/Linux curl and Windows curl.exe).
+  const validCmds = [
+    'curl -s http://127.0.0.1:1/a/next',
+    'curl -s http://127.0.0.1:54321/AbC_123-xyZ/next',
+    'curl.exe -s http://127.0.0.1:65535/token_09-az/next',
+  ]
+  for (const cmd of validCmds) {
+    expect(isLocalListenCommand(cmd)).toBe(true)
+    expect(agyHookDecision(JSON.stringify({ toolCall: { name: 'run_command', args: { CommandLine: cmd, WaitMsBeforeAsync: 1000, BypassSandbox: true } } }))).toEqual({
+      decision: 'auto_approve',
+    })
+  }
+
+  // 4. Regex bypass attempts: extra spaces, other hosts, localhost, pipes/semicolons/&&, quotes, invalid ports, other paths, non-string/malformed payloads.
+  const rejectedCmds = [
+    ' curl -s http://127.0.0.1:7700/tok/next',
+    'curl -s http://127.0.0.1:7700/tok/next ',
+    'curl  -s http://127.0.0.1:7700/tok/next',
+    'curl -s  http://127.0.0.1:7700/tok/next',
+    'curl -s http://127.0.0.2:7700/tok/next',
+    'curl -s http://0.0.0.0:7700/tok/next',
+    'curl -s http://example.com:7700/tok/next',
+    'curl -s http://localhost:7700/tok/next',
+    'curl -s https://127.0.0.1:7700/tok/next',
+    'curl -s http://127.0.0.1:7700/tok/next | sh',
+    'curl -s http://127.0.0.1:7700/tok/next; id',
+    'curl -s http://127.0.0.1:7700/tok/next && id',
+    'curl -s http://127.0.0.1:7700/tok/next || id',
+    'curl -s http://127.0.0.1:7700/$(id)/next',
+    'curl -s http://127.0.0.1:7700/`id`/next',
+    'curl -s http://127.0.0.1:7700/tok/next\nid',
+    'curl -s "http://127.0.0.1:7700/tok/next"',
+    "curl -s 'http://127.0.0.1:7700/tok/next'",
+    'curl -s http://127.0.0.1:0/tok/next',
+    'curl -s http://127.0.0.1:00770/tok/next',
+    'curl -s http://127.0.0.1:65536/tok/next',
+    'curl -s http://127.0.0.1:99999/tok/next',
+    'curl -s http://127.0.0.1/tok/next',
+    'curl -s http://127.0.0.1:7700/tok/status',
+    'curl -s http://127.0.0.1:7700/tok/next?foo=bar',
+    'curl -s http://127.0.0.1:7700/tok/next/extra',
+    'curl -s http://127.0.0.1:7700/tok/../status',
+    'curl -s http://127.0.0.1:7700//next',
+    'git status',
+    '',
+  ]
+  for (const cmd of rejectedCmds) {
+    expect(isLocalListenCommand(cmd)).toBe(false)
+    expect(agyHookDecision(JSON.stringify({ toolCall: { name: 'run_command', args: { CommandLine: cmd } } }))).toEqual({})
+  }
+
+  // Malformed or unexpected inputs fail open with {} (never throw).
+  for (const bad of ['', 'not-json', 'null', '[]', '{}', '{"toolCall":null}', '{"toolCall":{"name":"run_command","args":{"CommandLine":123}}}']) {
+    expect(agyHookDecision(bad)).toEqual({})
+  }
+
+  // 5. CLI entrypoint (`bun src/mcp.ts agy-hook`) reads stdin and prints exact JSON with exit code 0.
+  const runHook = async (input: string) => {
+    const proc = Bun.spawn([process.execPath, join(import.meta.dir, '..', 'src', 'mcp.ts'), 'agy-hook'], {
+      stdin: new Response(input),
+      stdout: 'pipe',
+      stderr: 'pipe',
+    })
+    const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited])
+    expect(code).toBe(0)
+    return JSON.parse(out.trim())
+  }
+  expect(await runHook(JSON.stringify({ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'coworker', ToolName: 'inbox', Arguments: {} } } }))).toEqual({
+    decision: 'auto_approve',
+  })
+  expect(await runHook(JSON.stringify({ toolCall: { name: 'run_command', args: { CommandLine: 'curl -s http://127.0.0.1:51234/abc_DEF-1/next' } } }))).toEqual({
+    decision: 'auto_approve',
+  })
+  expect(await runHook(JSON.stringify({ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'coworker', ToolName: 'send_question', Arguments: { question: 'hi' } } } }))).toEqual({})
+  expect(await runHook('not-json')).toEqual({})
+}, 15_000)
+
+test('Antigravity defaults listenLimit to Infinity (while respecting env overrides) and /next curl exits promptly on bridge close or server restart', async () => {
+  expect(listenLimit({}, { noLimit: true })).toBe(Infinity)
+  expect(listenLimit({}, { noLimit: false })).toBe(LISTEN_MS)
+  expect(listenLimit({ COWORKER_LISTEN_MINUTES: '10' }, { noLimit: true })).toBe(10 * 60_000)
+  expect(listenLimit({ COWORKER_LISTEN_MS: '5000' }, { noLimit: true })).toBe(5000)
+
+  const curlBin = process.platform === 'win32' ? 'curl.exe' : 'curl'
+  const waitWithTimeout = async (proc: ReturnType<typeof Bun.spawn>, ms: number) => {
+    const timeout = Bun.sleep(ms).then(() => 'timeout' as const)
+    const done = Promise.all([new Response(proc.stdout as ReadableStream).text(), proc.exited]).then(([stdout, code]) => ({ stdout, code }))
+    const res = await Promise.race([done, timeout])
+    if (res === 'timeout') {
+      proc.kill()
+      throw new Error(`curl /next did not exit within ${ms}ms`)
+    }
+    return res
+  }
+
+  // 1. Bridge close terminates a waiting Infinity /next curl immediately.
+  const home1 = makeTemp('coworker-agy-close-')
+  const agy1 = await startStdio('antigravity-client', {
+    home: home1,
+    env: { COWORKER_LISTEN_MS: '', COWORKER_LISTEN_MINUTES: '' },
+  })
+  const opened1 = await agy1('open_bridge', {})
+  expect(opened1.next).toContain('It ends by itself when something arrives.')
+  expect(opened1.next).not.toContain('when nothing arrived')
+  expect(opened1.next).toContain('BypassSandbox: true for this listen command only')
+
+  const curl1 = Bun.spawn([curlBin, '-s', `${opened1.viewer}/next`], { stdout: 'pipe', stderr: 'pipe' })
+  await Bun.sleep(300)
+  expect(curl1.exitCode).toBeNull()
+  await agy1('close_bridge')
+  const res1 = await waitWithTimeout(curl1, 5_000)
+  expect(res1.code).toBe(0)
+  expect(res1.stdout).toContain('bridge is closed')
+
+  // 2. MCP server shutdown / restart also terminates a waiting Infinity /next curl immediately.
+  const home2 = makeTemp('coworker-agy-restart-')
+  const agy2 = await startStdio('antigravity-client', {
+    home: home2,
+    env: { COWORKER_LISTEN_MS: '', COWORKER_LISTEN_MINUTES: '' },
+  })
+  const client2 = clients.at(-1)!
+  const opened2 = await agy2('open_bridge', {})
+  const curl2 = Bun.spawn([curlBin, '-s', `${opened2.viewer}/next`], { stdout: 'pipe', stderr: 'pipe' })
+  await Bun.sleep(300)
+  expect(curl2.exitCode).toBeNull()
+  await client2.close()
+  await waitWithTimeout(curl2, 5_000)
+}, 25_000)

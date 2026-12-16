@@ -13,11 +13,12 @@ import { createSession } from './session'
 import { version } from '../package.json'
 import { wake } from './wake'
 
-// 실행 방법은 여섯이다.
+// 실행 방법은 일곱이다.
 //   bun coworker.js                    Claude Code·Codex·Antigravity 가 플러그인으로 띄우는 stdio MCP 서버. 세션 하나를 맡는다.
 //   bun coworker.js serve              coworker 앱. 이 PC의 여러 세션을 127.0.0.1 의 HTTP 로 받는다. 디렉터리판 플러그인이 여기에 붙는다.
 //   bun coworker.js autostart on|off   로그인할 때 앱을 켤지 정한다.
 //   bun coworker.js wake               Claude Code 세션을 다시 켰을 때 플러그인 훅이 띄운다. 그사이 온 소식으로 AI를 깨운다.
+//   bun coworker.js agy-hook           Antigravity PreToolUse 훅. 읽기 전용 coworker 도구 넷과 로컬 /next 듣기 명령 한 줄만 자동 승인한다.
 //   bun coworker.js version            이 파일의 판 번호를 찍는다. 앱이 새 판을 받았을 때 제대로 받았는지 이것으로 본다.
 //   bun coworker.js keep list|stop     세션이 닫힌 동안 지킴이가 쥐고 있는 다리를 보여 주거나 놓는다. 지킴이 자체도 이 명령으로 뜬다(keep.ts).
 const CANONICAL_RELAY_ENV_KEYS = [
@@ -76,6 +77,56 @@ export function loadRelayEnv(home: string, env: Record<string, string | undefine
   }
 }
 
+export const AGY_READ_ONLY_TOOLS = new Set(['wait_for_message', 'inbox', 'list_connections', 'read_conversation'])
+
+const LOCAL_LISTEN_RE = /^(?:curl|curl\.exe) -s http:\/\/127\.0\.0\.1:(\d{1,5})\/[A-Za-z0-9_-]+\/next$/
+
+export function isLocalListenCommand(cmd: unknown): boolean {
+  if (typeof cmd !== 'string') return false
+  const m = LOCAL_LISTEN_RE.exec(cmd)
+  if (!m) return false
+  const portText = m[1]!
+  if (portText.startsWith('0')) return false
+  const port = Number(portText)
+  return Number.isInteger(port) && port >= 1 && port <= 65535
+}
+
+// Antigravity PreToolUse 훅(plugin/hooks.json). 읽기 전용 coworker 도구 넷과 로컬 127.0.0.1 /next 듣기 명령 한 줄만 auto_approve 한다.
+// 보내는 도구와 그 밖의 명령은 {} 를 돌려줘 일반 권한 검사에 맡기며, auto_approve 도 사용자가 직접 둔 deny/ask 규칙은 존중한다.
+export function agyHookDecision(raw: string): { decision?: 'auto_approve' } {
+  let payload: unknown
+  try {
+    payload = JSON.parse(raw)
+  } catch {
+    return {}
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return {}
+  const toolCall = (payload as { toolCall?: unknown }).toolCall
+  if (!toolCall || typeof toolCall !== 'object' || Array.isArray(toolCall)) return {}
+  const name = (toolCall as { name?: unknown }).name
+  const args = (toolCall as { args?: unknown }).args
+  if (typeof name !== 'string') return {}
+  if (name === 'call_mcp_tool') {
+    if (!args || typeof args !== 'object' || Array.isArray(args)) return {}
+    const { ServerName, ToolName } = args as { ServerName?: unknown; ToolName?: unknown }
+    if (ServerName === 'coworker' && typeof ToolName === 'string' && AGY_READ_ONLY_TOOLS.has(ToolName)) {
+      return { decision: 'auto_approve' }
+    }
+    return {}
+  }
+  if (name.startsWith('mcp_coworker_') && AGY_READ_ONLY_TOOLS.has(name.slice('mcp_coworker_'.length))) {
+    return { decision: 'auto_approve' }
+  }
+  if (name === 'run_command') {
+    if (!args || typeof args !== 'object' || Array.isArray(args)) return {}
+    if (isLocalListenCommand((args as { CommandLine?: unknown }).CommandLine)) {
+      return { decision: 'auto_approve' }
+    }
+    return {}
+  }
+  return {}
+}
+
 if (import.meta.main) {
   const home = process.env.COWORKER_HOME ?? join(homedir(), '.coworker')
   const command = process.argv[2]
@@ -85,7 +136,10 @@ if (import.meta.main) {
     await serve({ home })
   } else if (command === 'autostart') process.exit(await autostart(process.argv[3], home))
   else if (command === 'wake') process.exit(await wake(home, await Bun.stdin.text()))
-  else if (command === 'keep') {
+  else if (command === 'agy-hook') {
+    console.log(JSON.stringify(agyHookDecision(await Bun.stdin.text())))
+    process.exit(0)
+  } else if (command === 'keep') {
     loadRelayEnv(home)
     process.exit(await keep(home, process.argv.slice(3)))
   } else if (command === 'version') console.log(version)

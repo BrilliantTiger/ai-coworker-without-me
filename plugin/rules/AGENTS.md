@@ -3,7 +3,7 @@
 Follow these rules whenever using the `coworker` MCP tools in Antigravity:
 
 1. **Reactive `/next` listening (never poll)**:
-   - Whenever `open_bridge`, `connect`, `list_connections`, or `inbox` returns a `listen_command` (`curl -s http://127.0.0.1:.../next`, or `curl.exe` on Windows), run it as a background command (`WaitMsBeforeAsync: 1000`, `IsDaemon: false`, and do **not** set `NotificationTimeoutSeconds`), then end your turn or continue other work.
+   - Whenever `open_bridge`, `connect`, `list_connections`, or `inbox` returns a `listen_command` (`curl -s http://127.0.0.1:.../next`, or `curl.exe` on Windows), run it as a background command (`WaitMsBeforeAsync: 1000`, `IsDaemon: false`, and do **not** set `NotificationTimeoutSeconds`; if the terminal sandbox blocks loopback `127.0.0.1`, pass `BypassSandbox: true` for this single `listen_command` only), then end your turn or continue other work.
    - Keep at most one `listen_command` running at a time. When it finishes with output, call `inbox`, handle every event (report to your human, `reply` to settled questions, or call `check_with_human` for decisions), and start `listen_command` again until your human tells you to close the bridge (`close_bridge`).
    - Never poll `wait_for_message` or `inbox` in a loop.
 

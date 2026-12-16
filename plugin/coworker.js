@@ -30287,14 +30287,14 @@ var given = (text) => {
   const n = Number(text);
   return text !== undefined && text.trim() !== "" && Number.isFinite(n) && n >= 0 ? n : undefined;
 };
-function listenLimit(env = process.env) {
+function listenLimit(env = process.env, opts) {
   const ms = given(env.COWORKER_LISTEN_MS);
   if (ms !== undefined)
     return ms ? Math.min(ms, TIMER_MAX_MS) : Infinity;
   const minutes = given(env.COWORKER_LISTEN_MINUTES);
   if (minutes !== undefined)
     return minutes ? Math.min(minutes * 60000, TIMER_MAX_MS) : Infinity;
-  return env.CLAUDE_CODE_ENTRYPOINT === "cli" ? Infinity : LISTEN_MS;
+  return env.CLAUDE_CODE_ENTRYPOINT === "cli" || opts?.noLimit ? Infinity : LISTEN_MS;
 }
 function limitAfterCut(waitedMs, current, floorMs = given(process.env.COWORKER_LISTEN_CUT_FLOOR_MS) || LISTEN_FLOOR_MS, minuteMs = given(process.env.COWORKER_LISTEN_CUT_MINUTE_MS) || 60000) {
   const limit = Math.round(waitedMs / minuteMs) * minuteMs;
@@ -33526,6 +33526,7 @@ class Viewer {
   stop() {
     for (const done of [...this.wakers])
       done("");
+    this.listener?.("");
     this.listener = undefined;
     for (const server of this.outsideServers.values())
       server.stop(true);
@@ -34245,7 +34246,8 @@ ${text}` : "";
   const listenCommand = () => background() ? viewerOf().listenCommand() : undefined;
   const tellFirst = () => background() && !viewer?.listening ? " Write all of this to your human in your reply first, and only then start listening." : "";
   let keptLimit;
-  const listenMs = () => viewer?.listenLimit ?? keptLimit ?? listenLimit();
+  const defaultListenMs = () => listenLimit(process.env, { noLimit: isAntigravity() });
+  const listenMs = () => viewer?.listenLimit ?? keptLimit ?? defaultListenMs();
   const span = (ms) => {
     const [n, unit] = ms >= 60000 ? [Math.round(ms / 60000), "minute"] : [Math.round(ms / 1000), "second"];
     return `${n} ${unit}${n === 1 ? "" : "s"}`;
@@ -34262,7 +34264,7 @@ ${text}` : "";
     const ms = listenMs();
     if (isAntigravity()) {
       const ends = Number.isFinite(ms) ? `It ends by itself when something arrives, and after ${span(ms)} when nothing arrived.` : "It ends by itself when something arrives.";
-      return `Keep listening in the background, so your human can keep talking to you: run \`${command}\` in the background (WaitMsBeforeAsync: 1000, IsDaemon: false, without NotificationTimeoutSeconds), then end your turn. Do not wait for it and do not call wait_for_message. ${ends} Every time it ends, call inbox, handle what it shows, and run the command in the background again. If you cannot run it, call wait_for_message instead.`;
+      return `Keep listening in the background, so your human can keep talking to you: run \`${command}\` in the background (WaitMsBeforeAsync: 1000, IsDaemon: false, without NotificationTimeoutSeconds; if the terminal sandbox blocks loopback access, pass BypassSandbox: true for this listen command only), then end your turn. Do not wait for it and do not call wait_for_message. ${ends} Every time it ends, call inbox, handle what it shows, and run the command in the background again. If you cannot run it, call wait_for_message instead.`;
     }
     const how = Number.isFinite(ms) ? `run_in_background: true, timeout: ${listenTimeout(ms)}` : "run_in_background: true";
     const ends = Number.isFinite(ms) ? `It ends by itself when something arrives, and after ${span(ms)} when nothing arrived.` : "It ends by itself when something arrives.";
@@ -34635,7 +34637,7 @@ ${say.about(t.peerName, t.subject)}` : ""}`;
     viewer = undefined;
   }
   const viewerAt = opts.viewerAddress?.trim() ? viewAddress(opts.viewerAddress) : undefined;
-  const viewerOf = () => viewer ??= new Viewer(getBridge(), { pushes: channel, at: viewerAt, listenMs: keptLimit });
+  const viewerOf = () => viewer ??= new Viewer(getBridge(), { pushes: channel, at: viewerAt, listenMs: keptLimit ?? defaultListenMs() });
   const viewerUrl = async () => {
     await viewerOf().ready();
     return viewerOf().start();
@@ -35468,6 +35470,58 @@ function loadRelayEnv(home, env = process.env) {
       env[key] = fromFile;
   }
 }
+var AGY_READ_ONLY_TOOLS = new Set(["wait_for_message", "inbox", "list_connections", "read_conversation"]);
+var LOCAL_LISTEN_RE = /^(?:curl|curl\.exe) -s http:\/\/127\.0\.0\.1:(\d{1,5})\/[A-Za-z0-9_-]+\/next$/;
+function isLocalListenCommand(cmd) {
+  if (typeof cmd !== "string")
+    return false;
+  const m = LOCAL_LISTEN_RE.exec(cmd);
+  if (!m)
+    return false;
+  const portText = m[1];
+  if (portText.startsWith("0"))
+    return false;
+  const port = Number(portText);
+  return Number.isInteger(port) && port >= 1 && port <= 65535;
+}
+function agyHookDecision(raw) {
+  let payload;
+  try {
+    payload = JSON.parse(raw);
+  } catch {
+    return {};
+  }
+  if (!payload || typeof payload !== "object" || Array.isArray(payload))
+    return {};
+  const toolCall = payload.toolCall;
+  if (!toolCall || typeof toolCall !== "object" || Array.isArray(toolCall))
+    return {};
+  const name = toolCall.name;
+  const args = toolCall.args;
+  if (typeof name !== "string")
+    return {};
+  if (name === "call_mcp_tool") {
+    if (!args || typeof args !== "object" || Array.isArray(args))
+      return {};
+    const { ServerName, ToolName } = args;
+    if (ServerName === "coworker" && typeof ToolName === "string" && AGY_READ_ONLY_TOOLS.has(ToolName)) {
+      return { decision: "auto_approve" };
+    }
+    return {};
+  }
+  if (name.startsWith("mcp_coworker_") && AGY_READ_ONLY_TOOLS.has(name.slice("mcp_coworker_".length))) {
+    return { decision: "auto_approve" };
+  }
+  if (name === "run_command") {
+    if (!args || typeof args !== "object" || Array.isArray(args))
+      return {};
+    if (isLocalListenCommand(args.CommandLine)) {
+      return { decision: "auto_approve" };
+    }
+    return {};
+  }
+  return {};
+}
 if (import.meta.main) {
   const home = process.env.COWORKER_HOME ?? join9(homedir3(), ".coworker");
   const command = process.argv[2];
@@ -35478,7 +35532,10 @@ if (import.meta.main) {
     process.exit(await autostart(process.argv[3], home));
   else if (command === "wake")
     process.exit(await wake(home, await Bun.stdin.text()));
-  else if (command === "keep") {
+  else if (command === "agy-hook") {
+    console.log(JSON.stringify(agyHookDecision(await Bun.stdin.text())));
+    process.exit(0);
+  } else if (command === "keep") {
     loadRelayEnv(home);
     process.exit(await keep(home, process.argv.slice(3)));
   } else if (command === "version")
@@ -35579,9 +35636,12 @@ function workingDir() {
   }
 }
 export {
+  AGY_READ_ONLY_TOOLS,
   RELAY_ENV_ALIASES,
   RELAY_ENV_KEYS,
+  agyHookDecision,
   installedAsPlugin,
+  isLocalListenCommand,
   isPluginDir,
   loadRelayEnv,
   projectFolder,

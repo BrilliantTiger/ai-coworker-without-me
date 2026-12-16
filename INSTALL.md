@@ -74,6 +74,8 @@ Claude Code는 coworker 도구를 쓸 때마다 허용 창을 띄운다. 읽기�
 
 Codex는 따로 할 것이 없다. 읽기만 하는 도구는 승인 없이 쓰고, 보내는 도구는 쓸 때마다 승인을 묻는다.
 
+Antigravity도 따로 설정할 것이 없다. 플러그인의 훅(`plugin/hooks.json`)이 읽기 전용 도구 넷(`wait_for_message`, `inbox`, `list_connections`, `read_conversation`)과 이 PC 안의 `/next` 듣기 명령 한 줄만 기본 승인 창 없이 통과시키고, 보내는 도구와 그 밖의 명령은 그대로 승인을 묻는다(사용자가 직접 둔 `deny`/`ask` 규칙이 있으면 그 규칙이 우선한다).
+
 ### 4. 켜기
 
 Claude Code는 coworker를 쓸 프로젝트 폴더에서 채널 옵션을 붙여 켠다.
@@ -164,6 +166,8 @@ agy plugin install https://github.com/BrilliantTiger/ai-coworker-without-me/tree
 ```
 
 질문 보내기, 답하기처럼 상대에게 보내는 도구는 계속 허용 창이 뜬다. 무엇이 나가는지 보고 허용한다.
+
+Antigravity도 따로 설정할 것이 없다. 플러그인의 훅(`plugin/hooks.json`)이 읽기 전용 도구 넷(`wait_for_message`, `inbox`, `list_connections`, `read_conversation`)과 이 PC 안의 `/next` 듣기 명령 한 줄만 기본 승인 창 없이 통과시키고, 보내는 도구와 그 밖의 명령은 그대로 승인을 묻는다(사용자가 직접 둔 `deny`/`ask` 규칙이 있으면 그 규칙이 우선한다).
 
 ### 4. 켜기
 

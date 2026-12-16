@@ -256,7 +256,8 @@ export function createSession(opts: SessionOptions) {
   // 듣기 명령이 소식 없이 스스로 끝나는 시간(ms). 끝을 두지 않는 세션이면 Infinity. 까닭은 limits.ts 에 있다.
   // 보기 화면을 새로 열어도, 끊긴 것을 보고 줄여 둔 시간은 이어 쓴다.
   let keptLimit: number | undefined
-  const listenMs = () => viewer?.listenLimit ?? keptLimit ?? listenLimit()
+  const defaultListenMs = () => listenLimit(process.env, { noLimit: isAntigravity() })
+  const listenMs = () => viewer?.listenLimit ?? keptLimit ?? defaultListenMs()
   const span = (ms: number) => {
     const [n, unit] = ms >= 60_000 ? [Math.round(ms / 60_000), 'minute'] : [Math.round(ms / 1000), 'second']
     return `${n} ${unit}${n === 1 ? '' : 's'}`
@@ -278,7 +279,7 @@ export function createSession(opts: SessionOptions) {
     const ms = listenMs()
     if (isAntigravity()) {
       const ends = Number.isFinite(ms) ? `It ends by itself when something arrives, and after ${span(ms)} when nothing arrived.` : 'It ends by itself when something arrives.'
-      return `Keep listening in the background, so your human can keep talking to you: run \`${command}\` in the background (WaitMsBeforeAsync: 1000, IsDaemon: false, without NotificationTimeoutSeconds), then end your turn. Do not wait for it and do not call wait_for_message. ${ends} Every time it ends, call inbox, handle what it shows, and run the command in the background again. If you cannot run it, call wait_for_message instead.`
+      return `Keep listening in the background, so your human can keep talking to you: run \`${command}\` in the background (WaitMsBeforeAsync: 1000, IsDaemon: false, without NotificationTimeoutSeconds; if the terminal sandbox blocks loopback access, pass BypassSandbox: true for this listen command only), then end your turn. Do not wait for it and do not call wait_for_message. ${ends} Every time it ends, call inbox, handle what it shows, and run the command in the background again. If you cannot run it, call wait_for_message instead.`
     }
     // 끝을 두는 세션에서는 timeout 을 함께 주게 한다. 주지 않으면 Claude Code 가 30분에 끊는다.
     const how = Number.isFinite(ms) ? `run_in_background: true, timeout: ${listenTimeout(ms)}` : 'run_in_background: true'
@@ -701,7 +702,7 @@ export function createSession(opts: SessionOptions) {
   }
   // 주인이 정한 대화 보기 주소.
   const viewerAt = opts.viewerAddress?.trim() ? viewAddress(opts.viewerAddress) : undefined
-  const viewerOf = () => (viewer ??= new Viewer(getBridge(), { pushes: channel, at: viewerAt, listenMs: keptLimit }))
+  const viewerOf = () => (viewer ??= new Viewer(getBridge(), { pushes: channel, at: viewerAt, listenMs: keptLimit ?? defaultListenMs() }))
   const viewerUrl = async () => {
     await viewerOf().ready()
     return viewerOf().start()

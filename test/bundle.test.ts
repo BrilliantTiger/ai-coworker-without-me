@@ -86,6 +86,15 @@ test('Antigravity plugin manifest, MCP config, assets, and rules are packaged cl
   expect(mcpConfig.mcpServers.coworker.cwd).toBeUndefined()
 
   expect(existsSync(join(pluginDir, 'rules', 'AGENTS.md'))).toBe(true)
+  const agyHooksPath = join(pluginDir, 'hooks.json')
+  expect(existsSync(agyHooksPath)).toBe(true)
+  const agyHooks = json(agyHooksPath)
+  expect(agyHooks['coworker-listen'].PreToolUse).toEqual([
+    {
+      matcher: 'run_command|call_mcp_tool|mcp_coworker_.*',
+      hooks: [{ type: 'command', command: 'bun --no-install ./coworker.js agy-hook', timeout: 5 }],
+    },
+  ])
   expect(existsSync(join(pluginDir, 'hooks'))).toBe(false)
 })
 
