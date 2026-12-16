@@ -16501,8 +16501,8 @@ async function autostart(mode, home) {
 
 // src/bridge.ts
 import { createHash as createHash4, randomUUID } from "crypto";
-import { appendFileSync as appendFileSync2, chmodSync as chmodSync2, closeSync, existsSync as existsSync4, mkdirSync as mkdirSync5, openSync, readdirSync, readFileSync as readFileSync4, readSync, renameSync as renameSync4, rmSync as rmSync2, statSync as statSync2, writeFileSync as writeFileSync4 } from "fs";
-import { basename, dirname as dirname2, extname, isAbsolute, join as join4, relative, resolve as resolve2 } from "path";
+import { appendFileSync as appendFileSync2, chmodSync as chmodSync2, closeSync, existsSync as existsSync4, mkdirSync as mkdirSync6, openSync, readdirSync, readFileSync as readFileSync4, readSync, renameSync as renameSync5, rmSync as rmSync3, statSync as statSync2, writeFileSync as writeFileSync5 } from "fs";
+import { basename, dirname as dirname3, extname, isAbsolute, join as join4, relative, resolve as resolve2 } from "path";
 
 // src/agreement.ts
 import { createHash } from "crypto";
@@ -16875,6 +16875,37 @@ class LinkLog {
   }
 }
 
+// src/savefile.ts
+import { mkdirSync as mkdirSync3, renameSync as renameSync2, rmSync as rmSync2, writeFileSync as writeFileSync2 } from "fs";
+import { dirname as dirname2 } from "path";
+var PAUSE_MS = 10;
+var HELD = new Set(["EPERM", "EBUSY", "EACCES"]);
+function writeOver(path, text, options = {}) {
+  const { waitMs = 0, rename = renameSync2, held = process.platform === "win32" } = options;
+  const tmp = `${path}.${process.pid}.tmp`;
+  try {
+    mkdirSync3(dirname2(path), { recursive: true, mode: 448 });
+    writeFileSync2(tmp, text, { mode: 384 });
+    const end = Date.now() + waitMs;
+    for (;; ) {
+      try {
+        rename(tmp, path);
+        return true;
+      } catch (e) {
+        const code = e?.code;
+        if (!held || typeof code !== "string" || !HELD.has(code) || Date.now() >= end)
+          throw e;
+        Bun.sleepSync(PAUSE_MS);
+      }
+    }
+  } catch {
+    try {
+      rmSync2(tmp, { force: true });
+    } catch {}
+    return false;
+  }
+}
+
 // src/text.ts
 function utf8Text(bytes) {
   if (bytes.includes(0))
@@ -16898,7 +16929,7 @@ function fileText(bytes) {
 
 // src/identity.ts
 var import_tweetnacl2 = __toESM(require_nacl_fast(), 1);
-import { chmodSync, existsSync as existsSync3, mkdirSync as mkdirSync3, readFileSync as readFileSync2, renameSync as renameSync2, writeFileSync as writeFileSync2 } from "fs";
+import { chmodSync, existsSync as existsSync3, mkdirSync as mkdirSync4, readFileSync as readFileSync2, renameSync as renameSync3, writeFileSync as writeFileSync3 } from "fs";
 import { join as join2 } from "path";
 var cache = new Map;
 function pcIdentity(home) {
@@ -16925,12 +16956,12 @@ function loadOrMake(path) {
   } catch {}
   const pair = import_tweetnacl2.default.sign.keyPair();
   try {
-    mkdirSync3(join2(path, ".."), { recursive: true, mode: 448 });
+    mkdirSync4(join2(path, ".."), { recursive: true, mode: 448 });
     if (existsSync3(path))
       return loadOrMake(path);
     const temp = `${path}.${process.pid}.tmp`;
-    writeFileSync2(temp, JSON.stringify({ publicKey: toB64(pair.publicKey), secretKey: toB64(pair.secretKey) }), { mode: 384 });
-    renameSync2(temp, path);
+    writeFileSync3(temp, JSON.stringify({ publicKey: toB64(pair.publicKey), secretKey: toB64(pair.secretKey) }), { mode: 384 });
+    renameSync3(temp, path);
     chmodSync(path, 384);
     return JSON.parse(readFileSync2(path, "utf8")).publicKey === toB64(pair.publicKey) ? pair : loadOrMake(path);
   } catch {
@@ -16953,7 +16984,7 @@ function checkPc(value, to, from) {
 }
 
 // src/fixed.ts
-import { mkdirSync as mkdirSync4, readFileSync as readFileSync3, renameSync as renameSync3, writeFileSync as writeFileSync3 } from "fs";
+import { mkdirSync as mkdirSync5, readFileSync as readFileSync3, renameSync as renameSync4, writeFileSync as writeFileSync4 } from "fs";
 import { join as join3 } from "path";
 var fileOf = (home) => join3(home, "fixed.json");
 function savedKeys(home) {
@@ -16968,10 +16999,10 @@ function savedKeys(home) {
 }
 function write(home, list) {
   try {
-    mkdirSync4(home, { recursive: true, mode: 448 });
+    mkdirSync5(home, { recursive: true, mode: 448 });
     const temp = `${fileOf(home)}.${process.pid}.tmp`;
-    writeFileSync3(temp, JSON.stringify(list.slice(-50), null, 2), { mode: 384 });
-    renameSync3(temp, fileOf(home));
+    writeFileSync4(temp, JSON.stringify(list.slice(-50), null, 2), { mode: 384 });
+    renameSync4(temp, fileOf(home));
   } catch {}
 }
 function keepKey(home, entry) {
@@ -17074,7 +17105,7 @@ function pathInside(folder, name) {
   const base = resolve2(folder);
   const full = resolve2(base, name);
   const rel = relative(base, full);
-  if (!rel || rel !== name || rel.startsWith("..") || isAbsolute(rel) || dirname2(full) !== base)
+  if (!rel || rel !== name || rel.startsWith("..") || isAbsolute(rel) || dirname3(full) !== base)
     return;
   return full;
 }
@@ -17190,6 +17221,10 @@ var HISTORY_MAX = 30000;
 var AGREEMENT_NOT_SAVED = "this agreement was shown but could not be saved as a file on this PC. Tell your human, and keep its text another way if it is needed later";
 var NO_PEERS = "no connected session yet; open the bridge and exchange a connection code first. If this session was connected before coworker restarted, call open_bridge with resume set to the session_id from that earlier result";
 var POLL_FRESH_MS = 60000;
+var SAVE_WAIT_MS = 100;
+var SAVE_LAST_WAIT_MS = 500;
+var SAVE_RETRY_MS = 200;
+var SAVE_RETRIES = 25;
 var firstLine = (text) => text.trim().split(`
 `)[0].slice(0, 80);
 var isHandoffThread = (t) => !!t.messages[0]?.handoff;
@@ -17291,7 +17326,7 @@ var savedPeer = (p) => ({
   given: p.given
 });
 var TICK_MS = 5000;
-var PAUSE_MS = 30000;
+var PAUSE_MS2 = 30000;
 
 class Bridge {
   keys;
@@ -17351,6 +17386,7 @@ class Bridge {
   relayState = "off";
   relayWaiters = [];
   saveTimer;
+  saveMisses = 0;
   forget = false;
   opts;
   awaySince;
@@ -17990,9 +18026,9 @@ class Bridge {
     let handoffFile;
     if (tmp) {
       try {
-        mkdirSync5(tmp, { recursive: true, mode: 448 });
+        mkdirSync6(tmp, { recursive: true, mode: 448 });
         handoffFile = join4(tmp, "HANDOFF.md");
-        writeFileSync4(handoffFile, `${text}
+        writeFileSync5(handoffFile, `${text}
 `, { mode: 384 });
       } catch {
         handoffFile = undefined;
@@ -18003,7 +18039,7 @@ class Bridge {
       return await this.askPeers(peers, text, undefined, opts.answers ?? "all", !needsHuman, opts.category, opts.attach, opts.reviewed === true, { handoff, note, handoffFile, ...needsHuman ? { needsHuman: true } : {} });
     } finally {
       if (tmp)
-        rmSync2(tmp, { recursive: true, force: true });
+        rmSync3(tmp, { recursive: true, force: true });
     }
   }
   async refreshCan(peer) {
@@ -18896,15 +18932,15 @@ ${f.evidence}`).join(`
     this.saveTimer = undefined;
     if (this.opts.saveTo) {
       if (this.forget)
-        rmSync2(this.opts.saveTo, { force: true });
+        rmSync3(this.opts.saveTo, { force: true });
       else
-        this.save();
+        this.save(true);
     }
     if (this.forget)
       for (const kind of ["out", "partial"]) {
         const dir = this.filesDir(kind);
         if (dir)
-          rmSync2(dir, { recursive: true, force: true });
+          rmSync3(dir, { recursive: true, force: true });
       }
     if (this.forget)
       this.keptRelaySecret = undefined;
@@ -18984,7 +19020,7 @@ ${f.evidence}`).join(`
       this.stoppedByHuman = !!payload.stop && !!this.opts.keeper;
       this.stopReason = this.stoppedByHuman ? "a human told the keeper to stop (keep stop); the bridge is down until its session starts again" : this.opts.keeper ? "a session on this PC took this bridge over from the keeper" : "another session on this PC took over this bridge";
       this.handedOver = true;
-      this.save();
+      this.save(true);
       this.watcher?.("moved");
       this.watcher = undefined;
       setTimeout(() => {
@@ -20198,22 +20234,29 @@ ${text}`.slice(0, 4000);
   dirty() {
     if (!this.opts.saveTo || this.saveTimer || !this.server)
       return;
+    this.saveMisses = 0;
     this.saveTimer = setTimeout(() => {
       this.saveTimer = undefined;
       this.save();
     }, 100);
     this.saveTimer.unref?.();
   }
-  save() {
+  save(last = false) {
     const path = this.opts.saveTo;
     if (!path || !this.server)
       return;
-    try {
-      mkdirSync5(dirname2(path), { recursive: true, mode: 448 });
-      const tmp = `${path}.${process.pid}.tmp`;
-      writeFileSync4(tmp, JSON.stringify(this.snapshot()), { mode: 384 });
-      renameSync4(tmp, path);
-    } catch {}
+    const waitMs = last ? SAVE_LAST_WAIT_MS : this.saveMisses ? 0 : SAVE_WAIT_MS;
+    if (writeOver(path, JSON.stringify(this.snapshot()), { waitMs })) {
+      this.saveMisses = 0;
+      return;
+    }
+    if (last || ++this.saveMisses > SAVE_RETRIES || this.saveTimer)
+      return;
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = undefined;
+      this.save();
+    }, SAVE_RETRY_MS);
+    this.saveTimer.unref?.();
   }
   takeToken(token, from) {
     if (typeof token !== "string")
@@ -20494,13 +20537,13 @@ ${text}`.slice(0, 4000);
     const maybe = found.filter((f) => f.kind === "password or secret");
     if (maybe.length && !reviewed)
       throw new Error(`nothing was sent: a file may contain a password or secret (${list(maybe)}). Scripts and settings files often look like this without holding a real secret. Show these places to your human. If your human says none of them is a real secret, send again with files_reviewed_by_human: true`);
-    mkdirSync5(dir, { recursive: true, mode: 448 });
+    mkdirSync6(dir, { recursive: true, mode: 448 });
     return read.map((f) => {
       const id = randomUUID();
       const file = pathInside(dir, id);
       if (!file)
         throw new Error("nothing was sent: this session has no folder to keep files in");
-      writeFileSync4(file, f.bytes, { mode: 384 });
+      writeFileSync5(file, f.bytes, { mode: 384 });
       return { id, name: f.name, size: f.bytes.length, sha256: createHash4("sha256").update(f.bytes).digest("hex"), path: f.path };
     });
   }
@@ -20544,7 +20587,7 @@ ${text}`.slice(0, 4000);
         continue;
       const file = pathInside(dir, f.id);
       if (file)
-        rmSync2(file, { force: true });
+        rmSync3(file, { force: true });
     }
   }
   dropStagedChunks(peer, sent) {
@@ -20558,7 +20601,7 @@ ${text}`.slice(0, 4000);
         continue;
       const file = pathInside(partial, `${peerId(peer.key)}-${f.id}`);
       if (file)
-        rmSync2(file, { force: true });
+        rmSync3(file, { force: true });
     }
   }
   takeChunk(peer, p) {
@@ -20578,16 +20621,16 @@ ${text}`.slice(0, 4000);
       return;
     try {
       if (p.seq === 0) {
-        mkdirSync5(dir, { recursive: true, mode: 448 });
+        mkdirSync6(dir, { recursive: true, mode: 448 });
         const mine = readdirSync(dir).filter((n) => n.startsWith(prefix));
         for (const n of mine) {
           const old = pathInside(dir, n);
           if (old && Date.now() - statSync2(old).mtimeMs > 24 * 60 * 60000)
-            rmSync2(old, { force: true });
+            rmSync3(old, { force: true });
         }
         if (!existsSync4(path) && readdirSync(dir).filter((n) => n.startsWith(prefix)).length >= MAX_FILES * 2)
           return;
-        writeFileSync4(path, bytes, { mode: 384 });
+        writeFileSync5(path, bytes, { mode: 384 });
       } else if (existsSync4(path) && statSync2(path).size === p.seq * FILE_CHUNK)
         appendFileSync2(path, bytes);
     } catch {}
@@ -20605,7 +20648,7 @@ ${text}`.slice(0, 4000);
       const from = partial ? pathInside(partial, `${peerId(peer.key)}-${f.id}`) : undefined;
       const fail = (problem) => {
         if (from)
-          rmSync2(from, { force: true });
+          rmSync3(from, { force: true });
         return [{ ...note, ok: false, problem }];
       };
       if (!from || !received || !isThreadId(thread.id))
@@ -20627,11 +20670,11 @@ ${text}`.slice(0, 4000);
         const folder = pathInside(received, thread.id);
         if (!folder)
           return fail("no_folder");
-        mkdirSync5(folder, { recursive: true, mode: 448 });
+        mkdirSync6(folder, { recursive: true, mode: 448 });
         const to = freePath(folder, note.name);
         if (!to)
           return fail("no_folder");
-        renameSync4(from, to);
+        renameSync5(from, to);
         chmodSync2(to, 384);
         return [{ ...note, name: basename(to), path: to, ok: true }];
       } catch {
@@ -20670,7 +20713,7 @@ ${text}`.slice(0, 4000);
     this.ticker = setInterval(() => {
       this.checkWaits();
       const t = Date.now();
-      if (t - last > PAUSE_MS)
+      if (t - last > PAUSE_MS2)
         this.log.write("this_pc_paused", { for_s: Math.round((t - last) / 1000), what: "this computer was asleep or stopped; nothing could get through meanwhile" });
       last = t;
       if (++n % 6 === 0) {
@@ -21209,8 +21252,8 @@ ${log.join(`
 
 `);
     try {
-      mkdirSync5(dir, { recursive: true, mode: 448 });
-      writeFileSync4(path, `${text}
+      mkdirSync6(dir, { recursive: true, mode: 448 });
+      writeFileSync5(path, `${text}
 `, { mode: 384 });
       return path;
     } catch {
@@ -21254,8 +21297,8 @@ ${log.join(`
 
 `);
     try {
-      mkdirSync5(dir, { recursive: true, mode: 448 });
-      writeFileSync4(path, `${text}
+      mkdirSync6(dir, { recursive: true, mode: 448 });
+      writeFileSync5(path, `${text}
 `, { mode: 384 });
       return path;
     } catch {
@@ -21273,15 +21316,15 @@ ${log.join(`
     if (!path)
       return;
     try {
-      mkdirSync5(dirname2(path), { recursive: true, mode: 448 });
+      mkdirSync6(dirname3(path), { recursive: true, mode: 448 });
       const state = { name: this.name, port: this.port, pid: process.pid, addrs: this.addrs(), code: this.lastCode, updatedAt: now() };
-      writeFileSync4(path, JSON.stringify(state, null, 2), { mode: 384 });
+      writeFileSync5(path, JSON.stringify(state, null, 2), { mode: 384 });
     } catch {}
   }
   removeState() {
     const path = this.statePath();
     if (path)
-      rmSync2(path, { force: true });
+      rmSync3(path, { force: true });
   }
 }
 
@@ -21360,7 +21403,7 @@ function detectChannel(env = process.env) {
 
 // src/keep.ts
 import { spawn as spawn2 } from "child_process";
-import { existsSync as existsSync5, readFileSync as readFileSync6, writeFileSync as writeFileSync5 } from "fs";
+import { existsSync as existsSync5, readFileSync as readFileSync6, writeFileSync as writeFileSync6 } from "fs";
 import { basename as basename2, resolve as resolve4 } from "path";
 
 // src/notify.ts
@@ -21404,7 +21447,7 @@ function run2(command, args, env) {
 }
 
 // src/resume.ts
-import { readdirSync as readdirSync2, readFileSync as readFileSync5, rmSync as rmSync3, statSync as statSync3 } from "fs";
+import { readdirSync as readdirSync2, readFileSync as readFileSync5, rmSync as rmSync4, statSync as statSync3 } from "fs";
 import { join as join5, resolve as resolve3 } from "path";
 function savedPath(home, id) {
   const dir = join5(resolve3(home), "sessions");
@@ -21500,7 +21543,7 @@ function pruneSaved(home) {
       continue;
     try {
       if (name.endsWith(".tmp") && Date.now() - statSync3(path).mtimeMs > 60000)
-        rmSync3(path, { force: true });
+        rmSync4(path, { force: true });
     } catch {}
   }
 }
@@ -21842,7 +21885,7 @@ async function stopAll(home) {
       state.keep = false;
       state.keptBy = undefined;
       state.keptSince = undefined;
-      writeFileSync5(path, JSON.stringify(state), { mode: 384 });
+      writeFileSync6(path, JSON.stringify(state), { mode: 384 });
     } catch {}
     console.log(`stopped keeping ${e.saved.name} (port ${e.saved.port})`);
     stopped++;
@@ -30216,7 +30259,7 @@ var EMPTY_COMPLETION_RESULT = {
 import { randomUUID as randomUUID2 } from "crypto";
 
 // src/hint.ts
-import { existsSync as existsSync6, mkdirSync as mkdirSync6, writeFileSync as writeFileSync6 } from "fs";
+import { existsSync as existsSync6, mkdirSync as mkdirSync7, writeFileSync as writeFileSync7 } from "fs";
 import { join as join6 } from "path";
 var HINT = [
   "coworker: \uB3D9\uB8CC\uAC00 \uBCF4\uB0B8 \uC9C8\uBB38\uC774 \uC774 \uC138\uC158\uC5D0 \uBC14\uB85C \uB4E4\uC5B4\uC624\uAC8C \uD558\uB824\uBA74 Claude Code\uB97C \uC774\uB807\uAC8C \uCF1C\uC138\uC694.",
@@ -30228,8 +30271,8 @@ function firstTimeHint(home) {
   const seen = join6(home, "hint-shown");
   if (existsSync6(seen))
     return;
-  mkdirSync6(home, { recursive: true });
-  writeFileSync6(seen, `${new Date().toISOString()}
+  mkdirSync7(home, { recursive: true });
+  writeFileSync7(seen, `${new Date().toISOString()}
 `);
   return HINT;
 }
@@ -30269,12 +30312,12 @@ function waitSeconds(requested, short, limitMs = LISTEN_MS) {
 }
 
 // src/session.ts
-import { rmSync as rmSync5 } from "fs";
+import { rmSync as rmSync6 } from "fs";
 import { homedir as homedir2 } from "os";
 import { isAbsolute as isAbsolute2, join as join8 } from "path";
 
 // src/update.ts
-import { closeSync as closeSync2, mkdirSync as mkdirSync7, openSync as openSync2, renameSync as renameSync5, rmSync as rmSync4, statSync as statSync4, writeFileSync as writeFileSync7 } from "fs";
+import { closeSync as closeSync2, mkdirSync as mkdirSync8, openSync as openSync2, renameSync as renameSync6, rmSync as rmSync5, statSync as statSync4, writeFileSync as writeFileSync8 } from "fs";
 import { join as join7 } from "path";
 var MARKETPLACE = "ai-coworker-without-me";
 var PLUGIN = `coworker@${MARKETPLACE}`;
@@ -30383,15 +30426,15 @@ async function appUpdate(script, current, home, deps = {}) {
     });
     if (!text?.slice(0, 500).includes(BANNER))
       return;
-    writeFileSync7(tmp, text);
+    writeFileSync8(tmp, text);
     if (await (deps.versionOf ?? versionOfFile)(tmp).catch(() => {
       return;
     }) !== latest)
       return;
-    renameSync5(tmp, script);
+    renameSync6(tmp, script);
     return { to: latest };
   } finally {
-    rmSync4(tmp, { force: true });
+    rmSync5(tmp, { force: true });
     release();
   }
 }
@@ -30401,15 +30444,15 @@ function command(name) {
 function lock(home) {
   const path = join7(home, "update.lock");
   try {
-    mkdirSync7(home, { recursive: true, mode: 448 });
+    mkdirSync8(home, { recursive: true, mode: 448 });
     closeSync2(openSync2(path, "wx"));
-    return () => rmSync4(path, { force: true });
+    return () => rmSync5(path, { force: true });
   } catch {
     try {
       if (Date.now() - statSync4(path).mtimeMs > STALE_LOCK_MS) {
-        rmSync4(path, { force: true });
+        rmSync5(path, { force: true });
         closeSync2(openSync2(path, "wx"));
-        return () => rmSync4(path, { force: true });
+        return () => rmSync5(path, { force: true });
       }
     } catch {}
     return;
@@ -34371,7 +34414,7 @@ ${text}` : "";
       const b = Bridge.restore(saved, bridgeOptions());
       adopt(b);
       b.persist();
-      rmSync5(path, { force: true });
+      rmSync6(path, { force: true });
       return b;
     }
     switchTo(id);

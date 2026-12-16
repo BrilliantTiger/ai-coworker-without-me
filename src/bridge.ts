@@ -10,6 +10,7 @@ import { hostForUrl, localAddresses } from './net'
 import { boxOf } from './box'
 import { assertNoSecrets, findSecrets, type Found } from './secrets'
 import { LinkLog, MAX_LOG_LINES, type LogEntry } from './linklog'
+import { writeOver } from './savefile'
 import { fileText } from './text'
 import { checkPc, pcClaim, pcIdentity } from './identity'
 import { dropKey, keepKey, savedKeys } from './fixed'
@@ -867,6 +868,12 @@ const NO_PEERS =
   'no connected session yet; open the bridge and exchange a connection code first. If this session was connected before coworker restarted, call open_bridge with resume set to the session_id from that earlier result'
 // 상대가 이 시간 안에 가져가러 왔으면, 상대는 이쪽 메시지를 스스로 가져가는 중이다.
 const POLL_FRESH_MS = 60_000
+// 상태 저장이 막혔을 때(savefile.ts). 처음에는 SAVE_WAIT_MS 까지 기다려 보고, 못 쓰면 SAVE_RETRY_MS 마다 SAVE_RETRIES 번까지 다시 쓴다.
+// 마지막 저장은 SAVE_LAST_WAIT_MS 까지 기다려 본다.
+const SAVE_WAIT_MS = 100
+const SAVE_LAST_WAIT_MS = 500
+const SAVE_RETRY_MS = 200
+const SAVE_RETRIES = 25
 const firstLine = (text: string) => text.trim().split('\n')[0]!.slice(0, 80)
 // 인계로 시작한 대화인가. 인계는 대화의 첫 글에만 붙는다.
 const isHandoffThread = (t: Thread) => !!t.messages[0]?.handoff
@@ -1074,6 +1081,8 @@ export class Bridge {
   relayState: RelayState = 'off'
   private relayWaiters: Array<() => void> = []
   private saveTimer?: ReturnType<typeof setTimeout>
+  // 내리 못 쓴 저장의 수. 쓰면 0 으로 돌아간다.
+  private saveMisses = 0
   // close 로 닫았으면 저장한 상태를 지운다. 프로세스가 끝나서 닫힐 때는 다시 켤 때를 위해 남긴다.
   private forget = false
   private readonly opts: Required<Omit<BridgeOptions, 'home' | 'relay' | 'relayKey' | 'relayOnly' | 'keys' | 'saveTo' | 'clock' | 'keeper' | 'guard'>> & {
@@ -2773,7 +2782,7 @@ export class Bridge {
     this.saveTimer = undefined
     if (this.opts.saveTo) {
       if (this.forget) rmSync(this.opts.saveTo, { force: true })
-      else this.save()
+      else this.save(true)
     }
     // 사람이 브릿지를 닫았으면 보내려고 둔 사본과 받다 만 조각을 지운다. 받은 파일은 사람의 것이라 남긴다.
     if (this.forget)
@@ -2863,7 +2872,7 @@ export class Bridge {
           ? 'a session on this PC took this bridge over from the keeper'
           : 'another session on this PC took over this bridge'
       this.handedOver = true
-      this.save()
+      this.save(true)
       // 이 프로세스를 지켜보던 지킴이는 물러난다. 이어받은 쪽이 자기 지킴이를 세운다.
       this.watcher?.('moved')
       this.watcher = undefined
@@ -4140,6 +4149,8 @@ export class Bridge {
   // 바뀐 것을 조금 모았다가 한 번에 저장한다.
   private dirty() {
     if (!this.opts.saveTo || this.saveTimer || !this.server) return
+    // 새로 바뀐 것은 처음부터 다시 해 본다(앞서 거듭 못 써서 그만둔 뒤라도).
+    this.saveMisses = 0
     this.saveTimer = setTimeout(() => {
       this.saveTimer = undefined
       this.save()
@@ -4147,15 +4158,25 @@ export class Bridge {
     this.saveTimer.unref?.()
   }
 
-  private save() {
+  // 못 썼으면 조금 뒤에 다시 쓴다. Windows 에서는 다른 프로세스가 상태 파일을 읽는 순간에 저장이 실패한다(savefile.ts).
+  // 전에는 실패를 그냥 넘겨서, 다음에 무엇이 바뀔 때까지 디스크에 옛 상태가 남았다.
+  // 처음 못 썼을 때만 SAVE_WAIT_MS 까지 기다려 보고, 이어서 다시 할 때는 한 번씩만 해 본다. 쓸 수 없는 폴더에서 이 프로세스가 거듭 멈추지 않게 하려는 것이다.
+  // SAVE_RETRIES 번 내리 못 쓰면 그만둔다. 다음에 무엇이 바뀌면 다시 해 본다.
+  // last: 이 프로세스의 마지막 저장이다(다리를 멈추거나 넘겨줄 때). 다시 할 기회가 없어서 더 오래 기다려 본다.
+  private save(last = false) {
     const path = this.opts.saveTo
     if (!path || !this.server) return
-    try {
-      mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-      const tmp = `${path}.${process.pid}.tmp`
-      writeFileSync(tmp, JSON.stringify(this.snapshot()), { mode: 0o600 })
-      renameSync(tmp, path)
-    } catch {}
+    const waitMs = last ? SAVE_LAST_WAIT_MS : this.saveMisses ? 0 : SAVE_WAIT_MS
+    if (writeOver(path, JSON.stringify(this.snapshot()), { waitMs })) {
+      this.saveMisses = 0
+      return
+    }
+    if (last || ++this.saveMisses > SAVE_RETRIES || this.saveTimer) return
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = undefined
+      this.save()
+    }, SAVE_RETRY_MS)
+    this.saveTimer.unref?.()
   }
 
   // 코드는 한 세션만 들어오게 한 번 쓰면 끝난다. 다만 그 코드로 들어왔던 바로 그 세션(같은 키)이 다시 들고 오면 받아 준다.
