@@ -3,6 +3,7 @@ import { appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, openSync, 
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { Server } from 'bun'
 import { agreementFileName, isAgreement, renderAgreement, type Agreement } from './agreement'
+import { cleanHandoff, handoffTitle, isHandoff, oldPeerText, renderHandoff, type Handoff } from './handoff'
 import { decodeCode, encodeCode, type ConnectionCode } from './code'
 import { fromB64, newKeyPair, open, randomToken, ReplayGuard, seal, toB64, type KeyPair, type Sealed } from './crypto'
 import { hostForUrl, localAddresses } from './net'
@@ -186,7 +187,8 @@ const BATCH_BYTES = 600 * 1024
 // group_keys: 그룹 동료가 발급한 고정 접근키의 이름표만 그룹 안에서 공유한다.
 // rooms: 그룹 방(room, groupMsgId)을 알아듣는다(0.20.0 이상). 모르는 상대에게는 방의 다른 사람 글을 알림으로 보낸다.
 // deliver: 글마다 받음 · AI가 읽음 · 사람에게 보임 표시(mark)를 주고받고, 답 글의 사람 확인 표시와 「답 안 함」을 알아듣는다(0.21.0 이상).
-const CAN = ['files', 'refusals', 'group', 'needs_human', 'fixed', 'peer_relay', 'group_keys', 'rooms', 'deliver']
+// handoff: 인계(글의 handoff 항목)를 알아듣는다(0.22.0 이상). 모르는 상대에게는 일반 글과 붙인 HANDOFF.md 로 보낸다.
+const CAN = ['files', 'refusals', 'group', 'needs_human', 'fixed', 'peer_relay', 'group_keys', 'rooms', 'deliver', 'handoff']
 
 // 고정 접근키(2026-12-07, 사람이 정함: 「특정 그룹에 들어오는 특정 사람이 세션이 바뀌어도 바로 접근 가능하게 고정 키」).
 // 시간 제한 없이 여러 번 쓴다. 처음 쓴 PC의 신원 키(pc)에 묶여서, 그 뒤로는 그 PC의 세션만 들어온다.
@@ -280,6 +282,8 @@ export type ThreadMessage = {
   text: string
   context?: string
   agreement?: Agreement
+  // 인계(2026-12-13). 대화의 첫 글(질문)에만 붙는다. 받은 쪽은 상대 이름을 쓴 사람으로 다시 담는다.
+  handoff?: Handoff
   // 사람이 질문 창에서 고르거나 직접 써서 정한 답.
   human?: boolean
   // 사람이 대화 보기 화면에서 직접 쓴 질문(2026-12-03). 질문에만 붙는다.
@@ -384,6 +388,10 @@ export type BridgeEvent =
       status: ThreadStatus
       ask?: AskInfo | AskProgress
       agreement?: Agreement
+      // 인계다. 받은 AI는 「다음 단계」부터 이어서 일한다. file 에 이 PC에 남긴 Markdown 파일이 있다.
+      handoff?: Handoff
+      // 인계를 보낸 세션의 AI가 닫혀 있다(그때부터). 되물어도 그 세션이 다시 열릴 때까지 답이 없다.
+      their_ai_session?: string
       file?: string
       // 합의문을 파일로 남기지 못했다. 사람에게 알린다.
       not_saved?: string
@@ -428,7 +436,8 @@ export type BridgeEvent =
       at: string
     }
   // 상대의 AI 세션이 닫혀 있다(연결은 그대로다). 그 PC의 지킴이가 글을 받아 두고, 세션이 다시 열리면 그쪽 AI가 읽는다.
-  | { type: 'peer_session_closed'; peer: string; since: string; at: string }
+  // handoffs: 그 세션이 이쪽에 넘긴 인계 대화들. 되물어도 그 세션이 다시 열릴 때까지 답이 없다.
+  | { type: 'peer_session_closed'; peer: string; since: string; handoffs?: string[]; at: string }
   | { type: 'undelivered'; to: string; thread?: string; reason: string; at: string }
   // 이 브릿지를 같은 PC의 다른 세션이 이어받았다. 이 세션은 더 듣지 않는다.
   | { type: 'moved'; at: string }
@@ -539,6 +548,8 @@ type WireMessage = {
   context?: string
   ask?: AskInfo
   agreement?: Agreement
+  // 인계. 질문에만 단다. can 에 handoff 가 없는 옛 판에는 보내지 않고, 글과 HANDOFF.md 첨부로 대신한다.
+  handoff?: Handoff
   human?: boolean
   // 사람이 대화 보기 화면에서 직접 쓴 질문. 이 항목을 모르는 옛 판은 그냥 질문으로 받는다.
   byHuman?: boolean
@@ -586,7 +597,24 @@ const ASKS = /[?？](?![A-Za-z0-9_%=&-])/
 // 받는 쪽 사람의 결정을 청하는 질문. 이 표시를 모르는 옛 판에게는 글 앞에 안내를 붙여 보낸다(그 판의 AI가 글을 읽고 사람에게 넘기게).
 const NEEDS_HUMAN_NOTE_KO = '[사람 결정 요청] AI가 정하지 말고, 담당 사람에게 물어(check_with_human) 그 결정으로 답해 주세요.' + String.fromCharCode(10, 10)
 const NEEDS_HUMAN_NOTE_EN = '[Human decision requested] Do not decide this yourself: ask your human (check_with_human) and answer with their decision.' + String.fromCharCode(10, 10)
-type QuestionExtra = { byHuman?: boolean; needsHuman?: boolean; room?: string; wireRoom?: WireRoom; groupMsgId?: string; alsoAsked?: boolean }
+// handoff: 인계로 보낸다. note 는 인계에 덧붙인 말이다. handoffFile 은 인계를 모르는 옛 판 상대에게 붙여 보낼 HANDOFF.md 의 자리다.
+type QuestionExtra = { byHuman?: boolean; needsHuman?: boolean; room?: string; wireRoom?: WireRoom; groupMsgId?: string; alsoAsked?: boolean; handoff?: Handoff; note?: string; handoffFile?: string }
+
+// 인계 쓰기 도구로 받는 것. 빈 칸은 「없음」으로 적힌다.
+export type HandoffInput = {
+  goal: string
+  done?: string[]
+  doing?: string[]
+  failed?: { what: string; why: string }[]
+  next?: string[]
+  decisions?: { decision: string; why: string }[]
+  files?: string[]
+}
+export type HandoffOptions = { note?: string; attach?: string[]; reviewed?: boolean; needsHuman?: boolean; category?: string; answers?: AnswerMode }
+// 인계를 받아 보여 줬지만 파일로 남기지 못했을 때 AI가 사람에게 전할 말.
+export const HANDOFF_NOT_SAVED = 'this handoff was shown but could not be saved as a file on this PC. Tell your human, and keep its text another way if it is needed later'
+// 인계를 모르는 옛 판 상대에게 어떻게 갔는지 보낸 AI에게 알린다.
+const HANDOFF_AS_TEXT = 'it runs a coworker older than 0.22.0, which does not know handoffs: it went as a plain message, with the same content attached as HANDOFF.md when that session takes files. Its AI reads it as a normal message'
 function wireText(peer: Peer, text: string, needsHuman?: boolean, kind: 'question' | 'answer' = 'question') {
   if (!needsHuman || peer.can?.includes(kind === 'question' ? 'needs_human' : 'deliver')) return text
   return (KOREAN.test(text) ? NEEDS_HUMAN_NOTE_KO : NEEDS_HUMAN_NOTE_EN) + text
@@ -840,6 +868,8 @@ const NO_PEERS =
 // 상대가 이 시간 안에 가져가러 왔으면, 상대는 이쪽 메시지를 스스로 가져가는 중이다.
 const POLL_FRESH_MS = 60_000
 const firstLine = (text: string) => text.trim().split('\n')[0]!.slice(0, 80)
+// 인계로 시작한 대화인가. 인계는 대화의 첫 글에만 붙는다.
+const isHandoffThread = (t: Thread) => !!t.messages[0]?.handoff
 // AI에게 보이는 보낸 글의 표시. 표시를 아는 상대면 받음 · AI가 읽음 · 사람에게 보임과 그때를, 모르는 옛 판이면 그렇다고 적는다.
 const marksOf = (peer: Peer | undefined, m: ThreadMessage) =>
   m.from !== 'me'
@@ -1748,6 +1778,56 @@ export class Bridge {
     return this.askPeers(await this.resolvePeers(to), question, context, answers, noAnswer, category, files, reviewed, needsHuman ? { needsHuman: true } : {})
   }
 
+  // 인계를 보낸다(2026-12-13). 받는 사람 고르기는 send_question 과 같다(1:1, 1:N, 그룹 모두). 질문 하나로 가고, 답이 필요 없는 글이다:
+  // 받은 AI는 답하지 않고 이어서 일하며, 궁금한 것은 같은 대화에 reply 로 묻는다. needsHuman 이면 받는 쪽 사람 화면에도 바로 뜬다(0.21.0 규칙).
+  // 인계를 모르는 옛 판(can 에 handoff 가 없음)에게는 안내를 붙인 일반 글과 HANDOFF.md 첨부로 보낸다. 양쪽 PC에 같은 내용을 handoffs/ 에 남긴다.
+  async handoff(to: string | string[] | undefined, input: HandoffInput, opts: HandoffOptions = {}) {
+    const handoff: Handoff = {
+      by: this.name,
+      goal: input.goal,
+      done: input.done ?? [],
+      doing: input.doing ?? [],
+      failed: (input.failed ?? []).map(f => ({ what: f.what, why: f.why })),
+      next: input.next ?? [],
+      decisions: (input.decisions ?? []).map(d => ({ decision: d.decision, why: d.why })),
+      files: input.files ?? [],
+    }
+    if (!isHandoff(handoff)) throw new Error('nothing was sent: the handoff is too long or has an empty item. Fill each item with text (leave a list out when there is nothing for it)')
+    const note = opts.note?.trim() || undefined
+    const text = [`# ${handoffTitle(handoff)}`, ...(note ? [note] : []), renderHandoff(handoff)].join('\n\n')
+    this.checkText({ handoff: text })
+    const peers = await this.resolvePeers(to)
+    // 인계를 아는지 모르는 상대에게는 한 번 물어본다(그사이 새 판으로 올렸을 수 있다).
+    await Promise.all(peers.filter(p => !p.can?.includes('handoff') && !this.down.has(p.key)).map(p => this.refreshCan(p)))
+    // 인계를 모르지만 파일은 받는 상대에게 붙일 HANDOFF.md. 받을 파일 수가 이미 꽉 찼으면 글로만 간다.
+    const old = peers.some(p => !p.can?.includes('handoff') && p.can?.includes('files')) && (opts.attach?.length ?? 0) < MAX_FILES
+    const root = this.opts.home ? pathInside(this.opts.home, 'handoffs') : undefined
+    const tmp = old && root ? pathInside(root, `.out-${randomUUID()}`) : undefined
+    let handoffFile: string | undefined
+    if (tmp) {
+      try {
+        mkdirSync(tmp, { recursive: true, mode: 0o700 })
+        handoffFile = join(tmp, 'HANDOFF.md')
+        writeFileSync(handoffFile, `${text}\n`, { mode: 0o600 })
+      } catch {
+        handoffFile = undefined
+      }
+    }
+    try {
+      const needsHuman = opts.needsHuman === true
+      return await this.askPeers(peers, text, undefined, opts.answers ?? 'all', !needsHuman, opts.category, opts.attach, opts.reviewed === true, { handoff, note, handoffFile, ...(needsHuman ? { needsHuman: true } : {}) })
+    } finally {
+      if (tmp) rmSync(tmp, { recursive: true, force: true })
+    }
+  }
+
+  private async refreshCan(peer: Peer) {
+    try {
+      const pong = await this.deliver(peer, { type: 'ping' })
+      if (pong.type === 'pong') this.learn(peer, peer.about, pong.can)
+    } catch {}
+  }
+
   // 사람이 대화 보기 화면에서 상대에게 직접 묻는다(2026-12-03, 사람이 정함: 「사람이 웹에서 직접 물어볼 수 잇게」,
   // 「사람이 웹에서 물어보면 내 AI가 알아야할거고, 상대 AI한테는 다이렉트로 갈거고」).
   // 받는 쪽은 이름이 아니라 키로 받는다. 이름은 상대가 정한 글이라 「everyone」 같은 이름으로 다른 세션들을 가리킬 수 있다.
@@ -2145,7 +2225,9 @@ export class Bridge {
   private async askPeers(peers: Peer[], question: string, context?: string, answers: AnswerMode = 'all', noAnswer = false, category?: string, files?: string[], reviewed = false, extra: QuestionExtra = {}) {
     // 파일은 아무에게도 보내기 전에 모두 확인한다. 받는 사람마다 사본을 따로 둔다(한 사람에게 다 가면 그 사본만 지운다).
     if (files?.length) await this.assertTakesFiles(peers)
-    const staged = peers.map(p => this.stage(files, reviewed))
+    // 인계를 모르는 옛 판 상대에게는 HANDOFF.md 를 함께 붙인다(파일을 받는 판이면).
+    const extraFile = (p: Peer) => (extra.handoffFile && !p.can?.includes('handoff') && p.can?.includes('files') ? [...(files ?? []), extra.handoffFile] : files)
+    const staged = peers.map(p => this.stage(extraFile(p), reviewed))
     if (peers.length === 1) return this.sendQuestion(peers[0]!, question, context, undefined, noAnswer, category, staged[0], extra)
     // 함께 물은 세션의 이름은 서로에게 간다. 외부 세션의 이름은 거기에 넣지 않는다.
     const ask: AskInfo = { id: randomUUID().slice(0, 8), to: peers.map(p => p.name), answers }
@@ -2172,12 +2254,15 @@ export class Bridge {
     const byHuman = extra.byHuman === true
     this.checkText({ question, context, category })
     const label = cleanCategory(category)
+    const handoff = extra.handoff
+    // 인계를 아는 상대면 handoff 항목을 함께 보내고, 모르면 안내를 붙인 글로 보낸다.
+    const knows = !!handoff && !!peer.can?.includes('handoff')
     const thread: Thread = {
       id: randomUUID().slice(0, 8),
       peer: peer.key,
       peerName: peer.name,
       peerAddr: whereIs(peer),
-      subject: firstLine(question),
+      subject: handoff ? handoffTitle(handoff) : firstLine(question),
       startedBy: 'me',
       status: 'waiting_for_peer',
       ask,
@@ -2194,14 +2279,17 @@ export class Bridge {
     const wireAsk = { ask }
     const mark = { ...(byHuman ? { byHuman: true } : {}), ...(extra.needsHuman && !notice.noAnswer ? { needsHuman: true } : {}) }
     const gid = extra.groupMsgId ? { groupMsgId: extra.groupMsgId } : {}
-    const msg: WireMessage = { id: randomUUID(), thread: thread.id, subject: thread.subject, kind: 'question', text: wireText(peer, question, mark.needsHuman), context, ...wireAsk, ...notice, ...mark, category: label, ...wireFiles(files), ...(extra.wireRoom ? { room: extra.wireRoom } : {}), ...gid, at: now() }
-    thread.messages.push({ id: msg.id, from: 'me', kind: msg.kind, text: question, context: msg.context, ...notice, ...mark, ...gid, ...(extra.alsoAsked ? { alsoAsked: true } : {}), ...(files.length ? { files } : {}), at: msg.at })
+    const onWire = handoff && !knows ? oldPeerText(handoff, this.name, extra.note) : question
+    const msg: WireMessage = { id: randomUUID(), thread: thread.id, subject: thread.subject, kind: 'question', text: wireText(peer, onWire, mark.needsHuman), context, ...wireAsk, ...notice, ...mark, category: label, ...(knows ? { handoff } : {}), ...wireFiles(files), ...(extra.wireRoom ? { room: extra.wireRoom } : {}), ...gid, at: now() }
+    thread.messages.push({ id: msg.id, from: 'me', kind: msg.kind, text: question, context: msg.context, ...notice, ...mark, ...(handoff ? { handoff } : {}), ...gid, ...(extra.alsoAsked ? { alsoAsked: true } : {}), ...(files.length ? { files } : {}), at: msg.at })
     this.changed()
     try {
       const delivery = await this.sendMessage(peer, msg, thread.id)
       // 짝이나 화면이 끌어온 대화(room 이 정해짐)가 아니면 짝을 같은 방에 들인다. 그룹 방이면 방에 없는 짝만 들인다.
       if (!extra.room || extra.wireRoom) this.withPartners(thread, 'opened', this.name, question, context)
-      return { thread: thread.id, to: peer.name, delivery, ...this.awayNote(peer), ...sentFiles(files) }
+      const saved = handoff ? this.saveHandoff(thread) : undefined
+      const told = handoff ? { file: saved ?? null, ...(saved ? {} : { not_saved: HANDOFF_NOT_SAVED.replace('was shown', 'went') }), ...(knows ? {} : { sent_as: HANDOFF_AS_TEXT }) } : {}
+      return { thread: thread.id, to: peer.name, delivery, ...this.awayNote(peer), ...told, ...sentFiles(files) }
     } catch (e) {
       // 보내다 만 파일 조각과 사본도 함께 치운다.
       this.outbox = this.outbox.filter(o => o.thread !== thread.id)
@@ -2222,7 +2310,11 @@ export class Bridge {
     if (direct?.self) return this.replyToSelf(direct, text, opts)
     const room = direct ? (direct.roomMembers ? direct.room : undefined) : this.roomThreads(threadId).length ? threadId : undefined
     if (!direct && !room) throw new Error(`no conversation with id ${threadId}`)
-    if (room) return this.replyInRoom(room, text, opts, direct)
+    if (room) {
+      const sent = await this.replyInRoom(room, text, opts, direct)
+      for (const t of this.roomThreads(room)) if (isHandoffThread(t)) this.saveHandoff(t)
+      return sent
+    }
     const thread = direct!
     if (!(opts.human && thread.status === 'agreed')) this.assertOpen(thread)
     this.checkText({ answer: text })
@@ -2246,6 +2338,7 @@ export class Bridge {
     const delivery = await this.sendMessage(peer, msg, thread.id).catch(e => {
       throw this.unsaid(thread, msg, before, e)
     })
+    if (isHandoffThread(thread)) this.saveHandoff(thread)
     this.withPartners(thread, 'later', this.name, text)
     return { thread: thread.id, to: peer.name, delivery, ...this.awayNote(peer), status: thread.status, ...sentFiles(files) }
   }
@@ -3015,7 +3108,9 @@ export class Bridge {
     peer.away = since
     if (since && !was) {
       this.log.write('peer_session_closed', { id: peerId(peer.key), peer: peer.name, since, what: 'their AI session is closed; their PC keeps what arrives until it starts again' })
-      this.emit({ type: 'peer_session_closed', peer: peer.name, since, at: now() })
+      // 그 세션이 이쪽에 넘긴 인계가 아직 열려 있으면 함께 알린다. 받은 쪽은 되물어도 답이 늦는 줄 안다.
+      const handoffs = [...this.threads.values()].filter(t => t.peer === peer.key && t.startedBy === 'peer' && t.messages[0]?.handoff && t.status !== 'closed' && t.status !== 'agreed').map(t => t.id)
+      this.emit({ type: 'peer_session_closed', peer: peer.name, since, ...(handoffs.length ? { handoffs } : {}), at: now() })
       return
     }
     if (!since) this.log.write('peer_session_open', { id: peerId(peer.key), peer: peer.name })
@@ -3547,6 +3642,8 @@ export class Bridge {
       forHumans: got.forHumans,
     }
     if (msg.kind === 'agreement' && !agreement) return
+    // 인계는 대화를 여는 질문에만 받는다. 쓴 사람 이름은 상대 이름으로 둔다.
+    const handoff = msg.kind === 'question' && !known && msg.handoff !== undefined ? cleanHandoff(msg.handoff, peer.name) : undefined
     this.seen.add(msg.id)
     const room = this.roomOf(peer, msg.room)
     const groupMsgId = typeof msg.groupMsgId === 'string' && msg.groupMsgId.length <= MAX_ID ? msg.groupMsgId : undefined
@@ -3587,7 +3684,7 @@ export class Bridge {
     const declined = msg.kind === 'answer' && msg.human === true && msg.declined === true
     const shown = needsHuman ? withoutNeedsHumanNote(text) : text
     const files = this.collect(peer, thread, msg.files)
-    thread.messages.push({ id: msg.id, from: 'peer', kind: msg.kind, text: shown, context, agreement, ...human, ...(byHuman ? { byHuman: true } : {}), ...(needsHuman ? { needsHuman: true } : {}), ...(declined ? { declined: true } : {}), ...(notice ? { noAnswer: true } : {}), ...(groupMsgId ? { groupMsgId } : {}), ...(files ? { files } : {}), at: now() })
+    thread.messages.push({ id: msg.id, from: 'peer', kind: msg.kind, text: shown, context, agreement, ...(handoff ? { handoff } : {}), ...human, ...(byHuman ? { byHuman: true } : {}), ...(needsHuman ? { needsHuman: true } : {}), ...(declined ? { declined: true } : {}), ...(notice ? { noAnswer: true } : {}), ...(groupMsgId ? { groupMsgId } : {}), ...(files ? { files } : {}), at: now() })
     // 받았다고 보낸 쪽에 바로 알린다. 그쪽 AI와 사람이 이 글이 닿았는지 알 수 있다.
     this.tellMark(thread, 'received', [msg.id])
     // 상대가 새로 말했다. 화면에서 정해 보낸 결정을 AI가 다시 보내는지는 더 보지 않는다.
@@ -3617,6 +3714,9 @@ export class Bridge {
     // 방을 모르는 옛 판이 쓴 글은 그 판이 방의 다른 사람에게 보내지 못한다. 이쪽이 「[이름] …」 알림으로 대신 건넨다.
     if (thread.roomMembers && thread.room && !peer.can?.includes('rooms') && (msg.kind === 'question' || msg.kind === 'answer')) this.passOn(thread, peer, shown)
     const file = agreement ? this.saveAgreement(thread) : undefined
+    // 인계 대화의 글은 오갈 때마다 그 인계 파일에 이어 적는다. 양쪽 PC에 같은 내용이 남는다.
+    const handoffFile = !agreement && isHandoffThread(thread) ? this.saveHandoff(thread) : undefined
+    const handoffNote = handoff ? { handoff, file: handoffFile, ...(handoffFile ? {} : { not_saved: HANDOFF_NOT_SAVED }), ...(peer.away ? { their_ai_session: `closed since ${peer.away}` } : {}) } : {}
     let ask: AskInfo | AskProgress | undefined = thread.ask
     if (thread.ask && thread.startedBy === 'me') {
       if (msg.kind === 'answer' && thread.ask.answers === 'one' && !this.closedAsks.has(thread.ask.id)) this.closeSiblings(thread.ask, peer, thread.id)
@@ -3625,7 +3725,7 @@ export class Bridge {
     if (msg.kind === 'question' || msg.kind === 'answer') this.withPartners(thread, known ? 'later' : 'opened', peer.name, shown, context)
     // 사람 확인을 청한 글은 AI를 거치지 않고 이쪽 사람 화면에 바로 띄운다. AI가 inbox 를 부르든 말든 사람에게 남는다.
     const direct = needsHuman && thread.status !== 'closed' ? this.showToHuman(thread, peer, shown) : false
-    this.emit({ type: 'message', thread: thread.id, from: peer.name, kind: msg.kind, text: shown, context, status: thread.status, ask, agreement, file, ...(agreement && !file ? { not_saved: AGREEMENT_NOT_SAVED } : {}), ...(files ? { files: files.map(seenFile) } : {}), ...human, ...(byHuman ? { by_human: true } : {}), ...(thread.startedByHuman ? { started_by_human: true } : {}), ...(forHuman ? { answers_your_human: true } : {}), ...(needsHuman ? { needs_human_decision: true } : {}), ...(direct ? { shown_to_your_human: true } : {}), ...(declined ? { declined_by_their_human: true } : {}), ...(notice ? { no_answer_needed: true } : {}), ...(thread.category ? { category: thread.category } : {}), ...(thread.roomMembers && thread.room ? { room: thread.room, room_members: thread.roomMembers.map(m => (m.key === this.key ? `${m.name} (you)` : m.name)) } : {}), at: now() })
+    this.emit({ type: 'message', thread: thread.id, from: peer.name, kind: msg.kind, text: shown, context, status: thread.status, ask, agreement, file, ...(agreement && !file ? { not_saved: AGREEMENT_NOT_SAVED } : {}), ...handoffNote, ...(files ? { files: files.map(seenFile) } : {}), ...human, ...(byHuman ? { by_human: true } : {}), ...(thread.startedByHuman ? { started_by_human: true } : {}), ...(forHuman ? { answers_your_human: true } : {}), ...(needsHuman ? { needs_human_decision: true } : {}), ...(direct ? { shown_to_your_human: true } : {}), ...(declined ? { declined_by_their_human: true } : {}), ...(notice ? { no_answer_needed: true } : {}), ...(thread.category ? { category: thread.category } : {}), ...(thread.roomMembers && thread.room ? { room: thread.room, room_members: thread.roomMembers.map(m => (m.key === this.key ? `${m.name} (you)` : m.name)) } : {}), at: now() })
     return undefined
   }
 
@@ -5014,6 +5114,38 @@ export class Bridge {
       `- 대화: ${thread.id}\n- 사이: ${this.name} ↔ ${thread.peerName}${thread.peerAddr ? ` (${thread.peerAddr})` : ''}\n- 시작: ${started}`,
       ...versions,
       `# 대화 기록\n\n${log.join('\n\n')}`,
+    ].join('\n\n')
+    try {
+      mkdirSync(dir, { recursive: true, mode: 0o700 })
+      writeFileSync(path, `${text}\n`, { mode: 0o600 })
+      return path
+    } catch {
+      return undefined
+    }
+  }
+
+  // 인계 파일: 합의문과 같은 이름 규칙으로 handoffs/ 에 둔다. 인계 내용(첫 글)과 그 뒤 오간 글을 적는다. 글이 오갈 때마다 다시 쓴다.
+  private saveHandoff(thread: Thread): string | undefined {
+    if (!this.opts.home || !isThreadId(thread.id)) return undefined
+    const first = thread.messages[0]
+    if (!first?.handoff) return undefined
+    const dir = pathInside(this.opts.home, 'handoffs')
+    if (!dir) return undefined
+    const name = agreementFileName(first.at, thread.id, this.key, thread.peer)
+    const path = name ? pathInside(dir, name) : undefined
+    if (!path) return undefined
+    const [from, to] = first.from === 'me' ? [this.name, thread.peerName] : [thread.peerName, this.name]
+    const label: Record<MessageKind, string> = { question: '질문', answer: '답', note: '알림', closed: '마감', agreement: '합의문' }
+    const who = (m: ThreadMessage) => (m.from === 'me' ? `${this.name} → ${thread.peerName}` : `${thread.peerName} → ${this.name}`)
+    const log = thread.messages.slice(1).map(m => `### ${label[m.kind]} · ${who(m)} · ${m.at}\n\n${m.text}`)
+    // 첫 글은 「# 인계: …」 제목, 덧붙인 말, 인계 내용 순이다. 제목 밑에 누가 누구에게 언제 넘겼는지 적는다.
+    const title = `# ${handoffTitle(first.handoff)}`
+    const rest = first.text.startsWith(title) ? first.text.slice(title.length).trim() : first.text
+    const text = [
+      title,
+      `- 대화: ${thread.id}\n- 보낸 쪽: ${from}\n- 받는 쪽: ${to}\n- 보낸 때: ${first.at}`,
+      rest,
+      ...(log.length ? [`# 이어진 대화\n\n${log.join('\n\n')}`] : []),
     ].join('\n\n')
     try {
       mkdirSync(dir, { recursive: true, mode: 0o700 })
