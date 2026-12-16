@@ -5,7 +5,7 @@ import { version } from '../package.json'
 import { Bridge, defersToHuman, isRelayAddr, onlyDefersToHuman, KOREAN, MAX_CATEGORY, MAX_ROOM_REPLIES_PER_TURN, MAX_FILE_BYTES, MAX_FILES, MAX_FILES_BYTES, parsePorts, peerId, saysNoAnswer, type BridgeEvent, type HumanQuestion, type SavedBridge } from './bridge'
 import { decodeCode } from './code'
 import { dropKey, savedKeys } from './fixed'
-import { channelAllowed } from './channelsetup'
+import { channelAllowedAsync } from './channelsetup'
 import { firstTimeHint } from './hint'
 import { listenLimit, listenTimeout, waitSeconds, waitsShort } from './limits'
 import { shortHostname } from './net'
@@ -214,9 +214,12 @@ export function createSession(opts: SessionOptions) {
   const { home, portsText, relay, relayKey } = opts
 
   // 채널 없이 켠 Claude Code 세션이면, 처음 브릿지를 열거나 연결할 때 한 번 채널로 켜는 법을 사람에게 전하게 한다.
+  // 이 PC 가 coworker 를 허용 목록에 넣었는지는 미리 따로 알아 둔다(도구 응답을 막지 않게). 모르면 개발용 옵션 줄을 알려 준다.
+  let allowedHere = false
+  if (opts.hint) void channelAllowedAsync().then(v => (allowedHere = v))
   const channelHint = () => {
     if (!opts.hint) return ''
-    const text = firstTimeHint(home, () => channelAllowed())
+    const text = firstTimeHint(home, () => allowedHere)
     return text ? ` Also pass this on to your human once, word for word:\n${text}` : ''
   }
   let bridge: Bridge | undefined

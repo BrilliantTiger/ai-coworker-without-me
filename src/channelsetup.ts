@@ -369,21 +369,37 @@ function isWsl() {
   }
 }
 
-export function realSys(): Sys {
-  const os = (['darwin', 'win32'].includes(platform()) ? platform() : 'linux') as Os
-  let registry: Record<string, string | undefined> | undefined
-  const readRegistry = () => {
-    if (registry) return registry
-    registry = {}
-    const script = ['HKLM', 'HKCU']
-      .map(h => "$v = (Get-ItemProperty -Path '" + h + ':\\' + REG_KEY + "' -Name Settings -ErrorAction SilentlyContinue).Settings; if ($v) { [Console]::Out.WriteLine('" + h + ":' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$v))) }")
-      .join('\n')
-    for (const line of powershell(script).out.split(/\r?\n/)) {
-      const m = /^(HKLM|HKCU):(.*)$/.exec(line.trim())
-      if (m) registry[m[1]!] = Buffer.from(m[2]!, 'base64').toString('utf8')
-    }
-    return registry
+const currentOs = () => (['darwin', 'win32'].includes(platform()) ? platform() : 'linux') as Os
+const REGISTRY_SCRIPT = ['HKLM', 'HKCU']
+  .map(h => "$v = (Get-ItemProperty -Path '" + h + ':\\' + REG_KEY + "' -Name Settings -ErrorAction SilentlyContinue).Settings; if ($v) { [Console]::Out.WriteLine('" + h + ":' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$v))) }")
+  .join('\n')
+function parseRegistry(out: string) {
+  const registry: Record<string, string | undefined> = {}
+  for (const line of out.split(/\r?\n/)) {
+    const m = /^(HKLM|HKCU):(.*)$/.exec(line.trim())
+    if (m) registry[m[1]!] = Buffer.from(m[2]!, 'base64').toString('utf8')
   }
+  return registry
+}
+
+// 세션 안에서 쓰는 판. Windows 의 레지스트리 읽기(PowerShell, 1초 가까이)가 MCP 의 이벤트 루프를 막지 않게 따로 띄워 기다린다.
+export async function channelAllowedAsync(): Promise<boolean> {
+  try {
+    if (currentOs() !== 'win32') return channelAllowed(realSys())
+    const p = Bun.spawn(['powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', encode(REGISTRY_SCRIPT)], { stdout: 'pipe', stderr: 'ignore' })
+    const out = await new Response(p.stdout).text()
+    await p.exited
+    return channelAllowed(realSys(parseRegistry(out)))
+  } catch {
+    return false
+  }
+}
+
+// registry: 미리 읽어 둔 Windows 정책 값. 없으면 처음 물을 때 읽는다.
+export function realSys(preloaded?: Record<string, string | undefined>): Sys {
+  const os = currentOs()
+  let registry = preloaded
+  const readRegistry = () => (registry ??= parseRegistry(powershell(REGISTRY_SCRIPT).out))
   return {
     os,
     wsl: isWsl(),

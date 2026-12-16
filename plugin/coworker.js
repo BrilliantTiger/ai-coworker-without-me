@@ -21411,22 +21411,34 @@ function isWsl() {
     return false;
   }
 }
-function realSys() {
-  const os = ["darwin", "win32"].includes(platform3()) ? platform3() : "linux";
-  let registry;
-  const readRegistry = () => {
-    if (registry)
-      return registry;
-    registry = {};
-    const script = ["HKLM", "HKCU"].map((h) => "$v = (Get-ItemProperty -Path '" + h + ":\\" + REG_KEY + "' -Name Settings -ErrorAction SilentlyContinue).Settings; if ($v) { [Console]::Out.WriteLine('" + h + ":' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$v))) }").join(`
+var currentOs = () => ["darwin", "win32"].includes(platform3()) ? platform3() : "linux";
+var REGISTRY_SCRIPT = ["HKLM", "HKCU"].map((h) => "$v = (Get-ItemProperty -Path '" + h + ":\\" + REG_KEY + "' -Name Settings -ErrorAction SilentlyContinue).Settings; if ($v) { [Console]::Out.WriteLine('" + h + ":' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$v))) }").join(`
 `);
-    for (const line of powershell2(script).out.split(/\r?\n/)) {
-      const m = /^(HKLM|HKCU):(.*)$/.exec(line.trim());
-      if (m)
-        registry[m[1]] = Buffer.from(m[2], "base64").toString("utf8");
-    }
-    return registry;
-  };
+function parseRegistry(out) {
+  const registry = {};
+  for (const line of out.split(/\r?\n/)) {
+    const m = /^(HKLM|HKCU):(.*)$/.exec(line.trim());
+    if (m)
+      registry[m[1]] = Buffer.from(m[2], "base64").toString("utf8");
+  }
+  return registry;
+}
+async function channelAllowedAsync() {
+  try {
+    if (currentOs() !== "win32")
+      return channelAllowed(realSys());
+    const p = Bun.spawn(["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encode2(REGISTRY_SCRIPT)], { stdout: "pipe", stderr: "ignore" });
+    const out = await new Response(p.stdout).text();
+    await p.exited;
+    return channelAllowed(realSys(parseRegistry(out)));
+  } catch {
+    return false;
+  }
+}
+function realSys(preloaded) {
+  const os = currentOs();
+  let registry = preloaded;
+  const readRegistry = () => registry ??= parseRegistry(powershell2(REGISTRY_SCRIPT).out);
   return {
     os,
     wsl: isWsl(),
@@ -34398,10 +34410,13 @@ function createSession(opts) {
   - Never put secrets, tokens or passwords in a message. Anything that looks like one is refused before it leaves this PC. Make each message self-contained.`;
   const server = new McpServer({ name: "coworker", version: version2 }, { instructions: INSTRUCTIONS, capabilities: channel ? { experimental: { "claude/channel": {} } } : {} });
   const { home, portsText, relay, relayKey } = opts;
+  let allowedHere = false;
+  if (opts.hint)
+    channelAllowedAsync().then((v) => allowedHere = v);
   const channelHint = () => {
     if (!opts.hint)
       return "";
-    const text = firstTimeHint(home, () => channelAllowed());
+    const text = firstTimeHint(home, () => allowedHere);
     return text ? ` Also pass this on to your human once, word for word:
 ${text}` : "";
   };
