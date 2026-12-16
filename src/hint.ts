@@ -16,6 +16,16 @@ export function hintText(allowed: boolean) {
 }
 export const HINT = hintText(false)
 
+// 허용 목록이 효력이 있는 PC 에서 채널 없이 켠 세션: 지금은 듣기 명령으로 받고, 같은 세션을 채널로 다시 켜는 법을 알려 준다.
+// 채널은 시작할 때만 켜지고 떠 있는 세션에 나중에 붙일 수 없다(2026-12-16, 2.1.348).
+export function resumeHint(sessionId: string) {
+  return [
+    'coworker: 이 세션은 채널 없이 켜졌습니다. 지금은 듣기 명령으로 메시지를 받습니다.',
+    '다음부터 채널로 받으려면 /exit 후 이렇게 다시 켜세요.',
+    `  claude --resume ${sessionId} ${CHANNELS_COMMAND.replace(/^claude /, '')}`,
+  ].join('\n')
+}
+
 // 처음 한 번만 안내를 돌려준다. 한 번 지나가면 표시 파일이 남아 다시 돌려주지 않는다.
 export function firstTimeHint(home: string, allowed: () => boolean = () => false): string | undefined {
   const seen = join(home, 'hint-shown')

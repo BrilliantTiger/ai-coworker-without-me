@@ -6,7 +6,7 @@ import { Bridge, defersToHuman, isRelayAddr, onlyDefersToHuman, KOREAN, MAX_CATE
 import { decodeCode } from './code'
 import { dropKey, savedKeys } from './fixed'
 import { channelAllowedAsync } from './channelsetup'
-import { firstTimeHint } from './hint'
+import { firstTimeHint, resumeHint } from './hint'
 import { listenLimit, listenTimeout, waitSeconds, waitsShort } from './limits'
 import { shortHostname } from './net'
 import { osNotify, type Notify } from './notify'
@@ -46,6 +46,8 @@ export type SessionOptions = {
   channel: boolean
   // 채널로 켜는 법을 처음 한 번 사람에게 전할지. 채널 없이 켠 Claude Code 의 stdio 세션에서만 켠다.
   hint: boolean
+  // Claude Code 의 세션 ID(CLAUDE_CODE_SESSION_ID). 채널 없이 켠 세션을 채널로 다시 켜는 명령(claude --resume <ID> --channels …)에 쓴다.
+  claudeSessionId?: string
   home: string
   // 회사가 다른 범위만 열어 주면 기본 포트 범위를 바꾼다(COWORKER_PORTS).
   portsText?: string
@@ -217,8 +219,15 @@ export function createSession(opts: SessionOptions) {
   // 이 PC 가 coworker 를 허용 목록에 넣었는지는 미리 따로 알아 둔다(도구 응답을 막지 않게). 모르면 개발용 옵션 줄을 알려 준다.
   let allowedHere = false
   if (opts.hint) void channelAllowedAsync().then(v => (allowedHere = v))
+  let resumeTold = false
   const channelHint = () => {
     if (!opts.hint) return ''
+    // 허용된 PC 면 이 세션을 채널로 다시 켜는 줄을 세션마다 한 번 알린다(세션 ID 를 알 때).
+    if (allowedHere && opts.claudeSessionId) {
+      if (resumeTold) return ''
+      resumeTold = true
+      return ` Also pass this on to your human once, word for word:\n${resumeHint(opts.claudeSessionId)}`
+    }
     const text = firstTimeHint(home, () => allowedHere)
     return text ? ` Also pass this on to your human once, word for word:\n${text}` : ''
   }

@@ -46,6 +46,7 @@ async function stdio() {
   const session = createSession({
     channel,
     hint: !channel && process.env.CLAUDECODE === '1',
+    claudeSessionId: id,
     home,
     portsText: process.env.COWORKER_PORTS,
     relay: process.env.COWORKER_RELAY || undefined,

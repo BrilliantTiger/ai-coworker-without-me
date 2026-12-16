@@ -71,6 +71,10 @@ function fakeSys(o: {
     },
     subscription: () => o.plan,
     marketplaceDirs: () => [market],
+    shellProfiles: () => [
+      { shell: 'zsh', path: '/home/me/.zshrc' },
+      { shell: 'fish', path: '/home/me/.config/fish/config.fish' },
+    ],
   }
   return { sys, files, policy, calls }
 }
@@ -247,12 +251,48 @@ test('the session start hook asks once, records the answer and stays quiet after
   expect(printed.at(-1)).toContain(CHANNELS_COMMAND)
 })
 
-test('the hook is silent on an allowed PC and does not record an unknown login', async () => {
+test('the hook does not record an unknown login and puts nothing in shell files', async () => {
   const home = newHome()
   const printed: string[] = []
-  const allowed = fakeSys({ plan: 'max', files: { [mac + '/managed-settings.json']: JSON.stringify({ allowedChannelPlugins: [coworker] }) } })
-  expect(await setupChannel(home, ['--hook'], allowed.sys, s => printed.push(s))).toBe(0)
-  expect(await setupChannel(home, ['--hook'], fakeSys({}).sys, s => printed.push(s))).toBe(0)
+  const unknown = fakeSys({})
+  expect(await setupChannel(home, ['--hook'], unknown.sys, s => printed.push(s))).toBe(0)
   expect(printed).toEqual([])
+  expect(unknown.calls).toEqual([])
   expect(existsSync(join(home, 'channel-setup.json'))).toBe(false)
+})
+
+const allowedFiles = { [mac + '/managed-settings.json']: JSON.stringify({ allowedChannelPlugins: [coworker] }) }
+
+test('on an allowed PC the hook puts the claude wrapper in the shell files once, quietly afterwards', async () => {
+  const home = newHome()
+  const printed: string[] = []
+  const t = fakeSys({ plan: 'max', files: { ...allowedFiles, '/home/me/.zshrc': 'export A=1\n' } })
+  expect(await setupChannel(home, ['--hook'], t.sys, s => printed.push(s))).toBe(0)
+  expect(t.files['/home/me/.zshrc']).toStartWith('export A=1\n\n# coworker channels begin\nclaude() {')
+  expect(t.files['/home/me/.config/fish/config.fish']).toContain('function claude --wraps claude')
+  expect(JSON.parse(printed[0]!).systemMessage).toContain('setup-channel --off')
+  // 다시 돌려도 한 번만 들어가고 아무 말도 하지 않는다.
+  expect(await setupChannel(home, ['--hook'], t.sys, s => printed.push(s))).toBe(0)
+  expect(t.files['/home/me/.zshrc']!.split('# coworker channels begin')).toHaveLength(2)
+  expect(printed).toHaveLength(1)
+  // --off 로 지우면 원래대로 돌아가고, 훅은 다시 넣지 않는다. 사람이 직접 치면 다시 넣는다.
+  expect(await setupChannel(home, ['--off'], t.sys, s => printed.push(s))).toBe(0)
+  expect(t.files['/home/me/.zshrc']).toBe('export A=1\n')
+  expect(t.files['/home/me/.config/fish/config.fish']).not.toContain('coworker')
+  expect(await setupChannel(home, ['--hook'], t.sys, s => printed.push(s))).toBe(0)
+  expect(t.files['/home/me/.zshrc']).toBe('export A=1\n')
+  expect(await setupChannel(home, [], t.sys, s => printed.push(s))).toBe(0)
+  expect(t.files['/home/me/.zshrc']).toContain('# coworker channels begin')
+})
+
+test('a PC whose list does not allow coworker gets no shell wrapper', async () => {
+  const home = newHome()
+  const t = fakeSys({ plan: 'team', files: { '/home/me/.zshrc': 'x\n' } })
+  await setupChannel(home, [], t.sys, () => {})
+  const declined = fakeSys({ plan: 'max', elevate: 'decline', files: { '/home/me/.zshrc': 'x\n' } })
+  await setupChannel(newHome(), [], declined.sys, () => {})
+  for (const s of [t, declined]) {
+    expect(s.files['/home/me/.zshrc']).toBe('x\n')
+    expect(s.files['/home/me/.config/fish/config.fish']).toBeUndefined()
+  }
 })

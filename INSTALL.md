@@ -99,7 +99,16 @@ claude --channels plugin:coworker@ai-coworker-without-me
 - 이렇게 켜야 상대가 보낸 것이 세션에 바로 들어오고 AI가 알아서 답한다. 옵션 없이 켜도 쓸 수 있다. 그때는 AI가 기다리는 명령을 백그라운드로 걸어 두고, 메시지가 오면 깨어나 답한다.
 - 옵션 없이 켠 세션에서 처음 브릿지를 열거나 연결하면, AI가 이렇게 켜라는 안내를 한 번 전한다. 허용 목록에 들어간 PC면 `--channels` 줄을, 아니면 개발용 옵션 줄을 알려 준다.
 
-**`claude-cw`로 줄이기.** 채널 옵션은 `settings.json`에 넣을 수 없고 켤 때마다 붙여야 한다. 별칭을 한 번 만들어 두면 `claude-cw`만 치면 된다.
+**그냥 `claude`로 켜도 채널이 붙게(자동).** 채널을 켜는 설정 키나 환경변수는 없다. 채널은 시작할 때의 `--channels`로만 켜지고, 이미 떠 있는 세션에 나중에 붙일 수 없다(2026-12-16, Claude Code 2.1.348). 그래서 허용 목록이 효력이 있는 PC에서는 `setup-channel`(처음 세션의 훅 포함)이 셸 시작 파일에 `claude` 감싸기 함수를 넣는다. zsh는 `~/.zshrc`, bash는 `~/.bashrc`, fish는 `~/.config/fish/config.fish`, PowerShell은 `$PROFILE`이다(명령 프롬프트는 아래 `claude-cw.cmd`를 쓴다).
+
+- 새 터미널부터 `claude`만 쳐도 `claude --channels plugin:coworker@ai-coworker-without-me`로 켜진다. `claude --resume …`처럼 다른 옵션도 그대로 붙는다.
+- 이미 `--channels`나 개발용 옵션이 있거나, `-p`/`--print`, `--version`, `--help`, `claude mcp …`·`claude plugin …` 같은 하위 명령이면 아무것도 붙이지 않는다.
+- `# coworker channels begin` / `# coworker channels end` 줄 사이에만 쓰므로 여러 번 돌려도 한 번만 들어간다. 지우려면 `coworker.js setup-channel --off`를 친다. 그 뒤로 훅은 다시 넣지 않고, `setup-channel`을 직접 치면 다시 넣는다.
+- 허용 목록에 coworker가 없는 PC(Team·Enterprise, 비밀번호 창 취소 등)에는 넣지 않는다.
+
+**채널 없이 켠 세션.** 허용된 PC에서 채널 없이 켠 세션(예: 감싸기 함수가 없는 셸, Orca 채팅형 세션)에서 브릿지를 열거나 연결하면, AI가 「이 세션은 채널 없이 켜졌다. 지금은 듣기 명령으로 받는다. 다음부터 채널로 받으려면 /exit 후 `claude --resume <이 세션 ID> --channels plugin:coworker@ai-coworker-without-me`」를 세션마다 한 번 전한다. 그 세션도 듣기 명령으로 그대로 메시지를 받는다.
+
+**`claude-cw`로 줄이기.** 감싸기 함수를 원하지 않으면(`setup-channel --off`) 별칭을 쓴다. 별칭을 한 번 만들어 두면 `claude-cw`만 치면 된다.
 
 ```
 echo "alias claude-cw='claude --channels plugin:coworker@ai-coworker-without-me'" >> ~/.zshrc
@@ -194,7 +203,9 @@ claude --channels plugin:coworker@ai-coworker-without-me
 - 경고 줄(`not on the approved channels allowlist`)이 있으면 아직 허용 목록에 없는 것이다. 위의 `setup-channel`을 하거나, 그동안은 `claude --dangerously-load-development-channels plugin:coworker@ai-coworker-without-me`로 켜고 경고 화면에서 「I am using this for local development」를 고른다.
 - 옵션 없이 켠 세션에서 처음 브릿지를 열거나 연결하면, AI가 이렇게 켜라는 안내를 한 번 전한다.
 
-**`claude-cw`로 줄이기.** 채널 옵션은 `settings.json`에 넣을 수 없고 켤 때마다 붙여야 한다. PowerShell에서 아래를 한 번 실행하면 `claude`가 있는 폴더에 `claude-cw.cmd`가 생긴다.
+**그냥 `claude`로 켜도 채널이 붙게(자동).** Mac과 같다. PowerShell은 `$PROFILE`(Windows PowerShell과 PowerShell 7 각각), Git Bash는 `~/.bashrc`에 감싸기 함수를 넣는다. PowerShell 실행 정책이 프로필을 막으면(`Restricted`) 함수가 읽히지 않으니 `claude-cw.cmd`를 쓴다. 지우려면 `setup-channel --off`.
+
+**`claude-cw`로 줄이기.** 명령 프롬프트(cmd)에서는 함수를 쓸 수 없다. PowerShell에서 아래를 한 번 실행하면 `claude`가 있는 폴더에 `claude-cw.cmd`가 생긴다.
 
 ```
 Set-Content "$(Split-Path (Get-Command claude).Source)\claude-cw.cmd" '@claude --channels plugin:coworker@ai-coworker-without-me %*'

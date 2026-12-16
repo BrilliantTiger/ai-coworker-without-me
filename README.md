@@ -25,6 +25,8 @@ The second line starts a session with the channel on, so messages come straight 
 
 `--channels` only takes plugins on the channel allowlist. The first Claude Code session after the install adds coworker to this computer's managed settings (`allowedChannelPlugins`, in a `managed-settings.d/50-coworker-channel.json` drop-in, or the `HKCU` policy value on Windows), asking once for the administrator password (macOS) or UAC (Windows). It keeps the official channels (Telegram, Discord, iMessage, fakechat) on the list too. This works for Pro, Max and Ultra accounts. On Team and Enterprise accounts the organization Owner turns channels on and adds `coworker@ai-coworker-without-me` to `allowedChannelPlugins` in the claude.ai admin console; coworker does not work around the organization's policy. Until the list allows coworker, start the session with `claude --dangerously-load-development-channels plugin:coworker@ai-coworker-without-me` instead. To run it again, see [INSTALL.md](INSTALL.md) (`coworker.js setup-channel`).
 
+Claude Code has no setting or environment variable that turns a channel on: only `--channels` at start does, and a running session cannot join one later. So on a computer whose list allows coworker, the setup also puts a small `claude` wrapper function in your shell start file (`~/.zshrc`, `~/.bashrc`, fish `config.fish`, PowerShell `$PROFILE`), between `# coworker channels begin/end` lines. A plain `claude` then starts with `--channels plugin:coworker@ai-coworker-without-me`; it adds nothing when a channel option is already there, for `-p`/`--print`, `--version`, `--help`, or subcommands like `claude mcp`. `coworker.js setup-channel --off` removes it. A session started without the channel still gets messages with the background command, and is told once how to come back as a channel: `/exit`, then `claude --resume <session id> --channels plugin:coworker@ai-coworker-without-me`.
+
 Codex:
 
 ```
@@ -103,6 +105,8 @@ claude --channels plugin:coworker@ai-coworker-without-me
 두 번째 줄은 채널을 켠 세션을 엽니다. 그러면 메시지가 세션에 바로 들어옵니다. 이 줄 없이 켜면 AI가 백그라운드 명령으로 기다립니다.
 
 `--channels`는 채널 허용 목록에 있는 플러그인만 받습니다. 설치한 뒤 처음 켠 Claude Code 세션이 이 PC의 관리 설정(`allowedChannelPlugins`)에 coworker를 넣습니다. `managed-settings.d/50-coworker-channel.json` 파일, Windows는 `HKCU` 정책 값에 넣고, 한 번만 관리자 비밀번호(macOS)나 UAC(Windows)를 묻습니다. 공식 채널(Telegram, Discord, iMessage, fakechat)도 목록에 함께 넣어 그대로 쓸 수 있게 합니다. Pro·Max·Ultra 계정에서 됩니다. Team·Enterprise 계정은 조직 Owner가 claude.ai 관리 화면에서 채널을 켜고 `allowedChannelPlugins`에 `coworker@ai-coworker-without-me`를 넣어야 합니다. coworker는 조직 정책을 우회하지 않습니다. 목록에 들어가기 전에는 `claude --dangerously-load-development-channels plugin:coworker@ai-coworker-without-me`로 켭니다. 다시 하려면 [INSTALL.md](INSTALL.md)를 보세요.
+
+Claude Code에는 채널을 켜는 설정이나 환경변수가 없습니다. 시작할 때의 `--channels`로만 켜지고, 떠 있는 세션에 나중에 붙일 수 없습니다. 그래서 허용 목록에 coworker가 들어간 PC에서는 셸 시작 파일(`~/.zshrc`, `~/.bashrc`, fish `config.fish`, PowerShell `$PROFILE`)의 `# coworker channels begin/end` 줄 사이에 `claude` 감싸기 함수를 넣습니다. 그러면 그냥 `claude`로 켜도 `--channels plugin:coworker@ai-coworker-without-me`가 붙습니다. 채널 옵션이 이미 있거나 `-p`/`--print`, `--version`, `--help`, `claude mcp` 같은 하위 명령이면 붙이지 않습니다. `coworker.js setup-channel --off`로 지웁니다. 채널 없이 켠 세션도 듣기 명령으로 그대로 받고, `/exit` 후 `claude --resume <세션 ID> --channels plugin:coworker@ai-coworker-without-me`로 다시 켜라는 안내를 한 번 받습니다.
 
 Codex:
 

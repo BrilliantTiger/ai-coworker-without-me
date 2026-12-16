@@ -1,6 +1,7 @@
 import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, platform, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { type Shell, installBlock, removeBlock } from './shellwrap'
 
 // 개발용 옵션(--dangerously-load-development-channels) 없이 coworker 채널을 켜게 한다: bun coworker.js setup-channel
 //
@@ -45,6 +46,8 @@ export interface Sys {
   // claude auth status 의 subscriptionType. 로그인했는데 값이 없으면 ''(API 키 등), 알 수 없으면 undefined.
   subscription(): string | undefined
   marketplaceDirs(): string[]
+  // 이 사용자가 쓰는 셸의 시작 파일(zsh ~/.zshrc, bash ~/.bashrc, fish config.fish, PowerShell $PROFILE).
+  shellProfiles(): { shell: Shell; path: string }[]
 }
 
 export function managedDir(os: Os) {
@@ -290,6 +293,44 @@ export function runSetup(sys: Sys): Outcome {
 const doneText = (where: string) =>
   ['coworker: 개발용 옵션 없이 채널을 켤 수 있게 허용 목록에 coworker 를 넣었습니다(' + where + ').', '다음부터 이렇게 켜세요(claude-cw 별칭도 이 줄로 바꿉니다).', '  ' + CHANNELS_COMMAND].join('\n')
 
+// 셸 시작 파일에 claude 감싸기 함수를 넣는다(shellwrap.ts). 바꾼 파일을 돌려준다.
+export function installShell(sys: Sys): string[] {
+  const changed: string[] = []
+  for (const { shell, path } of sys.shellProfiles()) {
+    try {
+      const next = installBlock(sys.readFile(path), shell)
+      if (next === undefined) continue
+      sys.writeFile(path, next)
+      changed.push(path)
+    } catch {}
+  }
+  return changed
+}
+
+export function removeShell(sys: Sys): string[] {
+  const changed: string[] = []
+  for (const { path } of sys.shellProfiles()) {
+    const text = sys.readFile(path)
+    if (text === undefined) continue
+    const next = removeBlock(text)
+    if (next === text) continue
+    try {
+      sys.writeFile(path, next)
+      changed.push(path)
+    } catch {}
+  }
+  return changed
+}
+
+export const shellText = (paths: string[]) =>
+  [
+    'coworker: 셸 시작 파일에 claude 감싸기 함수를 넣었습니다(' + paths.join(', ') + ').',
+    '새 터미널부터는 그냥 claude 로 켜도 --channels plugin:coworker@ai-coworker-without-me 가 붙습니다(이미 채널 옵션이 있거나 -p, claude mcp 같은 하위 명령이면 붙이지 않습니다).',
+    '지우려면: bun <플러그인 폴더>/coworker.js setup-channel --off',
+  ].join('\n')
+
+const offPath = (home: string) => join(home, 'channel-shell-off')
+
 // 기록: 한 번 물었으면 다시 묻지 않는다. 사람이 setup-channel 을 직접 치면 다시 해 본다.
 const recordPath = (home: string) => join(home, 'channel-setup.json')
 
@@ -308,17 +349,36 @@ function writeRecord(home: string, outcome: Outcome) {
 
 // bun coworker.js setup-channel [--hook]
 // --hook: 플러그인 세션 시작 훅. 이미 허용이면 조용히 끝나고, 한 번 물은 뒤로는 다시 묻지 않는다.
+// --off: 셸 시작 파일의 감싸기 함수를 지우고, 훅이 다시 넣지 않게 표시를 남긴다(허용 목록은 그대로 둔다).
 export async function setupChannel(home: string, args: string[], sys: Sys = realSys(), print = (s: string) => console.log(s)): Promise<number> {
-  const hook = args.includes('--hook')
-  if (hook) {
-    if (channelAllowed(sys)) return 0
-    if (readRecord(home)) return 0
+  if (args.includes('--off')) {
+    const removed = removeShell(sys)
+    mkdirSync(home, { recursive: true })
+    writeFileSync(offPath(home), new Date().toISOString() + '\n')
+    print(removed.length ? 'coworker: 셸 시작 파일에서 claude 감싸기 함수를 지웠습니다(' + removed.join(', ') + '). 새 터미널부터 적용됩니다.' : 'coworker: 지울 claude 감싸기 함수가 없습니다.')
+    return 0
   }
+  const hook = args.includes('--hook')
+  // 훅은 사람이 --off 로 지운 감싸기 함수를 다시 넣지 않는다. 사람이 setup-channel 을 직접 치면 다시 넣는다.
+  if (!hook) rmSync(offPath(home), { force: true })
+  const wrap = () => (hook && existsSync(offPath(home)) ? [] : installShell(sys))
+  if (hook && channelAllowed(sys)) {
+    const changed = wrap()
+    if (changed.length) print(JSON.stringify({ systemMessage: shellText(changed) }))
+    return 0
+  }
+  if (hook && readRecord(home)) return 0
   const outcome = runSetup(sys)
   // 로그인 종류를 몰라 아무것도 묻지 않았으면 기록하지 않는다. 다음 세션에서 다시 본다.
   if (outcome.result !== 'already' && outcome.result !== 'skipped') writeRecord(home, outcome)
-  if (!hook) print(outcome.text)
-  else if (outcome.result !== 'skipped') print(JSON.stringify({ systemMessage: outcome.text }))
+  let text = outcome.text
+  // 허용 목록이 효력이 있는 PC 에만 감싸기 함수를 넣는다.
+  if ((outcome.result === 'done' || outcome.result === 'already') && channelAllowed(sys)) {
+    const changed = wrap()
+    if (changed.length) text += '\n' + shellText(changed)
+  }
+  if (!hook) print(text)
+  else if (outcome.result !== 'skipped') print(JSON.stringify({ systemMessage: text }))
   return outcome.result === 'declined' ? 1 : 0
 }
 
@@ -383,7 +443,10 @@ function parseRegistry(out: string) {
 }
 
 // 세션 안에서 쓰는 판. Windows 의 레지스트리 읽기(PowerShell, 1초 가까이)가 MCP 의 이벤트 루프를 막지 않게 따로 띄워 기다린다.
-export async function channelAllowedAsync(): Promise<boolean> {
+export async function channelAllowedAsync(env: Record<string, string | undefined> = process.env): Promise<boolean> {
+  // 시험용: COWORKER_CHANNEL_ALLOWED=on|off
+  if (env.COWORKER_CHANNEL_ALLOWED === 'on') return true
+  if (env.COWORKER_CHANNEL_ALLOWED === 'off') return false
   try {
     if (currentOs() !== 'win32') return channelAllowed(realSys())
     const p = Bun.spawn(['powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', encode(REGISTRY_SCRIPT)], { stdout: 'pipe', stderr: 'ignore' })
@@ -488,6 +551,27 @@ export function realSys(preloaded?: Record<string, string | undefined>): Sys {
       } catch {
         return undefined
       }
+    },
+    shellProfiles: () => {
+      const home = homedir()
+      const shell = process.env.SHELL ?? ''
+      const out: { shell: Shell; path: string }[] = []
+      const zshrc = join(home, '.zshrc')
+      const bashrc = join(home, '.bashrc')
+      const fishDir = join(home, '.config', 'fish')
+      if (os !== 'win32' && (existsSync(zshrc) || /zsh$/.test(shell) || os === 'darwin')) out.push({ shell: 'zsh', path: zshrc })
+      // Windows 의 Git Bash 도 ~/.bashrc 를 읽는다.
+      if (existsSync(bashrc) || (os !== 'win32' && /bash$/.test(shell))) out.push({ shell: 'bash', path: bashrc })
+      if (existsSync(fishDir) || /fish$/.test(shell)) out.push({ shell: 'fish', path: join(fishDir, 'config.fish') })
+      if (os === 'win32') {
+        // Windows PowerShell 과 PowerShell 7 은 프로필이 다르다. 문서 폴더가 OneDrive 로 옮겨졌을 수 있어 PowerShell 에게 묻는다.
+        for (const exe of ['powershell.exe', 'pwsh.exe']) {
+          const r = run([exe, '-NoProfile', '-NonInteractive', '-Command', '$PROFILE.CurrentUserCurrentHost'])
+          const path = r.code === 0 ? r.out.trim() : ''
+          if (path && !out.some(p => p.path === path)) out.push({ shell: 'powershell', path })
+        }
+      }
+      return out
     },
     marketplaceDirs: () => {
       const roots = [process.env.CLAUDE_CONFIG_DIR, join(homedir(), '.claude')].filter((d): d is string => !!d)

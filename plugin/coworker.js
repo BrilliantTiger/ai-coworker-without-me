@@ -21105,6 +21105,108 @@ import { platform as platform4 } from "os";
 import { accessSync, constants, existsSync as existsSync5, mkdirSync as mkdirSync6, mkdtempSync, readFileSync as readFileSync5, readdirSync as readdirSync2, rmSync as rmSync3, writeFileSync as writeFileSync5 } from "fs";
 import { homedir as homedir2, platform as platform3, tmpdir } from "os";
 import { dirname as dirname3, join as join5 } from "path";
+
+// src/shellwrap.ts
+var BEGIN = "# coworker channels begin";
+var END = "# coworker channels end";
+var CHANNEL = "plugin:coworker@ai-coworker-without-me";
+var SUBCOMMANDS = ["agents", "auth", "config", "doctor", "install", "mcp", "migrate-installer", "plugin", "plugins", "setup-token", "update", "upgrade"];
+function wrapper(shell) {
+  const subs = SUBCOMMANDS.join("|");
+  if (shell === "fish") {
+    return [
+      BEGIN,
+      "function claude --wraps claude",
+      "  for a in $argv",
+      "    switch $a",
+      '      case --channels "--channels=*" --dangerously-load-development-channels "--dangerously-load-development-channels=*" -p --print -v --version -h --help',
+      "        command claude $argv; return",
+      "    end",
+      "  end",
+      '  if contains -- "$argv[1]" ' + SUBCOMMANDS.join(" "),
+      "    command claude $argv; return",
+      "  end",
+      "  command claude --channels " + CHANNEL + " $argv",
+      "end",
+      END
+    ].join(`
+`);
+  }
+  if (shell === "powershell") {
+    return [
+      BEGIN,
+      "function claude {",
+      "  $real = Get-Command claude -CommandType Application -ErrorAction Stop | Select-Object -First 1",
+      "  $subs = @('" + SUBCOMMANDS.join("','") + "')",
+      "  $pass = $args | Where-Object { $_ -match '^(--channels|--dangerously-load-development-channels)(=|$)' -or $_ -in @('-p','--print','-v','--version','-h','--help') }",
+      "  if ($pass -or ($args.Count -gt 0 -and $subs -contains $args[0])) { & $real @args; return }",
+      "  & $real --channels " + CHANNEL + " @args",
+      "}",
+      END
+    ].join(`
+`);
+  }
+  return [
+    BEGIN,
+    "claude() {",
+    "  local a",
+    '  for a in "$@"; do',
+    '    case "$a" in',
+    '      --channels|--channels=*|--dangerously-load-development-channels|--dangerously-load-development-channels=*|-p|--print|-v|--version|-h|--help) command claude "$@"; return ;;',
+    "    esac",
+    "  done",
+    '  case "$1" in',
+    "    " + subs + ') command claude "$@"; return ;;',
+    "  esac",
+    "  command claude --channels " + CHANNEL + ' "$@"',
+    "}",
+    END
+  ].join(`
+`);
+}
+function removeBlock(text) {
+  const nl = text.includes(`\r
+`) ? `\r
+` : `
+`;
+  const lines = text.split(/\r?\n/);
+  const out = [];
+  let inside = false;
+  for (const line of lines) {
+    if (line.trim() === BEGIN) {
+      inside = true;
+      if (out.length && out[out.length - 1] === "")
+        out.pop();
+      continue;
+    }
+    if (inside) {
+      if (line.trim() === END)
+        inside = false;
+      continue;
+    }
+    out.push(line);
+  }
+  return out.join(nl);
+}
+function installBlock(text, shell) {
+  const block = wrapper(shell);
+  const current = text ?? "";
+  const nl = current.includes(`\r
+`) ? `\r
+` : `
+`;
+  const start = current.indexOf(BEGIN);
+  if (start >= 0) {
+    const end = current.indexOf(END, start);
+    if (end >= 0 && current.slice(start, end + END.length).replace(/\r\n/g, `
+`) === block)
+      return;
+  }
+  const base = removeBlock(current).replace(/(\r?\n)*$/, "");
+  return (base ? base + nl + nl : "") + block.replace(/\n/g, nl) + nl;
+}
+
+// src/channelsetup.ts
 var MARKETPLACE = "ai-coworker-without-me";
 var PLUGIN = "coworker";
 var CHANNELS_COMMAND = "claude --channels plugin:coworker@ai-coworker-without-me";
@@ -21336,6 +21438,42 @@ function runSetup(sys) {
 }
 var doneText = (where) => ["coworker: \uAC1C\uBC1C\uC6A9 \uC635\uC158 \uC5C6\uC774 \uCC44\uB110\uC744 \uCF24 \uC218 \uC788\uAC8C \uD5C8\uC6A9 \uBAA9\uB85D\uC5D0 coworker \uB97C \uB123\uC5C8\uC2B5\uB2C8\uB2E4(" + where + ").", "\uB2E4\uC74C\uBD80\uD130 \uC774\uB807\uAC8C \uCF1C\uC138\uC694(claude-cw \uBCC4\uCE6D\uB3C4 \uC774 \uC904\uB85C \uBC14\uAFC9\uB2C8\uB2E4).", "  " + CHANNELS_COMMAND].join(`
 `);
+function installShell(sys) {
+  const changed = [];
+  for (const { shell, path } of sys.shellProfiles()) {
+    try {
+      const next = installBlock(sys.readFile(path), shell);
+      if (next === undefined)
+        continue;
+      sys.writeFile(path, next);
+      changed.push(path);
+    } catch {}
+  }
+  return changed;
+}
+function removeShell(sys) {
+  const changed = [];
+  for (const { path } of sys.shellProfiles()) {
+    const text = sys.readFile(path);
+    if (text === undefined)
+      continue;
+    const next = removeBlock(text);
+    if (next === text)
+      continue;
+    try {
+      sys.writeFile(path, next);
+      changed.push(path);
+    } catch {}
+  }
+  return changed;
+}
+var shellText = (paths) => [
+  "coworker: \uC178 \uC2DC\uC791 \uD30C\uC77C\uC5D0 claude \uAC10\uC2F8\uAE30 \uD568\uC218\uB97C \uB123\uC5C8\uC2B5\uB2C8\uB2E4(" + paths.join(", ") + ").",
+  "\uC0C8 \uD130\uBBF8\uB110\uBD80\uD130\uB294 \uADF8\uB0E5 claude \uB85C \uCF1C\uB3C4 --channels plugin:coworker@ai-coworker-without-me \uAC00 \uBD99\uC2B5\uB2C8\uB2E4(\uC774\uBBF8 \uCC44\uB110 \uC635\uC158\uC774 \uC788\uAC70\uB098 -p, claude mcp \uAC19\uC740 \uD558\uC704 \uBA85\uB839\uC774\uBA74 \uBD99\uC774\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4).",
+  "\uC9C0\uC6B0\uB824\uBA74: bun <\uD50C\uB7EC\uADF8\uC778 \uD3F4\uB354>/coworker.js setup-channel --off"
+].join(`
+`);
+var offPath = (home) => join5(home, "channel-shell-off");
 var recordPath = (home) => join5(home, "channel-setup.json");
 function readRecord(home) {
   try {
@@ -21350,20 +21488,40 @@ function writeRecord(home, outcome) {
 `);
 }
 async function setupChannel(home, args, sys = realSys(), print = (s) => console.log(s)) {
-  const hook = args.includes("--hook");
-  if (hook) {
-    if (channelAllowed(sys))
-      return 0;
-    if (readRecord(home))
-      return 0;
+  if (args.includes("--off")) {
+    const removed = removeShell(sys);
+    mkdirSync6(home, { recursive: true });
+    writeFileSync5(offPath(home), new Date().toISOString() + `
+`);
+    print(removed.length ? "coworker: \uC178 \uC2DC\uC791 \uD30C\uC77C\uC5D0\uC11C claude \uAC10\uC2F8\uAE30 \uD568\uC218\uB97C \uC9C0\uC6E0\uC2B5\uB2C8\uB2E4(" + removed.join(", ") + "). \uC0C8 \uD130\uBBF8\uB110\uBD80\uD130 \uC801\uC6A9\uB429\uB2C8\uB2E4." : "coworker: \uC9C0\uC6B8 claude \uAC10\uC2F8\uAE30 \uD568\uC218\uAC00 \uC5C6\uC2B5\uB2C8\uB2E4.");
+    return 0;
   }
+  const hook = args.includes("--hook");
+  if (!hook)
+    rmSync3(offPath(home), { force: true });
+  const wrap = () => hook && existsSync5(offPath(home)) ? [] : installShell(sys);
+  if (hook && channelAllowed(sys)) {
+    const changed = wrap();
+    if (changed.length)
+      print(JSON.stringify({ systemMessage: shellText(changed) }));
+    return 0;
+  }
+  if (hook && readRecord(home))
+    return 0;
   const outcome = runSetup(sys);
   if (outcome.result !== "already" && outcome.result !== "skipped")
     writeRecord(home, outcome);
+  let text = outcome.text;
+  if ((outcome.result === "done" || outcome.result === "already") && channelAllowed(sys)) {
+    const changed = wrap();
+    if (changed.length)
+      text += `
+` + shellText(changed);
+  }
   if (!hook)
-    print(outcome.text);
+    print(text);
   else if (outcome.result !== "skipped")
-    print(JSON.stringify({ systemMessage: outcome.text }));
+    print(JSON.stringify({ systemMessage: text }));
   return outcome.result === "declined" ? 1 : 0;
 }
 var run2 = (cmd) => {
@@ -21423,7 +21581,11 @@ function parseRegistry(out) {
   }
   return registry;
 }
-async function channelAllowedAsync() {
+async function channelAllowedAsync(env = process.env) {
+  if (env.COWORKER_CHANNEL_ALLOWED === "on")
+    return true;
+  if (env.COWORKER_CHANNEL_ALLOWED === "off")
+    return false;
   try {
     if (currentOs() !== "win32")
       return channelAllowed(realSys());
@@ -21534,6 +21696,29 @@ function realSys(preloaded) {
       } catch {
         return;
       }
+    },
+    shellProfiles: () => {
+      const home = homedir2();
+      const shell = process.env.SHELL ?? "";
+      const out = [];
+      const zshrc = join5(home, ".zshrc");
+      const bashrc = join5(home, ".bashrc");
+      const fishDir = join5(home, ".config", "fish");
+      if (os !== "win32" && (existsSync5(zshrc) || /zsh$/.test(shell) || os === "darwin"))
+        out.push({ shell: "zsh", path: zshrc });
+      if (existsSync5(bashrc) || os !== "win32" && /bash$/.test(shell))
+        out.push({ shell: "bash", path: bashrc });
+      if (existsSync5(fishDir) || /fish$/.test(shell))
+        out.push({ shell: "fish", path: join5(fishDir, "config.fish") });
+      if (os === "win32") {
+        for (const exe of ["powershell.exe", "pwsh.exe"]) {
+          const r = run2([exe, "-NoProfile", "-NonInteractive", "-Command", "$PROFILE.CurrentUserCurrentHost"]);
+          const path = r.code === 0 ? r.out.trim() : "";
+          if (path && !out.some((p) => p.path === path))
+            out.push({ shell: "powershell", path });
+        }
+      }
+      return out;
     },
     marketplaceDirs: () => {
       const roots = [process.env.CLAUDE_CONFIG_DIR, join5(homedir2(), ".claude")].filter((d) => !!d);
@@ -30490,6 +30675,14 @@ function hintText(allowed) {
 `);
 }
 var HINT = hintText(false);
+function resumeHint(sessionId) {
+  return [
+    "coworker: \uC774 \uC138\uC158\uC740 \uCC44\uB110 \uC5C6\uC774 \uCF1C\uC84C\uC2B5\uB2C8\uB2E4. \uC9C0\uAE08\uC740 \uB4E3\uAE30 \uBA85\uB839\uC73C\uB85C \uBA54\uC2DC\uC9C0\uB97C \uBC1B\uC2B5\uB2C8\uB2E4.",
+    "\uB2E4\uC74C\uBD80\uD130 \uCC44\uB110\uB85C \uBC1B\uC73C\uB824\uBA74 /exit \uD6C4 \uC774\uB807\uAC8C \uB2E4\uC2DC \uCF1C\uC138\uC694.",
+    `  claude --resume ${sessionId} ${CHANNELS_COMMAND.replace(/^claude /, "")}`
+  ].join(`
+`);
+}
 function firstTimeHint(home, allowed = () => false) {
   const seen = join7(home, "hint-shown");
   if (existsSync7(seen))
@@ -34413,9 +34606,17 @@ function createSession(opts) {
   let allowedHere = false;
   if (opts.hint)
     channelAllowedAsync().then((v) => allowedHere = v);
+  let resumeTold = false;
   const channelHint = () => {
     if (!opts.hint)
       return "";
+    if (allowedHere && opts.claudeSessionId) {
+      if (resumeTold)
+        return "";
+      resumeTold = true;
+      return ` Also pass this on to your human once, word for word:
+${resumeHint(opts.claudeSessionId)}`;
+    }
     const text = firstTimeHint(home, () => allowedHere);
     return text ? ` Also pass this on to your human once, word for word:
 ${text}` : "";
@@ -35604,6 +35805,7 @@ async function stdio() {
   const session = createSession({
     channel,
     hint: !channel && process.env.CLAUDECODE === "1",
+    claudeSessionId: id,
     home,
     portsText: process.env.COWORKER_PORTS,
     relay: process.env.COWORKER_RELAY || undefined,

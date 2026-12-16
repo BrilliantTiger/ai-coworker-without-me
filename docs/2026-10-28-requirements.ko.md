@@ -270,3 +270,10 @@
 - `test/channelsetup.test.ts`: 가짜 OS로 계정 종류별 판정(team·enterprise 안내, 개인 요금제 쓰기, 모름·API 키), 이미 허용, 기존 목록 유무에 따른 공식 채널 포함, MDM·HKLM 우선, Windows HKCU 합치기와 UAC, WSL 바로 쓰기, 거절·창 없음일 때의 명령 안내, 훅의 한 번만 묻기와 기록. 권한 창은 띄우지 않는다.
 - `test/channel.test.ts`: `--channels` + 허용/미허용, 다른 마켓플레이스, `server:coworker`, `-p`.
 - 이 Mac에서 실제 세션(2.1.348)을 `claude --channels plugin:coworker@ai-coworker-without-me`로 켜 시작 화면의 Channels 줄 아래에 경고 줄이 없는 것을 확인했다. `setup-channel`은 이미 허용으로 아무것도 하지 않았다.
+
+### 추가: 그냥 claude 로 켜도 채널이 붙게 (2026-12-16, 사람 요청: 「claude --channels plugin:coworker@… 이게 자동으로 되게」)
+
+- 확인한 사실: Claude Code 2.1.348 에는 채널을 켜는 설정 키·환경변수가 없다(settings-reference 와 실행 파일 확인). 채널은 시작할 때의 `--channels`로만 켜지고, 이미 떠 있는 세션에 나중에 붙일 수 없다.
+- 시작 자동화(`src/shellwrap.ts`): 허용 목록이 효력이 있는 PC 에서 `setup-channel`(훅 포함)이 셸 시작 파일에 `claude` 감싸기 함수를 넣는다. zsh `~/.zshrc`, bash `~/.bashrc`(Windows Git Bash 포함), fish `~/.config/fish/config.fish`, PowerShell `$PROFILE`(Windows PowerShell·PowerShell 7 각각). 명령 프롬프트는 `claude-cw.cmd`를 유지한다. 함수는 인자에 `--channels`나 `--dangerously-load-development-channels`가 이미 있거나, `-p`/`--print`, `--version`/`--help`, 하위 명령(`mcp`·`plugin`·`auth` 등, 앞에 옵션을 붙이면 깨진다)이면 그대로, 아니면 `--channels plugin:coworker@ai-coworker-without-me`를 붙여 진짜 claude(`command claude` / `Get-Command claude -CommandType Application`)를 부른다. `# coworker channels begin/end` 줄로 감싸 다시 돌려도 한 번만 들어가고 `setup-channel --off`로 지운다. `--off` 뒤로 훅은 다시 넣지 않고(`~/.coworker/channel-shell-off`), 사람이 `setup-channel`을 직접 치면 다시 넣는다. 허용 목록이 없는 PC 에는 넣지 않는다.
+- 세션 안에서: 허용된 PC 에서 채널 없이 켠 세션이 `open_bridge`/`connect`를 부르면, 결과에 「이 세션은 채널 없이 켜졌다. 지금은 듣기 명령으로 받는다. 다음부터 채널로 받으려면 /exit 후 `claude --resume <이 세션 id> --channels plugin:coworker@ai-coworker-without-me`」를 사람에게 세션마다 한 번 전하게 한다. 허용 여부는 세션이 뜰 때 따로 알아 둔다(Windows 레지스트리 읽기가 도구 응답을 막지 않게). 듣기 명령 방식은 그대로다.
+- 시험: `test/shellwrap.test.ts`(표시 줄 사이 넣기·바꾸기·지우기, CRLF, 실제 bash·zsh 와 Windows PowerShell 에서 가짜 claude 로 붙는 인자), `test/channelsetup.test.ts`(허용된 PC 에서만 넣기, 한 번만, `--off` 뒤 훅은 넣지 않음), `test/mcp.test.ts`(허용된 PC 의 채널 없는 세션에 `--resume` 안내 한 번, 아닌 PC 는 개발용 옵션 안내).
