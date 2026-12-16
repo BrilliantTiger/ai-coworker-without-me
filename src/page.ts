@@ -31,7 +31,7 @@ export const PAGE = `<!doctype html>
 :root {
   color-scheme: light dark;
   --bg: #f4f4f7; --card: #ffffff; --soft: #f0f0f4; --line: #e1e1e8; --text: #17171c; --muted: #5f606b;
-  --in: #edf0fd; --in-b: #3350c9; --out: #e7f5ec; --out-b: #1b7340; --note: #fbf1d8; --note-b: #8a5a0c; --agree: #f1ebfe; --agree-b: #6a3fc0;
+  --in: #edf0fd; --in-b: #3350c9; --out: #e7f5ec; --out-b: #1b7340; --note: #fbf1d8; --note-b: #8a5a0c; --agree: #f1ebfe; --agree-b: #6a3fc0; --hand: #e3f4f4; --hand-b: #0f6e70;
   --accent: #4353d6; --accent2: #7a4fd8; --warn: #b3261e; --ok: #1b8a4b;
   --t1: #3350c9; --t2: #1b7340; --t3: #8a5a0c; --t4: #6a3fc0; --t5: #0e7490; --t6: #b4325f;
   --shadow: 0 1px 2px rgba(16, 20, 40, .05), 0 6px 20px rgba(16, 20, 40, .06);
@@ -43,7 +43,7 @@ export const PAGE = `<!doctype html>
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #0c0d11; --card: #15161c; --soft: #1d1f27; --line: #282a33; --text: #ededf1; --muted: #9c9eaa;
-    --in: #161f38; --in-b: #8eaaff; --out: #122a1e; --out-b: #6fd49b; --note: #2a2311; --note-b: #e8b85a; --agree: #221b3a; --agree-b: #b9a2ff;
+    --in: #161f38; --in-b: #8eaaff; --out: #122a1e; --out-b: #6fd49b; --note: #2a2311; --note-b: #e8b85a; --agree: #221b3a; --agree-b: #b9a2ff; --hand: #0f2a2b; --hand-b: #5fd0d2;
     --accent: #8b9dff; --accent2: #b08cff; --warn: #ff8f85; --ok: #5fd08f;
     --t1: #8eaaff; --t2: #6fd49b; --t3: #e8b85a; --t4: #b9a2ff; --t5: #5cc8de; --t6: #ff8fb1;
     --shadow: 0 1px 2px rgba(0, 0, 0, .35), 0 8px 24px rgba(0, 0, 0, .22);
@@ -347,6 +347,9 @@ button.sess:hover { background: var(--soft); }
 .msg.mine { align-self: flex-end; }
 .msg.note { align-self: center; max-width: 92%; }
 .msg.agreement { align-self: stretch; max-width: 900px; margin-top: 4px; }
+/* 인계(2026-12-13): 일반 글과 구별되게 넓게, 다른 빛깔과 테두리로 보인다 */
+.msg.handoff { max-width: min(92%, 900px); }
+.handoff .bubble { background: var(--hand); --b: var(--hand-b); padding: 13px 15px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--b) 45%, transparent); border-left: 4px solid var(--b); }
 .on .msg { transition: opacity .3s ease-out, translate .45s var(--ease); transition-delay: calc(var(--i, 0) * 40ms); }
 .bubble { position: relative; padding: 9px 13px 10px; border-radius: 14px; background: var(--in); --b: var(--in-b); }
 .peer .bubble { border-bottom-left-radius: 5px; }
@@ -1328,7 +1331,7 @@ function syncFiles(li, m) {
 }
 // to: 여럿에게 물은 방에서 내가 보낸 질문이 간 곳들. 처음 질문은 받은 사람 모두, 사람이 이어 물은 글은 고른 사람들이다.
 function bubble(c, m, everyone, to) {
-  const cls = m.kind === 'agreement' ? 'agreement' : m.kind === 'note' || m.kind === 'closed' ? 'note' : m.from === 'me' ? 'mine' : 'peer'
+  const cls = m.kind === 'agreement' ? 'agreement' : m.kind === 'note' || m.kind === 'closed' ? 'note' : (m.from === 'me' ? 'mine' : 'peer') + (m.handoff ? ' handoff' : '')
   const li = el('li', 'msg ' + cls), b = el('div', 'bubble'), who = el('div', 'who'), at = el('time', 'time', shortTime(m.at))
   at.dateTime = m.at
   at.title = time(m.at)
@@ -1338,7 +1341,7 @@ function bubble(c, m, everyone, to) {
     av.style.setProperty('--tone', net.tone(c.peer))
     who.append(av)
   }
-  who.append(el('span', '', m.noAnswer ? '알림 · 답 필요 없음' : KIND[m.kind] ?? m.kind))
+  who.append(el('span', '', m.handoff ? '인계 · 이어서 할 일' : m.noAnswer ? '알림 · 답 필요 없음' : KIND[m.kind] ?? m.kind))
   if (m.human) who.append(el('span', 'hum', '사람이 정함'))
   if (m.byHuman) who.append(el('span', 'hum', '사람이 직접 물음'))
   if (m.needsHuman) who.append(el('span', 'hum', '사람 결정 요청'))
