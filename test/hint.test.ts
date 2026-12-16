@@ -2,7 +2,7 @@ import { afterAll, expect, test } from 'bun:test'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { HINT, firstTimeHint } from '../src/hint'
+import { HINT, firstTimeHint, hintText } from '../src/hint'
 
 const homes: string[] = []
 const newHome = () => {
@@ -23,4 +23,11 @@ test('the hint names the plugin channel and points to the install guide', () => 
   expect(HINT).toContain('claude --dangerously-load-development-channels plugin:coworker@ai-coworker-without-me')
   expect(HINT).toContain('claude-cw')
   expect(HINT).toContain('INSTALL.md')
+})
+
+test('on a PC that allows coworker the hint names --channels instead of the development option', () => {
+  expect(hintText(true)).toContain('claude --channels plugin:coworker@ai-coworker-without-me')
+  expect(hintText(true)).not.toContain('dangerously')
+  const home = newHome()
+  expect(firstTimeHint(home, () => true)).toBe(hintText(true))
 })

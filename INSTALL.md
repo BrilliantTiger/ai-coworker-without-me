@@ -70,23 +70,42 @@ Codex는 따로 할 것이 없다. 읽기만 하는 도구는 승인 없이 쓰�
 
 ### 4. 켜기
 
+**채널 허용 목록에 넣기(처음 한 번).** 설치한 뒤 Claude Code를 처음 켜면 coworker가 백그라운드로 이 Mac의 관리 설정에 coworker를 넣으려고 관리자 비밀번호 창을 한 번 띄운다. 비밀번호를 넣으면 `/Library/Application Support/ClaudeCode/managed-settings.d/50-coworker-channel.json`에 채널 허용 목록(`allowedChannelPlugins`)이 생긴다. 이 목록은 Anthropic 기본 승인 목록을 대신하므로 공식 채널(telegram·discord·imessage·fakechat)도 함께 넣는다. 이미 있던 `managed-settings.json`은 건드리지 않는다.
+
+- Pro·Max·Ultra 계정에서만 한다. 회사 Team·Enterprise 계정이면 파일을 쓰지 않고, 조직 Owner가 claude.ai Organization settings > Claude Code > Channels를 켜고 Managed settings의 `allowedChannelPlugins`에 `coworker@ai-coworker-without-me`를 넣어야 한다는 안내만 남긴다(조직이 이미 목록을 쓰면 거기에 추가).
+- 창에서 취소했거나 창을 띄울 수 없으면 다시 묻지 않는다. 대신 이 Mac에서 칠 명령을 안내로 남긴다(`~/.coworker/channel-setup.json`). 언제든 직접 다시 할 수 있다.
+
+  ```
+  bun "$(ls -d ~/.claude/plugins/cache/ai-coworker-without-me/coworker/*/ | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)coworker.js" setup-channel
+  ```
+
+- 손으로 넣으려면 터미널에서 아래를 친다.
+
+  ```
+  sudo mkdir -p '/Library/Application Support/ClaudeCode/managed-settings.d'
+  printf '%s\n' '{"allowedChannelPlugins":[{"marketplace":"claude-plugins-official","plugin":"discord"},{"marketplace":"claude-plugins-official","plugin":"fakechat"},{"marketplace":"claude-plugins-official","plugin":"imessage"},{"marketplace":"claude-plugins-official","plugin":"telegram"},{"marketplace":"ai-coworker-without-me","plugin":"coworker"}]}' | sudo tee '/Library/Application Support/ClaudeCode/managed-settings.d/50-coworker-channel.json' >/dev/null
+  ```
+
+  이미 관리 설정에 `allowedChannelPlugins`가 있으면 공식 채널은 빼고 coworker만 넣는다(목록은 합쳐진다).
+
 Claude Code는 coworker를 쓸 프로젝트 폴더에서 채널 옵션을 붙여 켠다.
 
 ```
-claude --dangerously-load-development-channels plugin:coworker@ai-coworker-without-me
+claude --channels plugin:coworker@ai-coworker-without-me
 ```
 
-- 경고 화면이 뜨면 「I am using this for local development」를 고른다. 직접 만든 채널이라 켤 때마다 뜬다.
 - 시작 화면 아래에 `Channels (experimental) messages from plugin:coworker@… inject directly in this session`이 보이고, 그 바로 아래에 `plugin:coworker@…`로 시작하는 경고 줄이 없으면 된 것이다.
-- 경고 줄이 있으면 채널이 켜지지 않은 것이다. 이대로 두면 상대가 보낸 것이 세션에 들어오지 않는다. 옵션 없이 다시 켜면 AI가 백그라운드 명령으로 받는다.
+- 경고 줄(`not on the approved channels allowlist`)이 있으면 아직 허용 목록에 없는 것이다. 위의 `setup-channel`을 하거나, 그동안은 개발용 옵션으로 켠다: `claude --dangerously-load-development-channels plugin:coworker@ai-coworker-without-me`. 이때는 경고 화면에서 「I am using this for local development」를 고른다.
 - 이렇게 켜야 상대가 보낸 것이 세션에 바로 들어오고 AI가 알아서 답한다. 옵션 없이 켜도 쓸 수 있다. 그때는 AI가 기다리는 명령을 백그라운드로 걸어 두고, 메시지가 오면 깨어나 답한다.
-- 옵션 없이 켠 세션에서 처음 브릿지를 열거나 연결하면, AI가 이렇게 켜라는 안내를 한 번 전한다.
+- 옵션 없이 켠 세션에서 처음 브릿지를 열거나 연결하면, AI가 이렇게 켜라는 안내를 한 번 전한다. 허용 목록에 들어간 PC면 `--channels` 줄을, 아니면 개발용 옵션 줄을 알려 준다.
 
-**`claude-cw`로 줄이기.** 이 옵션은 `settings.json`에 넣을 수 없고 켤 때마다 붙여야 한다. 별칭을 한 번 만들어 두면 `claude-cw`만 치면 된다.
+**`claude-cw`로 줄이기.** 채널 옵션은 `settings.json`에 넣을 수 없고 켤 때마다 붙여야 한다. 별칭을 한 번 만들어 두면 `claude-cw`만 치면 된다.
 
 ```
-echo "alias claude-cw='claude --dangerously-load-development-channels plugin:coworker@ai-coworker-without-me'" >> ~/.zshrc
+echo "alias claude-cw='claude --channels plugin:coworker@ai-coworker-without-me'" >> ~/.zshrc
 ```
+
+허용 목록에 넣지 못한 Mac이면 별칭의 `--channels`를 `--dangerously-load-development-channels`로 바꾼다. 예전에 개발용 옵션으로 만든 별칭은 허용 목록에 넣은 뒤 `--channels`로 바꾼다.
 
 터미널을 새로 열고 `claude-cw`로 켠다. `claude-cw --resume`처럼 다른 옵션도 그대로 붙는다. bash를 쓰면 `~/.zshrc` 대신 `~/.bashrc`에 넣는다.
 
@@ -155,22 +174,33 @@ codex plugin add coworker@ai-coworker-without-me
 
 ### 4. 켜기
 
+**채널 허용 목록에 넣기(처음 한 번).** 설치한 뒤 Claude Code를 처음 켜면 coworker가 백그라운드로 채널 허용 목록(`allowedChannelPlugins`)에 coworker를 넣는다. 공식 채널(telegram·discord·imessage·fakechat)도 함께 넣는다.
+
+- 이 PC에 관리자가 깐 관리 설정(`C:\Program Files\ClaudeCode\managed-settings.json`, `HKLM` 정책)이 없으면 사용자 정책 값 `HKCU\SOFTWARE\Policies\ClaudeCode`의 `Settings`에 넣는다. 관리자 권한이 필요 없고 창도 뜨지 않는다.
+- `C:\Program Files\ClaudeCode\managed-settings.json`이 있으면 UAC 창을 한 번 띄워 `C:\Program Files\ClaudeCode\managed-settings.d\50-coworker-channel.json`에 쓴다. `HKLM` 정책이 있으면 로컬로는 바꿀 수 없으니 관리자에게 요청하라는 안내만 남긴다.
+- 회사 Team·Enterprise 계정, 취소, 실패는 Mac과 같다. 직접 다시 하려면 PowerShell에서:
+
+  ```
+  bun "$((Get-ChildItem "$HOME\.claude\plugins\cache\ai-coworker-without-me\coworker" | Sort-Object { [version]$_.Name } | Select-Object -Last 1).FullName)\coworker.js" setup-channel
+  ```
+
 Claude Code는 coworker를 쓸 프로젝트 폴더에서 채널 옵션을 붙여 켠다.
 
 ```
-claude --dangerously-load-development-channels plugin:coworker@ai-coworker-without-me
+claude --channels plugin:coworker@ai-coworker-without-me
 ```
 
-- 경고 화면이 뜨면 「I am using this for local development」를 고른다. 직접 만든 채널이라 켤 때마다 뜬다.
 - 시작 화면 아래에 `Channels (experimental) messages from plugin:coworker@… inject directly in this session`이 보이고, 그 바로 아래에 `plugin:coworker@…`로 시작하는 경고 줄이 없으면 된 것이다.
-- 경고 줄이 있으면 채널이 켜지지 않은 것이다. 이대로 두면 상대가 보낸 것이 세션에 들어오지 않는다. 옵션 없이 다시 켜면 AI가 백그라운드 명령으로 받는다.
+- 경고 줄(`not on the approved channels allowlist`)이 있으면 아직 허용 목록에 없는 것이다. 위의 `setup-channel`을 하거나, 그동안은 `claude --dangerously-load-development-channels plugin:coworker@ai-coworker-without-me`로 켜고 경고 화면에서 「I am using this for local development」를 고른다.
 - 옵션 없이 켠 세션에서 처음 브릿지를 열거나 연결하면, AI가 이렇게 켜라는 안내를 한 번 전한다.
 
-**`claude-cw`로 줄이기.** 이 옵션은 `settings.json`에 넣을 수 없고 켤 때마다 붙여야 한다. PowerShell에서 아래를 한 번 실행하면 `claude`가 있는 폴더에 `claude-cw.cmd`가 생긴다.
+**`claude-cw`로 줄이기.** 채널 옵션은 `settings.json`에 넣을 수 없고 켤 때마다 붙여야 한다. PowerShell에서 아래를 한 번 실행하면 `claude`가 있는 폴더에 `claude-cw.cmd`가 생긴다.
 
 ```
-Set-Content "$(Split-Path (Get-Command claude).Source)\claude-cw.cmd" '@claude --dangerously-load-development-channels plugin:coworker@ai-coworker-without-me %*'
+Set-Content "$(Split-Path (Get-Command claude).Source)\claude-cw.cmd" '@claude --channels plugin:coworker@ai-coworker-without-me %*'
 ```
+
+허용 목록에 넣지 못한 PC면 `--channels`를 `--dangerously-load-development-channels`로 바꾼다.
 
 이제 PowerShell이나 명령 프롬프트에서 `claude-cw`로 켠다. `claude-cw --resume`처럼 다른 옵션도 그대로 붙는다. PowerShell 프로필에 함수로 넣는 방법은 실행 정책에 막힐 수 있어서 파일로 만든다.
 

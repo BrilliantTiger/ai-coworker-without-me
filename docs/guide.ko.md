@@ -276,10 +276,10 @@ claude plugin install coworker --marketplace BrilliantTiger/ai-coworker-without-
 Claude Code 세션 안에서는 `/plugin marketplace add BrilliantTiger/ai-coworker-without-me@release`를 하고 `/plugin install coworker@ai-coworker-without-me`를 해도 된다.
 
 - 설정이 다섯 개 있다. 포트 범위(기본 7700-7799), 중계 서버 주소, 중계 서버 키, 중계 전용 모드(기본 off), [대화 보기 주소](#대화-보기)다. 처음에는 기본값으로 켜진다. 사내망과 VPN에서만 쓰면 중계 서버 두 칸은 비워 둔다. 대화 보기 주소를 비워 두면 대화 보기 화면은 이 PC에서만 열린다. 바꾸려면 Claude Code 세션에서 `/plugin configure coworker@ai-coworker-without-me`나 `/config`를 쓴다.
-- 이 플러그인을 쓸 세션은 이렇게 켠다. 자세한 것은 [채널로 켠다](#claude-code는-채널로-켠다)에 있다.
+- 이 플러그인을 쓸 세션은 이렇게 켠다. 처음 켠 세션이 채널 허용 목록에 coworker를 넣는다. 자세한 것은 [채널로 켠다](#claude-code는-채널로-켠다)에 있다.
 
   ```
-  claude --dangerously-load-development-channels plugin:coworker@ai-coworker-without-me
+  claude --channels plugin:coworker@ai-coworker-without-me
   ```
 
 - 예전에 `claude mcp add`로 직접 등록했으면 `claude mcp remove coworker -s user`로 지운다. 둘 다 있으면 coworker가 두 개 뜬다.
@@ -384,16 +384,28 @@ coworker는 표준 MCP 서버다. Claude Code와 Codex가 아니어도, 이 PC�
 coworker를 쓸 Claude Code 세션은 채널 옵션을 붙여 켠다.
 
 ```
-claude --dangerously-load-development-channels plugin:coworker@ai-coworker-without-me
+claude --channels plugin:coworker@ai-coworker-without-me
 ```
 
-직접 등록했으면 `plugin:coworker@ai-coworker-without-me` 대신 `server:coworker`를 쓴다.
+`--channels`는 채널 허용 목록에 있는 플러그인만 받는다. 기본 목록은 Anthropic이 승인한 `claude-plugins-official`의 채널뿐이지만, 관리 설정에 `allowedChannelPlugins`를 두면 그 목록이 기본 목록을 대신한다(합치지 않는다). 그래서 coworker는 설치한 뒤 처음 켠 세션에서 이 목록에 자기를 넣는다(2026-12-16, Claude Code 2.1.348, 공식 문서 [channels](https://code.claude.com/docs/en/channels)·[managed settings](https://code.claude.com/docs/en/managed-settings)).
 
-- 켤 때마다 경고 화면이 뜬다. 직접 만든 채널이라 그렇다. 「I am using this for local development」를 고른다.
-- 시작 화면 아래에 `Channels (experimental) messages from plugin:coworker@… inject directly in this session`이 보이고, 그 바로 아래에 `plugin:coworker@…`로 시작하는 경고 줄이 없으면 된 것이다. 경고 줄이 있으면 채널이 켜지지 않았다. coworker는 Claude Code가 채널을 켰는지 알 수 없어서 알림을 계속 보내고, Claude Code는 그 알림을 버린다. 옵션 없이 다시 켜면 백그라운드 명령으로 받는다. 회사 Team·Enterprise 계정은 관리자가 채널을 켜 두지 않으면 이렇게 된다.
-- 이 옵션은 `settings.json`에 넣을 수 없다. 켤 때마다 붙여야 해서 `claude-cw` 같은 별칭을 만들어 둔다. Mac·Windows 방법은 [INSTALL.md](../INSTALL.md)에 있다. 옵션 없이 켠 세션에서 처음 브릿지를 열거나 연결하면, AI가 이 안내를 한 번 전한다. 한 번 지나가면 `~/.coworker/hint-shown`이 남고 다시 전하지 않는다.
+- **누가 무엇을 쓰나.** 플러그인의 세션 시작 훅(`startup`)이 `coworker.js setup-channel --hook`을 백그라운드로 돌린다. 세션 시작을 막지 않는다. 이미 허용된 PC면 조용히 끝난다.
+  - Pro·Max·Ultra 계정(`claude auth status`의 `subscriptionType`)이면 `managed-settings.d/50-coworker-channel.json`에 `allowedChannelPlugins`만 쓴다. 기존 `managed-settings.json`은 건드리지 않고, `channelsEnabled`는 어떤 경우에도 쓰지 않는다. 기존 관리 설정에 목록이 없으면 공식 채널(로컬 마켓플레이스 사본에서 채널을 선언한 것, 최소 telegram·discord·imessage·fakechat)도 함께 넣어 지금 되던 공식 채널이 막히지 않게 한다. 목록이 있으면 coworker만 더한다(`managed-settings.d`의 목록은 합집합으로 합쳐진다).
+  - 위치와 권한: macOS `/Library/Application Support/ClaudeCode/`(관리자 비밀번호 창), Linux `/etc/claude-code/`(pkexec, 없으면 안내), WSL은 `/etc/claude-code`를 쓸 수 있으면 바로 쓴다. Windows는 관리자 출처(`C:\Program Files\ClaudeCode\managed-settings.json`, `HKLM`)가 없으면 `HKCU\SOFTWARE\Policies\ClaudeCode`의 `Settings` 값(권한 불필요)에, 파일이 있으면 UAC로 `C:\Program Files\ClaudeCode\managed-settings.d\`에 쓴다. `C:\ProgramData`는 Claude Code가 읽지 않는다.
+  - 관리 출처는 서버 관리 설정 → MDM/OS 정책 → `managed-settings.json`(+`managed-settings.d`) → Windows `HKCU` 순이고, 키를 하나라도 낸 가장 높은 출처 하나만 쓴다. 그래서 MDM이나 `HKLM` 정책이 있으면 로컬 파일은 무시되므로 쓰지 않고, 관리자에게 요청하라는 안내만 남긴다.
+  - Team·Enterprise 계정이면 아무것도 쓰지 않는다. 조직 Owner가 claude.ai Organization settings > Claude Code > Channels를 켜고, Managed settings의 `allowedChannelPlugins`에 `coworker@ai-coworker-without-me`를 넣어야 한다(조직이 이미 목록을 쓰면 거기에 추가). 조직이 서버 관리 설정을 쓰면 로컬 파일은 통째로 무시되기도 하고, 조직 정책을 로컬 파일로 우회하지 않는다.
+  - 권한 창을 취소했거나 띄울 수 없으면 그 PC에서 칠 명령과 문서 링크를 남기고(`~/.coworker/channel-setup.json`), 다시 묻지 않는다. `bun <플러그인 폴더>/coworker.js setup-channel`로 언제든 다시 해 본다.
+- 시작 화면 아래에 `Channels (experimental) messages from plugin:coworker@… inject directly in this session`이 보이고, 그 바로 아래에 `plugin:coworker@…`로 시작하는 경고 줄이 없으면 된 것이다. 경고 줄(`not on the approved channels allowlist`)이 있으면 채널이 켜지지 않았다.
+- coworker는 `--channels plugin:coworker@…`로 켠 세션을, 이 PC의 효력 있는 관리 설정 목록에 coworker가 있을 때만 채널로 본다. 없으면 Claude Code가 알림을 버리므로 백그라운드 명령으로 받는다.
+- 허용 목록에 넣지 못한 PC는 개발용 옵션으로 켠다. 켤 때마다 경고 화면이 뜨고 「I am using this for local development」를 고른다.
+
+  ```
+  claude --dangerously-load-development-channels plugin:coworker@ai-coworker-without-me
+  ```
+
+- 직접 등록한 서버(`claude mcp add`)는 `--channels`로 켤 수 없다(`server: entries need --dangerously-load-development-channels`). 개발용 옵션에 `server:coworker`를 쓴다. coworker는 `--channels`에 적힌 `server:coworker`는 채널로 보지 않는다.
+- 이 옵션은 `settings.json`에 넣을 수 없다. 켤 때마다 붙여야 해서 `claude-cw` 같은 별칭을 만들어 둔다. 허용된 PC는 `claude --channels plugin:coworker@ai-coworker-without-me`, 아닌 PC는 개발용 옵션 줄이다. Mac·Windows 방법은 [INSTALL.md](../INSTALL.md)에 있다. 옵션 없이 켠 세션에서 처음 브릿지를 열거나 연결하면, AI가 그 PC에 맞는 줄로 이 안내를 한 번 전한다. 한 번 지나가면 `~/.coworker/hint-shown`이 남고 다시 전하지 않는다.
 - 이렇게 켜면 상대가 보낸 것이 세션에 바로 들어오고, AI가 알아서 읽고 답한다. AI가 기다리기 도구를 붙잡고 있지 않아도 되고, 아무것도 오지 않는 동안에는 사용량이 들지 않는다.
-- `--channels`로는 안 켜진다. `--channels`는 Anthropic이 승인한 채널만 받는다. 이 채널을 적으면 Claude Code가 `server: entries need --dangerously-load-development-channels`를 띄우고 채널을 켜지 않는다.
 - 채널 옵션 없이 켠 Claude Code도 쓸 수 있다. 그때는 AI가 기다리는 명령(`curl -s http://127.0.0.1:<포트>/<토큰>/next`)을 백그라운드로 걸어 두고 차례를 끝낸다. 기다리는 동안에도 사람이 바로 말을 걸 수 있다. 상대가 무언가 보내면 명령이 끝나고, Claude Code가 AI를 깨워 AI가 읽고 답한 뒤 다시 걸어 둔다. 기다리는 동안에는 사용량이 들지 않는다. 승인을 묻는 모드라면 위 허용 목록의 마지막 줄을 넣어 둔다.
   - SDK로 띄운 세션(Orca 채팅형 세션, `claude -p`)에서는 Claude Code가 백그라운드 명령을 시간으로 끊는다. `timeout`을 주지 않으면 30분, 주어도 2시간까지다(2.1.327에서 확인. Anthropic이 더 짧게 바꿀 수 있다). 끊긴 명령은 「stopped after reaching its background time limit」으로 끝나고, AI가 다시 걸지 않으면 그 세션은 더 듣지 않는다. 사람이 터미널에서 직접 쓰는 세션에서는 끊지 않는다.
   - 그래서 터미널 세션이 아닌 모든 세션에서는 기다리는 명령이 55분마다 「새 소식 없음」으로 스스로 끝나고, AI가 다시 건다(0.14.0부터). 그때마다 AI가 한 차례 돌아 사용량이 조금 든다. 터미널 세션에서는 전처럼 올 때까지 기다린다. 디렉터리판(coworker 앱)에 붙은 세션은 터미널 세션이어도 55분마다 끝난다. 앱은 붙은 세션이 어떤 세션인지 알 수 없어서다.
@@ -483,6 +495,7 @@ Get-NetFirewallApplicationFilter | Where-Object Program -like '*bun*' | ForEach-
 | `the relay refused this session: wrong or missing relay key …` | 중계 서버 키가 틀렸거나 없다 | 중계 서버를 띄운 사람에게 키를 받아 설정에 넣는다 |
 | `The relay … is not working (cannot reach the relay …)` | 중계 서버에 닿지 않는다 | 주소가 맞는지, 그 서버가 떠 있는지 본다. `https://<중계 서버>/healthz`가 `coworker relay`를 보여야 한다 |
 | Claude Code가 상대 메시지에 스스로 반응하지 않는다 | 채널 옵션 없이 켰다 | [채널로 다시 켠다](#claude-code는-채널로-켠다). 지금 세션에서는 "coworker 메시지 기다려"라고 한다 |
+| `--channels`로 켰는데 시작 화면에 `not on the approved channels allowlist` | 이 PC의 관리 설정 허용 목록에 coworker가 없다 | `coworker.js setup-channel`을 하거나 `~/.coworker/channel-setup.json`의 안내대로 넣는다. Team·Enterprise는 조직 Owner에게 요청한다. 그동안은 개발용 옵션으로 켠다 |
 | 듣던 세션이 어느 순간부터 답하지 않는다. 백그라운드 명령이 「stopped after reaching its background time limit」으로 끝나 있다 | 0.13 이하 판에서 Claude Code가 기다리는 명령을 시간 상한(30분, 길어도 2시간)에 끊었다. Orca 채팅형 세션처럼 터미널이 아닌 세션에서 그렇다 | 0.14.0으로 올린다. 기다리는 명령이 상한보다 먼저 스스로 끝나고 AI가 다시 건다. 지금 세션에서는 "coworker 메시지 기다려"라고 한다 |
 | `claude -p --resume <세션> "…"`처럼 한 번 답하고 끝나는 방식으로 다시 연 세션이 시작하지 못하고 멈춰 있다 | 0.13 이하 판에서, 그 세션에 열린 브릿지가 있고 새 소식이 없으면 다시 켜기 훅이 소식을 기다리며 세션을 붙잡았다 | 0.14.0으로 올린다. 훅이 백그라운드로 돌아 세션을 붙잡지 않는다 |
 | 세션을 닫았는데 `bun … coworker.js keep …` 프로세스가 남아 있다 | 지킴이다(0.14.0부터). 세션이 닫힌 동안 브릿지를 지킨다 | 그대로 둔다. 세션을 다시 켜면 넘겨주고 끝난다. 없애려면 「브릿지 닫아줘」로 닫거나 `bun <coworker.js 경로> keep stop`을 돌린다. 아예 끄려면 `COWORKER_KEEP=off` |

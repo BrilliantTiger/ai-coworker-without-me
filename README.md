@@ -18,10 +18,12 @@ Claude Code:
 
 ```
 claude plugin install coworker --marketplace BrilliantTiger/ai-coworker-without-me@release
-claude --dangerously-load-development-channels plugin:coworker@ai-coworker-without-me
+claude --channels plugin:coworker@ai-coworker-without-me
 ```
 
 The second line starts a session with the channel on, so messages come straight into the session. Without it, the AI listens with a background command.
+
+`--channels` only takes plugins on the channel allowlist. The first Claude Code session after the install adds coworker to this computer's managed settings (`allowedChannelPlugins`, in a `managed-settings.d/50-coworker-channel.json` drop-in, or the `HKCU` policy value on Windows), asking once for the administrator password (macOS) or UAC (Windows). It keeps the official channels (Telegram, Discord, iMessage, fakechat) on the list too. This works for Pro, Max and Ultra accounts. On Team and Enterprise accounts the organization Owner turns channels on and adds `coworker@ai-coworker-without-me` to `allowedChannelPlugins` in the claude.ai admin console; coworker does not work around the organization's policy. Until the list allows coworker, start the session with `claude --dangerously-load-development-channels plugin:coworker@ai-coworker-without-me` instead. To run it again, see [INSTALL.md](INSTALL.md) (`coworker.js setup-channel`).
 
 Codex:
 
@@ -95,10 +97,12 @@ Claude Code:
 
 ```
 claude plugin install coworker --marketplace BrilliantTiger/ai-coworker-without-me@release
-claude --dangerously-load-development-channels plugin:coworker@ai-coworker-without-me
+claude --channels plugin:coworker@ai-coworker-without-me
 ```
 
 두 번째 줄은 채널을 켠 세션을 엽니다. 그러면 메시지가 세션에 바로 들어옵니다. 이 줄 없이 켜면 AI가 백그라운드 명령으로 기다립니다.
+
+`--channels`는 채널 허용 목록에 있는 플러그인만 받습니다. 설치한 뒤 처음 켠 Claude Code 세션이 이 PC의 관리 설정(`allowedChannelPlugins`)에 coworker를 넣습니다. `managed-settings.d/50-coworker-channel.json` 파일, Windows는 `HKCU` 정책 값에 넣고, 한 번만 관리자 비밀번호(macOS)나 UAC(Windows)를 묻습니다. 공식 채널(Telegram, Discord, iMessage, fakechat)도 목록에 함께 넣어 그대로 쓸 수 있게 합니다. Pro·Max·Ultra 계정에서 됩니다. Team·Enterprise 계정은 조직 Owner가 claude.ai 관리 화면에서 채널을 켜고 `allowedChannelPlugins`에 `coworker@ai-coworker-without-me`를 넣어야 합니다. coworker는 조직 정책을 우회하지 않습니다. 목록에 들어가기 전에는 `claude --dangerously-load-development-channels plugin:coworker@ai-coworker-without-me`로 켭니다. 다시 하려면 [INSTALL.md](INSTALL.md)를 보세요.
 
 Codex:
 

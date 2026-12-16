@@ -5,6 +5,7 @@ import { version } from '../package.json'
 import { Bridge, defersToHuman, isRelayAddr, onlyDefersToHuman, KOREAN, MAX_CATEGORY, MAX_ROOM_REPLIES_PER_TURN, MAX_FILE_BYTES, MAX_FILES, MAX_FILES_BYTES, parsePorts, peerId, saysNoAnswer, type BridgeEvent, type HumanQuestion, type SavedBridge } from './bridge'
 import { decodeCode } from './code'
 import { dropKey, savedKeys } from './fixed'
+import { channelAllowed } from './channelsetup'
 import { firstTimeHint } from './hint'
 import { listenLimit, listenTimeout, waitSeconds, waitsShort } from './limits'
 import { shortHostname } from './net'
@@ -215,7 +216,7 @@ export function createSession(opts: SessionOptions) {
   // 채널 없이 켠 Claude Code 세션이면, 처음 브릿지를 열거나 연결할 때 한 번 채널로 켜는 법을 사람에게 전하게 한다.
   const channelHint = () => {
     if (!opts.hint) return ''
-    const text = firstTimeHint(home)
+    const text = firstTimeHint(home, () => channelAllowed())
     return text ? ` Also pass this on to your human once, word for word:\n${text}` : ''
   }
   let bridge: Bridge | undefined

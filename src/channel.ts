@@ -1,30 +1,41 @@
 import { platform } from 'node:os'
+import { MARKETPLACE, channelAllowed } from './channelsetup'
 
 // Claude Code 를 Channels 로 켰는지 알아낸다.
 // Claude Code 는 이 MCP 를 채널로 등록했는지 알려 주지 않는다(초기화 때 오는 정보에 없다).
 // 채널로 등록되지 않은 세션에 보낸 알림은 오류 없이 버려지므로, 확실할 때만 채널로 보낸다.
 // 그래서 이 MCP 를 띄운 Claude Code 의 실행 인자에 채널 옵션과 이 서버 이름이 함께 있는지 본다.
 
-// 직접 만든 채널은 이 옵션으로 켤 때만 받는다. --channels 는 Anthropic 이 승인한 플러그인만 받는다.
+// 직접 만든 채널은 이 옵션으로 켜거나, 관리 설정 allowedChannelPlugins 에 넣은 뒤 --channels 로 켠다(channelsetup.ts).
+// --channels 는 승인 목록(기본은 Anthropic 승인 목록, 관리 설정에 목록이 있으면 그 목록)에 있는 플러그인만 받는다.
 // --channels server:coworker 로 켜면 Claude Code 가 「server: entries need --dangerously-load-development-channels」를 띄우고
 // 채널을 켜지 않는다(2026-10-29, 2.1.312). 그때 채널로 알면 보낸 알림이 버려지고 AI는 기다리지도 않아 메시지를 놓친다.
 const CHANNEL_FLAG = '--dangerously-load-development-channels'
+const APPROVED_FLAG = '--channels'
 
 // 실행 인자 한 줄에서 이 서버를 채널로 켰는지 본다.
 // 예: claude --dangerously-load-development-channels server:coworker
 // 플러그인으로 깐 서버는 plugin:coworker@… 로만, 직접 등록한 서버는 server:coworker 로만 채널이 된다.
 // 둘 다 깔린 PC에서 플러그인을 채널로 켜면 직접 등록한 서버도 같은 실행 인자를 본다. 그 서버까지 채널로 알면
 // AI가 그쪽 도구를 골랐을 때 Claude Code 가 알림을 버려(「coworker not in --channels list」) 메시지를 놓친다(2026-10-29).
-export function channelRequested(commandLine: string, asPlugin = false, server = 'coworker'): boolean {
+// --channels plugin:coworker@ai-coworker-without-me 로 켠 경우는 이 PC 의 허용 목록에 coworker 가 있을 때만 채널이다(approved).
+// 없으면 Claude Code 가 「not on the approved channels allowlist」를 띄우고 알림을 버리므로 듣기 명령으로 받는다.
+// 직접 등록한 서버(server:coworker)는 --channels 로 켤 수 없다.
+export function channelRequested(commandLine: string, asPlugin = false, server = 'coworker', approved: () => boolean = () => false): boolean {
   const args = commandLine.trim().split(/\s+/)
   // -p 처럼 사람 없이 돌리면 Claude Code 가 채널 옵션을 무시한다.
   if (args.some(a => a === '-p' || a === '--print')) return false
   for (let i = 0; i < args.length; i++) {
     const [flag, inline] = args[i]!.split(/=(.*)/s, 2)
-    if (flag !== CHANNEL_FLAG) continue
+    if (flag !== CHANNEL_FLAG && flag !== APPROVED_FLAG) continue
     const entries = inline !== undefined ? [inline] : []
     for (let j = i + 1; inline === undefined && j < args.length && !args[j]!.startsWith('-'); j++) entries.push(args[j]!)
     const names = entries.flatMap(e => e.split(','))
+    if (flag === APPROVED_FLAG) {
+      const ours = (n: string) => asPlugin && (n === `plugin:${server}` || n === `plugin:${server}@${MARKETPLACE}`)
+      if (names.some(ours) && approved()) return true
+      continue
+    }
     const mine = (n: string) => (asPlugin ? n === `plugin:${server}` || n.startsWith(`plugin:${server}@`) : n === `server:${server}`)
     if (names.some(mine)) return true
   }
@@ -95,5 +106,5 @@ export function detectChannel(env = process.env): boolean {
   if (env.CLAUDECODE !== '1') return false
   const launcher = launcherCommandLine(ancestorCommandLines())
   // Claude Code 는 플러그인이 띄운 MCP 에만 CLAUDE_PLUGIN_ROOT 를 붙인다.
-  return !!launcher && channelRequested(launcher, !!env.CLAUDE_PLUGIN_ROOT)
+  return !!launcher && channelRequested(launcher, !!env.CLAUDE_PLUGIN_ROOT, 'coworker', () => channelAllowed())
 }
