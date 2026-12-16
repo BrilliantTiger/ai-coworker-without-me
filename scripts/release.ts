@@ -5,14 +5,20 @@ import { KIND_NOTE, KINDS, kindOf, nextVersion } from './version'
 
 // 릴리스: bun run release fix|minor|major [--notes-file 노트.md]   (또는 bun run release 0.5.0 처럼 판을 직접)
 // 판 번호는 major.minor.fix 다. 규칙은 scripts/version.ts 에 있다.
-// 네 매니페스트의 판 번호를 맞추고 서버를 plugin/coworker.js 로 다시 묶은 뒤, Release 커밋과 태그(v0.2.0)를 만들어 올린다.
+// 다섯 매니페스트의 판 번호를 맞추고 서버를 plugin/coworker.js 로 다시 묶은 뒤, Release 커밋과 태그(v0.2.0)를 만들어 올린다.
 // 태그의 글이 릴리스 노트다. 게시는 CI 가 한다(.github/workflows/release.yml): 태그가 올라가면 러너가 ci.yml 의 검사를 모두 돌리고,
 // 통과하면 coworker.js 를 붙인 GitHub 릴리스를 만들고 release 브랜치를 그 커밋으로 옮긴다.
 // 플러그인을 깐 사람과 디렉터리는 release 브랜치를 따라간다. main 에 올린 것은 릴리스해야 나간다.
 // Claude Code 는 plugin.json 의 version 이 바뀌어야 업데이트로 본다. 그래서 릴리스마다 판을 올린다.
 
 const root = join(import.meta.dir, '..')
-const MANIFESTS = ['package.json', 'plugin/.claude-plugin/plugin.json', 'plugin/.codex-plugin/plugin.json', 'directory/.claude-plugin/plugin.json']
+const MANIFESTS = [
+  'package.json',
+  'plugin/.claude-plugin/plugin.json',
+  'plugin/.codex-plugin/plugin.json',
+  'plugin/.antigravity-plugin/plugin.json',
+  'directory/.claude-plugin/plugin.json',
+]
 const BUNDLE = 'plugin/coworker.js'
 const SEMVER = /^\d+\.\d+\.\d+$/
 

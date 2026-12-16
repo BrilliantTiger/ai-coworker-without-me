@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { version } from '../package.json'
 import { createSession } from '../src/session'
-import { appUpdate, newer, PLUGIN, releaseAsset, selfUpdate, type Run } from '../src/update'
+import { ANTIGRAVITY_PLUGIN, ANTIGRAVITY_SOURCE, appUpdate, installed, newer, PLUGIN, releaseAsset, selfUpdate, type Run } from '../src/update'
 
 // 릴리스 브랜치의 매니페스트 노릇을 하는 서버. 시험마다 최신 판 번호를 바꾼다.
 let latest = '0.5.0'
@@ -66,6 +66,38 @@ test('Codex refreshes the marketplace and adds the plugin again', async () => {
   expect(app.calls).toEqual(['plugin list', 'plugin marketplace upgrade ai-coworker-without-me', `plugin add ${PLUGIN}`, 'plugin list'])
 })
 
+test('Antigravity reads installed version from array or plugins wrapper and updates via agy plugin install', async () => {
+  const fromArray: Run = async () => ({ code: 0, out: JSON.stringify([{ name: ANTIGRAVITY_PLUGIN, version: '0.22.0', enabled: true }]) })
+  expect(await installed('antigravity', fromArray)).toEqual({ version: '0.22.0' })
+
+  const fromObject: Run = async () => ({ code: 0, out: JSON.stringify({ plugins: [{ id: ANTIGRAVITY_PLUGIN, version: '0.22.1' }] }) })
+  expect(await installed('antigravity', fromObject)).toEqual({ version: '0.22.1' })
+
+  const invalidSemver: Run = async () => ({ code: 0, out: JSON.stringify([{ name: ANTIGRAVITY_PLUGIN, version: 'dev' }]) })
+  expect(await installed('antigravity', invalidSemver)).toBeUndefined()
+
+  const missing: Run = async () => ({ code: 0, out: JSON.stringify([{ name: 'other', version: '1.0.0' }]) })
+  expect(await installed('antigravity', missing)).toBeUndefined()
+
+  const failed: Run = async () => ({ code: 1, out: '' })
+  expect(await installed('antigravity', failed)).toBeUndefined()
+
+  latest = '0.5.0'
+  const home = mkdtempSync(join(tmpdir(), 'coworker-update-'))
+  const calls: string[] = []
+  let current = '0.4.11'
+  const exec: Run = async cmd => {
+    const args = cmd.slice(1).join(' ')
+    calls.push(args)
+    if (args === 'plugin list --json') return { code: 0, out: JSON.stringify([{ name: ANTIGRAVITY_PLUGIN, version: current }]) }
+    if (args === `plugin install ${ANTIGRAVITY_SOURCE}`) current = latest
+    return { code: 0, out: '' }
+  }
+  expect(await selfUpdate('antigravity', '0.4.11', home, exec)).toEqual({ to: '0.5.0' })
+  expect(calls).toEqual(['plugin list --json', `plugin install ${ANTIGRAVITY_SOURCE}`, 'plugin list --json'])
+  expect(existsSync(join(home, 'update.lock'))).toBe(false)
+})
+
 test('nothing runs when this is the newest release, when another session already updated, or while another session updates', async () => {
   const home = mkdtempSync(join(tmpdir(), 'coworker-update-'))
   latest = '0.4.11'
@@ -105,6 +137,45 @@ test('after an update the AI tells its human once to reload', async () => {
     expect(told?.update).toEqual({ running: version, installed: '9.9.9' })
     expect(told?.next).toMatch(/coworker 9\.9\.9 is installed .*\/reload-plugins/)
     // 한 번만 알린다.
+    expect((await call()).update).toBeUndefined()
+    await client.close()
+    session.shutdown()
+  } finally {
+    delete process.env.COWORKER_UPDATE_FIRST_MS
+  }
+})
+
+test('after an update an Antigravity session tells its human once to restart via /mcp and resume', async () => {
+  process.env.COWORKER_UPDATE_FIRST_MS = '10'
+  try {
+    const home = mkdtempSync(join(tmpdir(), 'coworker-update-'))
+    const apps: string[] = []
+    const session = createSession({
+      channel: false,
+      hint: false,
+      home,
+      folder: () => undefined,
+      autoUpdate: true,
+      updater: async app => {
+        apps.push(app)
+        return { to: '9.9.9' }
+      },
+    })
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
+    await session.server.connect(serverSide)
+    const client = new Client({ name: 'antigravity-client', version: '1.0.0' })
+    await client.connect(clientSide)
+    const call = async () => JSON.parse(((await client.callTool({ name: 'list_connections', arguments: {} })) as { content: { text: string }[] }).content[0]!.text)
+    let told: { update?: unknown; next?: string; session_id?: string } | undefined
+    for (let i = 0; i < 50 && !told; i++) {
+      await Bun.sleep(20)
+      const got = await call()
+      if (got.update) told = got
+    }
+    expect(apps).toEqual(['antigravity'])
+    expect(told?.update).toEqual({ running: version, installed: '9.9.9' })
+    expect(told?.next).toMatch(/coworker 9\.9\.9 is installed .*\/mcp.*open_bridge with resume/)
+    expect(told?.next).toContain(told?.session_id ?? '')
     expect((await call()).update).toBeUndefined()
     await client.close()
     session.shutdown()

@@ -61,12 +61,47 @@ test('Claude Code and Codex start the bundle with bun --no-install; command hook
   expect(claude.mcpServers.coworker.env.BUN_OPTIONS).toBeUndefined()
   const codex = json(join(pluginDir, '.codex-plugin', 'plugin.json'))
   expect(codex.mcpServers.coworker.args).toEqual(['--no-install', './coworker.js'])
-  // 세 매니페스트의 판 번호가 같아야 업데이트가 맞게 잡힌다.
+  // 다섯 매니페스트의 판 번호가 같아야 업데이트가 맞게 잡힌다.
   const version = json(join(root, 'package.json')).version
   expect(claude.version).toBe(version)
   expect(codex.version).toBe(version)
   expect(json(join(root, '.claude-plugin', 'marketplace.json')).plugins[0].source).toBe('./plugin')
   expect(json(join(root, '.agents', 'plugins', 'marketplace.json')).plugins[0].source.path).toBe('./plugin')
+})
+
+test('Antigravity plugin manifest, MCP config, assets, and rules are packaged cleanly alongside Claude Code and Codex', () => {
+  const version = json(join(root, 'package.json')).version
+  const manifestPath = join(pluginDir, '.antigravity-plugin', 'plugin.json')
+  expect(existsSync(manifestPath)).toBe(true)
+  const agy = json(manifestPath)
+  expect(agy.$schema).toBe('https://antigravity.google/schemas/v1/plugin.json')
+  expect(agy.name).toBe('coworker')
+  expect(agy.version).toBe(version)
+  expect(typeof agy.logo).toBe('string')
+  expect(existsSync(join(pluginDir, agy.logo))).toBe(true)
+
+  const mcpConfigPath = join(pluginDir, 'mcp_config.json')
+  expect(existsSync(mcpConfigPath)).toBe(true)
+  const mcpConfig = json(mcpConfigPath)
+  expect(mcpConfig.variables).toBeUndefined()
+  expect(mcpConfig.mcpServers.coworker).toEqual({
+    command: 'bun',
+    args: ['--no-install', '${PLUGIN_ROOT}/coworker.js'],
+  })
+  expect(mcpConfig.mcpServers.coworker.variables).toBeUndefined()
+  expect(mcpConfig.mcpServers.coworker.cwd).toBeUndefined()
+
+  expect(existsSync(join(pluginDir, 'rules', 'AGENTS.md'))).toBe(true)
+  const agyHooksPath = join(pluginDir, 'hooks.json')
+  expect(existsSync(agyHooksPath)).toBe(true)
+  const agyHooks = json(agyHooksPath)
+  expect(agyHooks['coworker-listen'].PreToolUse).toEqual([
+    {
+      matcher: 'run_command|call_mcp_tool|mcp_coworker_.*',
+      hooks: [{ type: 'command', command: 'bun --no-install ./coworker.js agy-hook', timeout: 5 }],
+    },
+  ])
+  expect(existsSync(join(pluginDir, 'hooks'))).toBe(false)
 })
 
 test('the band above the prompt is a Claude Code hooks module that Codex never reads and that only talks to this PC', () => {
@@ -104,12 +139,14 @@ test('the bundled server starts from a copy of the plugin folder with no package
     expect(client.getServerVersion()).toMatchObject({ name: 'coworker', version: json(join(root, 'package.json')).version })
     const { tools } = await client.listTools()
     expect(tools.map(t => t.name).sort()).toEqual(
-      ['add_to_group', 'check_with_human', 'close_bridge', 'connect', 'fixed_key', 'inbox', 'list_connections', 'open_bridge', 'read_conversation', 'reply', 'send_question', 'wait_for_message', 'write_agreement', 'connection_log', 'partners'].sort(),
+      ['add_to_group', 'check_with_human', 'close_bridge', 'connect', 'fixed_key', 'inbox', 'list_connections', 'open_bridge', 'read_conversation', 'reply', 'send_question', 'wait_for_message', 'write_agreement', 'connection_log', 'partners', 'hand_off'].sort(),
     )
     // 받는 쪽 사람의 확인을 청하는 표시는 질문과 답 글 모두에 있다(2026-12-11).
     const fields = (n: string) => Object.keys((tools.find(t => t.name === n)!.inputSchema as { properties: Record<string, unknown> }).properties)
     expect(fields('send_question')).toContain('needs_human_decision')
     expect(fields('reply')).toContain('needs_human_decision')
+    // 인계 도구는 정해진 칸을 모두 받는다(2026-12-13).
+    expect(fields('hand_off')).toEqual(expect.arrayContaining(['goal', 'done', 'doing', 'failed', 'next_steps', 'decisions', 'related_files', 'to', 'files', 'needs_human_decision']))
     const res = (await client.callTool({ name: 'open_bridge', arguments: {} })) as { content: { text: string }[] }
     const opened = JSON.parse(res.content[0]!.text)
     expect(opened.code).toStartWith('cw1.')

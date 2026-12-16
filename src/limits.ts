@@ -32,12 +32,12 @@ const given = (text: string | undefined) => {
 // 그 밖의 세션(Orca 채팅형, SDK, 데스크톱 앱, coworker 앱에 붙은 세션, 알 수 없는 곳)은 끝을 둔다.
 // 이 짐작이 틀려도(예: 환경 변수를 물려받은 세션) 끊긴 시간을 보고 스스로 줄인다(limitAfterCut).
 // COWORKER_LISTEN_MINUTES 로 사람이 정할 수 있다(0 이면 끝을 두지 않는다). COWORKER_LISTEN_MS 는 시험용이다.
-export function listenLimit(env: Record<string, string | undefined> = process.env): number {
+export function listenLimit(env: Record<string, string | undefined> = process.env, opts?: { noLimit?: boolean }): number {
   const ms = given(env.COWORKER_LISTEN_MS)
   if (ms !== undefined) return ms ? Math.min(ms, TIMER_MAX_MS) : Infinity
   const minutes = given(env.COWORKER_LISTEN_MINUTES)
   if (minutes !== undefined) return minutes ? Math.min(minutes * 60_000, TIMER_MAX_MS) : Infinity
-  return env.CLAUDE_CODE_ENTRYPOINT === 'cli' ? Infinity : LISTEN_MS
+  return env.CLAUDE_CODE_ENTRYPOINT === 'cli' || opts?.noLimit ? Infinity : LISTEN_MS
 }
 
 // 듣기 명령이 소식 없이 끊겼다. Claude Code 가 시간 상한으로 끊은 것으로 보이면, 다음부터 쓸 더 짧은 기다림을 돌려준다.

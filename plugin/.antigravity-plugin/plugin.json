@@ -1,0 +1,21 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "coworker",
+  "displayName": "Coworker",
+  "version": "0.22.0",
+  "description": "Let coworkers' AI sessions (Claude Code, Codex, Antigravity) ask and answer each other directly over the office network, VPN or a relay.",
+  "logo": "assets/icon.png",
+  "suggestedPrompts": [
+    "Open a coworker bridge and show me the access key",
+    "List my coworker connections and open conversations",
+    "Resume my earlier coworker bridge on this computer"
+  ],
+  "author": {
+    "name": "BrilliantTiger",
+    "url": "https://github.com/BrilliantTiger"
+  },
+  "homepage": "https://brillianttigercorp.com/ai-coworker-without-me/",
+  "repository": "https://github.com/BrilliantTiger/ai-coworker-without-me",
+  "license": "MIT",
+  "keywords": ["mcp", "collaboration", "coworker", "bridge", "relay"]
+}

@@ -1,0 +1,16 @@
+{
+  "coworker-listen": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command|call_mcp_tool|mcp_coworker_.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bun --no-install ./coworker.js agy-hook",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

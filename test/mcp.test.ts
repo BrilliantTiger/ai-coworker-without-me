@@ -229,6 +229,49 @@ test('the asking side writes the agreement, and secrets never leave', async () =
   expect(await claude('send_question', { question: 'Anything else for the release?' })).toMatchObject({ delivery: 'delivered' })
 }, 20_000)
 
+// 인계 모드(2026-12-13): 「Codex에 인계해줘」 한마디로 hand_off 를 부르면 Codex 는 인계로 받아 이어서 일하고, 같은 대화로 되묻는다.
+test('Claude Code hands its work to Codex: Codex gets a handoff to continue, both keep the file, and Codex asks back in it', async () => {
+  const claude = await session('claude-code')
+  const codex = await session('codex-mcp-client')
+  const opened = await claude('open_bridge', {})
+  await codex('connect', { code: opened.code })
+  await claude('wait_for_message', { timeout_sec: 5 })
+
+  const handed = await claude('hand_off', {
+    to: 'Codex',
+    goal: 'Move the refund API to v2.',
+    done: ['refund_v2 endpoint (commit a1b2c3d)'],
+    failed: [{ what: 'sandbox integration test', why: 'expired key, 401' }],
+    next_steps: ['finish the partial refund test', 'open the PR'],
+    decisions: [{ decision: 'refunds need an idempotency key', why: 'no double refunds' }],
+    related_files: ['src/refund.ts'],
+    note: 'Usage limit reached, handing over.',
+  })
+  // 견주기 전에 값을 꺼내 둔다(견주는 함수가 견준 자리를 바꿔 놓는다).
+  const sentFile: string = handed.file
+  expect(sentFile).toStartWith(join(home, 'handoffs'))
+  expect(handed).toMatchObject({ delivery: 'delivered' })
+  expect(handed.next).toContain('answer them with reply')
+  const got = (await codex('wait_for_message', { timeout_sec: 5 })).events[0]
+  expect(got).toMatchObject({ type: 'message', kind: 'question', thread: handed.thread, no_answer_needed: true, handoff: { goal: 'Move the refund API to v2.', doing: [], next: ['finish the partial refund test', 'open the PR'] } })
+  expect(got.text).toContain('## 하던 것\n\n- 없음')
+  expect(existsSync(got.file)).toBe(true)
+  expect(got.file).not.toBe(sentFile)
+  expect(readFileSync(got.file, 'utf8')).toContain('## 다음 단계\n\n1. finish the partial refund test')
+
+  await codex('reply', { thread: handed.thread, text: 'Which amount is the minimum for a partial refund?' })
+  expect((await claude('wait_for_message', { timeout_sec: 5 })).events[0]).toMatchObject({ kind: 'answer', thread: handed.thread, text: 'Which amount is the minimum for a partial refund?' })
+  await claude('reply', { thread: handed.thread, text: '100 won.' })
+  expect((await codex('wait_for_message', { timeout_sec: 5 })).events[0]).toMatchObject({ kind: 'answer', text: '100 won.' })
+  expect(readFileSync(sentFile, 'utf8')).toContain('100 won.')
+  expect(readFileSync(got.file, 'utf8')).toContain('100 won.')
+  // 대화 보기 화면도 첫 글을 인계로 받는다.
+  const view = (await (await fetch(`${opened.viewer}/data`)).json()) as { conversations: { id: string; subject: string; messages: { handoff?: unknown }[] }[] }
+  const c = view.conversations.find(x => x.id === handed.thread)!
+  expect(c.subject).toBe('인계: Move the refund API to v2.')
+  expect(c.messages[0]!.handoff).toMatchObject({ goal: 'Move the refund API to v2.' })
+}, 20_000)
+
 test('a long wait in Claude Code keeps reporting progress, so Claude Code does not cut it off', async () => {
   const client = new Client({ name: 'claude-code', version: '1.0.0' })
   const claude = await session('claude-code', { COWORKER_KEEPALIVE_MS: '100' }, client)

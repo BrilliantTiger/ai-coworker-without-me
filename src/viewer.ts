@@ -169,6 +169,7 @@ export class Viewer {
 
   stop() {
     for (const done of [...this.wakers]) done('')
+    this.listener?.('')
     this.listener = undefined
     for (const server of this.outsideServers.values()) server.stop(true)
     this.outsideServers.clear()
