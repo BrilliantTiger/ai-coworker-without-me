@@ -1024,6 +1024,8 @@ export class Bridge {
   private asking = new Map<string, HumanQuestion>()
   // 사람의 결정을 지금 보내고 있는 대화. 질문 창과 화면이 거의 같은 때 답해도 한 번만 보낸다.
   private deciding = new Set<string>()
+  // 질문 창을 띄우며 상대에게 보내는 중인 「사람에게 묻는 중」 알림(대화 id별). 그 대화의 다음 글은 이 알림이 간 뒤에 보낸다.
+  private noting = new Map<string, Promise<unknown>>()
   // 사람이 정해서 보냈다. 세션이 그 대화의 질문 창을 닫고 다시 알리기를 멈춘다.
   onDecided?: (thread: string) => void
   private lastWaitPing = 0
@@ -3943,7 +3945,13 @@ export class Bridge {
       const note = ko ? AUTO_NOTE_KO : AUTO_NOTE_EN
       const msg: WireMessage = { id: randomUUID(), thread: thread.id, kind: 'note', text: note, at: now() }
       thread.messages.push({ id: msg.id, from: 'me', kind: 'note', text: note, at: msg.at })
-      void this.sendOrQueue(peer, { type: 'msg', msg }, thread.id).catch(() => {})
+      // 기다리지 않고 보낸다. 사람이 곧바로 답해도(「답 안 함」 등) 그 답이 이 알림을 앞지르지 않게 sendMessage 가 이것을 기다린다
+      // (2026-12-13: 두 글이 따로 날아가 macOS CI 에서 답이 먼저 닿았다).
+      const sending = this.sendOrQueue(peer, { type: 'msg', msg }, thread.id).catch(() => {})
+      this.noting.set(thread.id, sending)
+      void sending.finally(() => {
+        if (this.noting.get(thread.id) === sending) this.noting.delete(thread.id)
+      })
     }
     this.changed()
     this.onHumanAsked?.(q)
@@ -4372,6 +4380,7 @@ export class Bridge {
 
   // 파일 조각을 먼저 보내고 글을 뒤에 보낸다. 한 줄에 순서대로 서므로, 글이 닿을 때는 파일이 이미 가 있다.
   private async sendMessage(peer: Peer, msg: WireMessage, thread: string) {
+    await this.noting.get(thread)
     let queued = false
     for (const f of msg.files ?? []) {
       const of = Math.max(1, Math.ceil(f.size / FILE_CHUNK))
