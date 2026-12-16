@@ -399,7 +399,7 @@ test('agyHookDecision and agy-hook CLI auto-approve only the 4 read-only coworke
   ]
   for (const cmd of validCmds) {
     expect(isLocalListenCommand(cmd)).toBe(true)
-    expect(agyHookDecision(JSON.stringify({ toolCall: { name: 'run_command', args: { CommandLine: cmd, WaitMsBeforeAsync: 1000, BypassSandbox: true } } }))).toEqual({
+    expect(agyHookDecision(JSON.stringify({ toolCall: { name: 'run_command', args: { CommandLine: cmd, WaitMsBeforeAsync: 1000 } } }))).toEqual({
       decision: 'auto_approve',
     })
   }
@@ -495,7 +495,7 @@ test('Antigravity defaults listenLimit to Infinity (while respecting env overrid
   const opened1 = await agy1('open_bridge', {})
   expect(opened1.next).toContain('It ends by itself when something arrives.')
   expect(opened1.next).not.toContain('when nothing arrived')
-  expect(opened1.next).toContain('BypassSandbox: true for this listen command only')
+  expect(opened1.next).toContain('rerun this single /next command outside the sandbox (do not apply this to other commands)')
 
   const curl1 = Bun.spawn([curlBin, '-s', `${opened1.viewer}/next`], { stdout: 'pipe', stderr: 'pipe' })
   await Bun.sleep(300)

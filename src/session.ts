@@ -279,7 +279,7 @@ export function createSession(opts: SessionOptions) {
     const ms = listenMs()
     if (isAntigravity()) {
       const ends = Number.isFinite(ms) ? `It ends by itself when something arrives, and after ${span(ms)} when nothing arrived.` : 'It ends by itself when something arrives.'
-      return `Keep listening in the background, so your human can keep talking to you: run \`${command}\` in the background (WaitMsBeforeAsync: 1000, IsDaemon: false, without NotificationTimeoutSeconds; if the terminal sandbox blocks loopback access, pass BypassSandbox: true for this listen command only), then end your turn. Do not wait for it and do not call wait_for_message. ${ends} Every time it ends, call inbox, handle what it shows, and run the command in the background again. If you cannot run it, call wait_for_message instead.`
+      return `Keep listening in the background, so your human can keep talking to you: run \`${command}\` in the background (WaitMsBeforeAsync: 1000, IsDaemon: false, without NotificationTimeoutSeconds; if the terminal sandbox blocks loopback access to this /next command, rerun this single /next command outside the sandbox (do not apply this to other commands)), then end your turn. Do not wait for it and do not call wait_for_message. ${ends} Every time it ends, call inbox, handle what it shows, and run the command in the background again. If you cannot run it, call wait_for_message instead.`
     }
     // 끝을 두는 세션에서는 timeout 을 함께 주게 한다. 주지 않으면 Claude Code 가 30분에 끊는다.
     const how = Number.isFinite(ms) ? `run_in_background: true, timeout: ${listenTimeout(ms)}` : 'run_in_background: true'

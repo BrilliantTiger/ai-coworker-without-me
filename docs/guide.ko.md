@@ -329,7 +329,7 @@ agy plugin install https://github.com/BrilliantTiger/ai-coworker-without-me/tree
 ```
 
 - 별도 변수(`variables`) 입력 없이 설치 직후 활성화된다. `plugin/mcp_config.json`이 `${PLUGIN_ROOT}/coworker.js`를 `bun --no-install`로 띄우며, 작업 폴더(`cwd`)를 플러그인 폴더로 고정하지 않는다.
-- 상시 규칙(`plugin/rules/AGENTS.md`)에 따라 브릿지를 열거나 연결하면 반환되는 `listen_command`(`/next`)를 백그라운드 명령으로 걸어 두고(터미널 샌드박스가 `127.0.0.1` 접속을 막으면 이 듣기 명령 한 줄에 한해 `BypassSandbox: true`를 쓴다), 소식이 오면 `inbox`로 읽어 처리한 뒤 다시 듣는다. 별도 환경변수(`COWORKER_LISTEN_MINUTES` 등)를 주지 않으면 소식이 올 때까지 유휴 제한 없이 기다린다.
+- 상시 규칙(`plugin/rules/AGENTS.md`)에 따라 브릿지를 열거나 연결하면 반환되는 `listen_command`(`/next`)를 백그라운드 명령으로 걸어 두고(터미널 샌드박스가 이 `/next` 루프백 접속을 막으면 이 `/next` 명령 한 줄만 샌드박스 밖에서 다시 실행한다(다른 명령에는 적용하지 않는다)), 소식이 오면 `inbox`로 읽어 처리한 뒤 다시 듣는다. 별도 환경변수(`COWORKER_LISTEN_MINUTES` 등)를 주지 않으면 소식이 올 때까지 유휴 제한 없이 기다린다.
 - 플러그인의 `PreToolUse` 훅(`plugin/hooks.json`, `coworker.js agy-hook`)이 읽기 전용 도구 넷(`wait_for_message`, `inbox`, `list_connections`, `read_conversation`)과 정확히 일치하는 로컬 `127.0.0.1` `/next` 듣기 명령 한 줄만 기본 승인 창 없이 통과시킨다(`auto_approve`). 보내는 도구와 그 밖의 명령은 그대로 승인을 묻고, 사용자가 직접 둔 `deny`/`ask` 규칙이 있으면 그 규칙이 우선한다.
 - 새 판이 나오면 `agy plugin install https://github.com/BrilliantTiger/ai-coworker-without-me/tree/release/plugin`으로 스스로 올린다. 켜 둔 세션에서 바로 새 판으로 바꾸려면 `/mcp`에서 `coworker`를 다시 켜거나 세션을 새로 연 뒤 `open_bridge`의 `resume`으로 브릿지를 이어받는다.
 - 중계 서버나 포트 범위 등 선택 설정은 환경변수 또는 `~/.coworker/relay.env`에 적어 둔다(`COWORKER_PORTS`, `COWORKER_RELAY`, `COWORKER_RELAY_KEY`, `COWORKER_RELAY_ONLY`, `COWORKER_VIEWER_ADDRESS`, `COWORKER_AUTO_UPDATE`; `RELAY_URL`·`RELAY_KEY` 별칭도 받으며 둘 다 적으면 `COWORKER_*`가 우선한다). 값이 있는 환경변수가 항상 우선하고, 빈칸 `""`은 `relay.env`로 넘어간다. `relay.env`에는 내 우편함을 둘 릴레이 하나와 그 키만 적는다(내 키는 내 우편함을 열고 가져올 때 내 릴레이에만 보내며, 다른 릴레이의 동료에게는 연결 코드의 우편함 주소로 키 없이 보내므로 다른 릴레이로 새지 않는다).
