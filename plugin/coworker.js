@@ -16410,9 +16410,9 @@ class StdioServerTransport {
 }
 
 // src/mcp.ts
-import { readFileSync as readFileSync7 } from "fs";
-import { homedir as homedir3 } from "os";
-import { basename as basename4, isAbsolute as isAbsolute3, join as join9, relative as relative2, resolve as resolve6 } from "path";
+import { readFileSync as readFileSync8 } from "fs";
+import { homedir as homedir4 } from "os";
+import { basename as basename4, isAbsolute as isAbsolute3, join as join10, relative as relative2, resolve as resolve6 } from "path";
 
 // src/autostart.ts
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "fs";
@@ -21347,20 +21347,655 @@ ${log.join(`
 }
 
 // src/channel.ts
-import { platform as platform3 } from "os";
+import { platform as platform4 } from "os";
+
+// src/channelsetup.ts
+import { accessSync, constants, existsSync as existsSync5, mkdirSync as mkdirSync7, mkdtempSync, readFileSync as readFileSync5, readdirSync as readdirSync2, rmSync as rmSync4, writeFileSync as writeFileSync6 } from "fs";
+import { homedir as homedir2, platform as platform3, tmpdir } from "os";
+import { dirname as dirname4, join as join5 } from "path";
+
+// src/shellwrap.ts
+var BEGIN = "# coworker channels begin";
+var END = "# coworker channels end";
+var CHANNEL = "plugin:coworker@ai-coworker-without-me";
+var SUBCOMMANDS = ["agents", "auth", "config", "doctor", "install", "mcp", "migrate-installer", "plugin", "plugins", "setup-token", "update", "upgrade"];
+function wrapper(shell) {
+  const subs = SUBCOMMANDS.join("|");
+  if (shell === "fish") {
+    return [
+      BEGIN,
+      "function claude --wraps claude",
+      "  for a in $argv",
+      "    switch $a",
+      '      case --channels "--channels=*" --dangerously-load-development-channels "--dangerously-load-development-channels=*" -p --print -v --version -h --help',
+      "        command claude $argv; return",
+      "    end",
+      "  end",
+      '  if contains -- "$argv[1]" ' + SUBCOMMANDS.join(" "),
+      "    command claude $argv; return",
+      "  end",
+      "  command claude --channels " + CHANNEL + " $argv",
+      "end",
+      END
+    ].join(`
+`);
+  }
+  if (shell === "powershell") {
+    return [
+      BEGIN,
+      "function claude {",
+      "  $real = Get-Command claude -CommandType Application -ErrorAction Stop | Select-Object -First 1",
+      "  $subs = @('" + SUBCOMMANDS.join("','") + "')",
+      "  $pass = $args | Where-Object { $_ -match '^(--channels|--dangerously-load-development-channels)(=|$)' -or $_ -in @('-p','--print','-v','--version','-h','--help') }",
+      "  if ($pass -or ($args.Count -gt 0 -and $subs -contains $args[0])) { & $real @args; return }",
+      "  & $real --channels " + CHANNEL + " @args",
+      "}",
+      END
+    ].join(`
+`);
+  }
+  return [
+    BEGIN,
+    "claude() {",
+    "  local a",
+    '  for a in "$@"; do',
+    '    case "$a" in',
+    '      --channels|--channels=*|--dangerously-load-development-channels|--dangerously-load-development-channels=*|-p|--print|-v|--version|-h|--help) command claude "$@"; return ;;',
+    "    esac",
+    "  done",
+    '  case "$1" in',
+    "    " + subs + ') command claude "$@"; return ;;',
+    "  esac",
+    "  command claude --channels " + CHANNEL + ' "$@"',
+    "}",
+    END
+  ].join(`
+`);
+}
+function removeBlock(text) {
+  const nl = text.includes(`\r
+`) ? `\r
+` : `
+`;
+  const lines = text.split(/\r?\n/);
+  const out = [];
+  let inside = false;
+  for (const line of lines) {
+    if (line.trim() === BEGIN) {
+      inside = true;
+      if (out.length && out[out.length - 1] === "")
+        out.pop();
+      continue;
+    }
+    if (inside) {
+      if (line.trim() === END)
+        inside = false;
+      continue;
+    }
+    out.push(line);
+  }
+  return out.join(nl);
+}
+function installBlock(text, shell) {
+  const block = wrapper(shell);
+  const current = text ?? "";
+  const nl = current.includes(`\r
+`) ? `\r
+` : `
+`;
+  const start = current.indexOf(BEGIN);
+  if (start >= 0) {
+    const end = current.indexOf(END, start);
+    if (end >= 0 && current.slice(start, end + END.length).replace(/\r\n/g, `
+`) === block)
+      return;
+  }
+  const base = removeBlock(current).replace(/(\r?\n)*$/, "");
+  return (base ? base + nl + nl : "") + block.replace(/\n/g, nl) + nl;
+}
+
+// src/channelsetup.ts
+var MARKETPLACE = "ai-coworker-without-me";
+var PLUGIN = "coworker";
+var CHANNELS_COMMAND = "claude --channels plugin:coworker@ai-coworker-without-me";
+var DEV_COMMAND = "claude --dangerously-load-development-channels plugin:coworker@ai-coworker-without-me";
+var FILE_NAME = "50-coworker-channel.json";
+var OFFICIAL = "claude-plugins-official";
+var OFFICIAL_CHANNELS = ["telegram", "discord", "imessage", "fakechat"];
+var DOCS = ["https://code.claude.com/docs/en/channels", "https://code.claude.com/docs/en/managed-settings"];
+var REG_KEY = "SOFTWARE\\Policies\\ClaudeCode";
+function managedDir(os) {
+  if (os === "darwin")
+    return "/Library/Application Support/ClaudeCode";
+  if (os === "win32")
+    return "C:\\Program Files\\ClaudeCode";
+  return "/etc/claude-code";
+}
+var sep = (os) => os === "win32" ? "\\" : "/";
+var pathOf = (os, ...parts) => parts.join(sep(os));
+var dropInPath = (os) => pathOf(os, managedDir(os), "managed-settings.d", FILE_NAME);
+var coworkerEntry = () => ({ marketplace: MARKETPLACE, plugin: PLUGIN });
+function isCoworker(e) {
+  if (typeof e === "string")
+    return e === PLUGIN + "@" + MARKETPLACE;
+  if (!e || typeof e !== "object")
+    return false;
+  const o = e;
+  return o.plugin === PLUGIN && o.marketplace === MARKETPLACE;
+}
+var parse5 = (text) => {
+  if (!text?.trim())
+    return;
+  try {
+    const v = JSON.parse(text.replace(/^\uFEFF/, ""));
+    return v && typeof v === "object" && !Array.isArray(v) ? v : undefined;
+  } catch {
+    return;
+  }
+};
+function mergeSettings(list) {
+  const out = {};
+  for (const s of list) {
+    for (const [k, v] of Object.entries(s)) {
+      const prev = out[k];
+      if (Array.isArray(prev) && Array.isArray(v)) {
+        const seen = new Set(prev.map((x) => JSON.stringify(x)));
+        out[k] = [...prev, ...v.filter((x) => !seen.has(JSON.stringify(x)))];
+      } else
+        out[k] = v;
+    }
+  }
+  return out;
+}
+function managedSources(sys) {
+  const dir = managedDir(sys.os);
+  const files = [];
+  const base = parse5(sys.readFile(pathOf(sys.os, dir, "managed-settings.json")));
+  if (base)
+    files.push(base);
+  const dropDir = pathOf(sys.os, dir, "managed-settings.d");
+  for (const name of sys.listDir(dropDir).filter((n) => n.endsWith(".json")).sort()) {
+    const s = parse5(sys.readFile(pathOf(sys.os, dropDir, name)));
+    if (s)
+      files.push(s);
+  }
+  const sources = [];
+  if (sys.os === "darwin")
+    sources.push({ kind: "mdm", label: "MDM (com.anthropic.claudecode)", settings: parse5(sys.readPolicy("mdm")) });
+  if (sys.os === "win32")
+    sources.push({ kind: "mdm", label: "HKLM\\" + REG_KEY, settings: parse5(sys.readPolicy("HKLM")) });
+  sources.push({ kind: "file", label: pathOf(sys.os, dir, "managed-settings.json"), settings: files.length ? mergeSettings(files) : undefined });
+  if (sys.os === "win32")
+    sources.push({ kind: "hkcu", label: "HKCU\\" + REG_KEY, settings: parse5(sys.readPolicy("HKCU")) });
+  return sources;
+}
+function winningSource(sources) {
+  return sources.find((s) => s.settings && Object.keys(s.settings).length > 0);
+}
+function allowsCoworker(settings) {
+  const list = settings?.allowedChannelPlugins;
+  return Array.isArray(list) && list.some(isCoworker);
+}
+function channelAllowed(sys = realSys()) {
+  try {
+    return allowsCoworker(winningSource(managedSources(sys))?.settings);
+  } catch {
+    return false;
+  }
+}
+function officialChannels(sys) {
+  const names = new Set(OFFICIAL_CHANNELS);
+  for (const root of sys.marketplaceDirs()) {
+    for (const group of ["external_plugins", "plugins"]) {
+      const dir = pathOf(sys.os, root, group);
+      for (const name of sys.listDir(dir)) {
+        const manifest = parse5(sys.readFile(pathOf(sys.os, dir, name, ".claude-plugin", "plugin.json")));
+        if (!manifest)
+          continue;
+        const channels = manifest.channels;
+        const keywords = manifest.keywords;
+        if (Array.isArray(channels) && channels.length || Array.isArray(keywords) && keywords.includes("channel"))
+          names.add(name);
+      }
+    }
+  }
+  return [...names].sort();
+}
+function entriesToAdd(existing, official) {
+  const own = coworkerEntry();
+  if (Array.isArray(existing?.allowedChannelPlugins))
+    return [own];
+  return [...official.map((plugin) => ({ marketplace: OFFICIAL, plugin })), own];
+}
+var fileContent = (entries) => JSON.stringify({ allowedChannelPlugins: entries }, null, 2) + `
+`;
+var PERSONAL = new Set(["pro", "max", "ultra"]);
+var ORG = new Set(["team", "enterprise"]);
+var ORG_TEXT = [
+  "coworker: \uC774 Claude Code \uB294 \uD68C\uC0AC(Team\xB7Enterprise) \uACC4\uC815\uC774\uB77C \uCC44\uB110\uC744 \uC774 PC \uC5D0\uC11C \uCF24 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4. \uC870\uC9C1 \uC815\uCC45\uC740 \uB85C\uCEEC \uD30C\uC77C\uB85C \uBC14\uAFB8\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
+  "\uC870\uC9C1 Owner \uC5D0\uAC8C \uC774\uB807\uAC8C \uC694\uCCAD\uD558\uC138\uC694.",
+  "  1. claude.ai Organization settings > Claude Code > Channels \uB97C \uCF20\uB2E4.",
+  "  2. Managed settings \uC758 allowedChannelPlugins \uC5D0 coworker@ai-coworker-without-me \uB97C \uB123\uB294\uB2E4(\uC870\uC9C1\uC774 \uC774\uBBF8 \uBAA9\uB85D\uC744 \uC4F0\uBA74 \uAC70\uAE30\uC5D0 \uCD94\uAC00).",
+  "\uADF8 \uC804\uC5D0\uB294 coworker \uAC00 \uBC31\uADF8\uB77C\uC6B4\uB4DC \uBA85\uB839\uC73C\uB85C \uBA54\uC2DC\uC9C0\uB97C \uBC1B\uC2B5\uB2C8\uB2E4.",
+  "\uBB38\uC11C: " + DOCS.join(" , ")
+].join(`
+`);
+function nextSteps() {
+  return ["\uADF8\uB2E4\uC74C \uC0C8 \uC138\uC158\uC744 \uC774\uB807\uAC8C \uCF1C\uC138\uC694(claude-cw \uBCC4\uCE6D\uB3C4 \uC774 \uC904\uB85C \uBC14\uAFC9\uB2C8\uB2E4).", "  " + CHANNELS_COMMAND, "\uBB38\uC11C: " + DOCS.join(" , ")];
+}
+function manualCommands(os, plan) {
+  if (plan.action === "hkcu") {
+    return [
+      "PowerShell(\uAD00\uB9AC\uC790 \uAD8C\uD55C \uD544\uC694 \uC5C6\uC74C)\uC5D0\uC11C:",
+      "  $k = 'HKCU:\\" + REG_KEY + "'; if (!(Test-Path $k)) { New-Item -Path $k -Force | Out-Null }",
+      "  Set-ItemProperty -Path $k -Name Settings -Value '" + plan.json + "'"
+    ];
+  }
+  const json = JSON.stringify(JSON.parse(plan.content));
+  const dir = plan.path.slice(0, plan.path.lastIndexOf(sep(os)));
+  if (os === "win32") {
+    return [
+      "\uAD00\uB9AC\uC790 PowerShell \uC5D0\uC11C:",
+      "  New-Item -ItemType Directory -Force '" + dir + "' | Out-Null",
+      "  [IO.File]::WriteAllText('" + plan.path + "', '" + json + "')"
+    ];
+  }
+  return ["\uD130\uBBF8\uB110\uC5D0\uC11C:", "  sudo mkdir -p '" + dir + "'", "  printf '%s\\n' '" + json + "' | sudo tee '" + plan.path + "' >/dev/null"];
+}
+function guideFor(os, plan, why) {
+  return ["coworker: " + why + " \uAC1C\uBC1C\uC6A9 \uC635\uC158 \uC5C6\uC774 \uCC44\uB110\uC744 \uCF1C\uB824\uBA74 \uC774 PC \uC5D0\uC11C \uC9C1\uC811 \uC774\uB807\uAC8C \uD558\uC138\uC694.", ...manualCommands(os, plan), ...nextSteps()].join(`
+`);
+}
+function planSetup(sys) {
+  const sources = managedSources(sys);
+  const winner = winningSource(sources);
+  if (allowsCoworker(winner?.settings))
+    return { action: "none" };
+  const plan = sys.subscription();
+  if (plan === undefined) {
+    return { action: "guide", reason: "unknown", text: `coworker: Claude Code \uB85C\uADF8\uC778 \uC885\uB958\uB97C \uC54C \uC218 \uC5C6\uC5B4(claude auth status) \uCC44\uB110 \uC124\uC815\uC744 \uAC74\uB108\uB701\uB2C8\uB2E4. \uC9C0\uAE08\uC740 \uC774\uB807\uAC8C \uCF1C\uC138\uC694.
+  ` + DEV_COMMAND };
+  }
+  if (ORG.has(plan))
+    return { action: "guide", reason: "org", text: ORG_TEXT };
+  if (!PERSONAL.has(plan)) {
+    return {
+      action: "guide",
+      reason: "not-personal",
+      text: `coworker: \uAC1C\uC778 \uC694\uAE08\uC81C(Pro\xB7Max\xB7Ultra)\uB85C \uB85C\uADF8\uC778\uD55C Claude Code \uC5D0\uC11C\uB9CC \uCC44\uB110 \uD5C8\uC6A9 \uBAA9\uB85D\uC744 \uC790\uB3D9\uC73C\uB85C \uB123\uC2B5\uB2C8\uB2E4. \uC9C0\uAE08\uC740 \uC774\uB807\uAC8C \uCF1C\uC138\uC694.
+  ` + DEV_COMMAND + `
+\uBB38\uC11C: ` + DOCS.join(" , ")
+    };
+  }
+  if (winner?.kind === "mdm") {
+    return {
+      action: "guide",
+      reason: "admin-policy",
+      text: [
+        "coworker: \uC774 PC \uB294 \uAD00\uB9AC\uC790\uAC00 \uBC30\uD3EC\uD55C \uAD00\uB9AC \uC124\uC815(" + winner.label + ")\uC774 \uC6B0\uC120\uC774\uB77C, \uB85C\uCEEC\uC5D0 \uD5C8\uC6A9 \uBAA9\uB85D\uC744 \uB123\uC5B4\uB3C4 \uD6A8\uB825\uC774 \uC5C6\uC2B5\uB2C8\uB2E4.",
+        "\uAD00\uB9AC\uC790\uC5D0\uAC8C allowedChannelPlugins \uC5D0 coworker@ai-coworker-without-me \uB97C \uB123\uC5B4 \uB2EC\uB77C\uACE0 \uD558\uC138\uC694(\uC774\uBBF8 \uBAA9\uB85D\uC774 \uC788\uC73C\uBA74 \uAC70\uAE30\uC5D0 \uCD94\uAC00).",
+        "\uADF8 \uC804\uC5D0\uB294 \uC774\uB807\uAC8C \uCF1C\uC138\uC694.",
+        "  " + DEV_COMMAND,
+        "\uBB38\uC11C: " + DOCS.join(" , ")
+      ].join(`
+`)
+    };
+  }
+  const official = officialChannels(sys);
+  if (sys.os === "win32" && winner?.kind !== "file") {
+    const current = winner?.settings ?? {};
+    const merged = mergeSettings([current, { allowedChannelPlugins: entriesToAdd(winner?.settings, official) }]);
+    return { action: "hkcu", json: JSON.stringify(merged) };
+  }
+  const content = fileContent(entriesToAdd(winner?.settings, official));
+  const path = dropInPath(sys.os);
+  return { action: "file", path, content, elevate: !sys.canWrite(path.slice(0, path.lastIndexOf(sep(sys.os)))) };
+}
+function runSetup(sys) {
+  const plan = planSetup(sys);
+  if (plan.action === "none")
+    return { result: "already", text: "coworker: \uC774 PC \uB294 \uC774\uBBF8 coworker \uCC44\uB110\uC744 \uD5C8\uC6A9\uD569\uB2C8\uB2E4. " + CHANNELS_COMMAND + " \uB85C \uCF1C\uC138\uC694." };
+  if (plan.action === "guide")
+    return { result: plan.reason === "unknown" ? "skipped" : "guided", text: plan.text };
+  let failed;
+  if (plan.action === "hkcu") {
+    if (sys.writeUserPolicy(plan.json) && channelAllowed(sys))
+      return { result: "done", text: doneText("HKCU\\" + REG_KEY) };
+    failed = { declined: false, why: "HKCU \uC815\uCC45 \uAC12\uC744 \uC4F0\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4." };
+  } else if (!plan.elevate) {
+    try {
+      sys.writeFile(plan.path, plan.content);
+      if (channelAllowed(sys))
+        return { result: "done", text: doneText(plan.path) };
+      failed = { declined: false, why: "\uD30C\uC77C\uC744 \uC37C\uC9C0\uB9CC \uD5C8\uC6A9 \uBAA9\uB85D\uC5D0 \uC7A1\uD788\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4." };
+    } catch (e) {
+      failed = { declined: false, why: "\uD30C\uC77C\uC744 \uC4F0\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4(" + e.message + ")." };
+    }
+  } else {
+    const r = sys.writeElevated(plan.path, plan.content);
+    if (r.ok && channelAllowed(sys))
+      return { result: "done", text: doneText(plan.path) };
+    if (r.unavailable)
+      failed = { declined: false, why: "\uC774 PC \uC5D0\uC11C\uB294 \uAD00\uB9AC\uC790 \uAD8C\uD55C \uCC3D\uC744 \uB744\uC6B8 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4." };
+    else if (r.ok)
+      failed = { declined: false, why: "\uD30C\uC77C\uC744 \uC37C\uC9C0\uB9CC \uD5C8\uC6A9 \uBAA9\uB85D\uC5D0 \uC7A1\uD788\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4." };
+    else
+      failed = { declined: true, why: "\uAD00\uB9AC\uC790 \uAD8C\uD55C\uC744 \uBC1B\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4" + (r.detail ? "(" + r.detail + ")" : "") + "." };
+  }
+  return { result: failed.declined ? "declined" : "guided", text: guideFor(sys.os, plan, failed.why) };
+}
+var doneText = (where) => ["coworker: \uAC1C\uBC1C\uC6A9 \uC635\uC158 \uC5C6\uC774 \uCC44\uB110\uC744 \uCF24 \uC218 \uC788\uAC8C \uD5C8\uC6A9 \uBAA9\uB85D\uC5D0 coworker \uB97C \uB123\uC5C8\uC2B5\uB2C8\uB2E4(" + where + ").", "\uB2E4\uC74C\uBD80\uD130 \uC774\uB807\uAC8C \uCF1C\uC138\uC694(claude-cw \uBCC4\uCE6D\uB3C4 \uC774 \uC904\uB85C \uBC14\uAFC9\uB2C8\uB2E4).", "  " + CHANNELS_COMMAND].join(`
+`);
+function installShell(sys) {
+  const changed = [];
+  for (const { shell, path } of sys.shellProfiles()) {
+    try {
+      const next = installBlock(sys.readFile(path), shell);
+      if (next === undefined)
+        continue;
+      sys.writeFile(path, next);
+      changed.push(path);
+    } catch {}
+  }
+  return changed;
+}
+function removeShell(sys) {
+  const changed = [];
+  for (const { path } of sys.shellProfiles()) {
+    const text = sys.readFile(path);
+    if (text === undefined)
+      continue;
+    const next = removeBlock(text);
+    if (next === text)
+      continue;
+    try {
+      sys.writeFile(path, next);
+      changed.push(path);
+    } catch {}
+  }
+  return changed;
+}
+var shellText = (paths) => [
+  "coworker: \uC178 \uC2DC\uC791 \uD30C\uC77C\uC5D0 claude \uAC10\uC2F8\uAE30 \uD568\uC218\uB97C \uB123\uC5C8\uC2B5\uB2C8\uB2E4(" + paths.join(", ") + ").",
+  "\uC0C8 \uD130\uBBF8\uB110\uBD80\uD130\uB294 \uADF8\uB0E5 claude \uB85C \uCF1C\uB3C4 --channels plugin:coworker@ai-coworker-without-me \uAC00 \uBD99\uC2B5\uB2C8\uB2E4(\uC774\uBBF8 \uCC44\uB110 \uC635\uC158\uC774 \uC788\uAC70\uB098 -p, claude mcp \uAC19\uC740 \uD558\uC704 \uBA85\uB839\uC774\uBA74 \uBD99\uC774\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4).",
+  "\uC9C0\uC6B0\uB824\uBA74: bun <\uD50C\uB7EC\uADF8\uC778 \uD3F4\uB354>/coworker.js setup-channel --off"
+].join(`
+`);
+var offPath = (home) => join5(home, "channel-shell-off");
+var recordPath = (home) => join5(home, "channel-setup.json");
+function readRecord(home) {
+  try {
+    return JSON.parse(readFileSync5(recordPath(home), "utf8"));
+  } catch {
+    return;
+  }
+}
+function writeRecord(home, outcome) {
+  mkdirSync7(home, { recursive: true });
+  writeFileSync6(recordPath(home), JSON.stringify({ result: outcome.result, at: new Date().toISOString(), text: outcome.text }, null, 2) + `
+`);
+}
+async function setupChannel(home, args, sys = realSys(), print = (s) => console.log(s)) {
+  if (args.includes("--off")) {
+    const removed = removeShell(sys);
+    mkdirSync7(home, { recursive: true });
+    writeFileSync6(offPath(home), new Date().toISOString() + `
+`);
+    print(removed.length ? "coworker: \uC178 \uC2DC\uC791 \uD30C\uC77C\uC5D0\uC11C claude \uAC10\uC2F8\uAE30 \uD568\uC218\uB97C \uC9C0\uC6E0\uC2B5\uB2C8\uB2E4(" + removed.join(", ") + "). \uC0C8 \uD130\uBBF8\uB110\uBD80\uD130 \uC801\uC6A9\uB429\uB2C8\uB2E4." : "coworker: \uC9C0\uC6B8 claude \uAC10\uC2F8\uAE30 \uD568\uC218\uAC00 \uC5C6\uC2B5\uB2C8\uB2E4.");
+    return 0;
+  }
+  const hook = args.includes("--hook");
+  if (!hook)
+    rmSync4(offPath(home), { force: true });
+  const wrap = () => hook && existsSync5(offPath(home)) ? [] : installShell(sys);
+  if (hook && channelAllowed(sys)) {
+    const changed = wrap();
+    if (changed.length)
+      print(JSON.stringify({ systemMessage: shellText(changed) }));
+    return 0;
+  }
+  if (hook && readRecord(home))
+    return 0;
+  const outcome = runSetup(sys);
+  if (outcome.result !== "already" && outcome.result !== "skipped")
+    writeRecord(home, outcome);
+  let text = outcome.text;
+  if ((outcome.result === "done" || outcome.result === "already") && channelAllowed(sys)) {
+    const changed = wrap();
+    if (changed.length)
+      text += `
+` + shellText(changed);
+  }
+  if (!hook)
+    print(text);
+  else if (outcome.result !== "skipped")
+    print(JSON.stringify({ systemMessage: text }));
+  return outcome.result === "declined" ? 1 : 0;
+}
+var run2 = (cmd) => {
+  try {
+    const r = Bun.spawnSync(cmd, { stdout: "pipe", stderr: "pipe" });
+    return { code: r.exitCode ?? 1, out: r.stdout.toString(), err: r.stderr.toString() };
+  } catch (e) {
+    return { code: 127, out: "", err: e.message };
+  }
+};
+var encode2 = (script) => Buffer.from(script, "utf16le").toString("base64");
+var powershell2 = (script) => run2(["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encode2(script)]);
+var b64 = (s) => Buffer.from(s, "utf8").toString("base64");
+var ps2 = (s) => s.replace(/'/g, "''");
+var sh = (s) => "'" + s.replace(/'/g, "'\\''") + "'";
+function macElevateScript(tmp, path) {
+  const dir = path.slice(0, path.lastIndexOf("/"));
+  const cmd = "/bin/mkdir -p " + sh(dir) + " && /bin/cp " + sh(tmp) + " " + sh(path) + " && /bin/chmod 644 " + sh(path);
+  const as = (s) => s.replace(/\\/g, "\\\\").replace(/"/g, "\\\"");
+  return 'do shell script "' + as(cmd) + '" with prompt "' + as("coworker \uAC00 Claude Code \uCC44\uB110 \uD5C8\uC6A9 \uBAA9\uB85D\uC5D0 coworker \uB97C \uB123\uC73C\uB824\uACE0 \uD569\uB2C8\uB2E4.") + '" with administrator privileges';
+}
+function windowsElevateScript(path, text) {
+  const dir = path.slice(0, path.lastIndexOf("\\"));
+  const inner = [
+    "New-Item -ItemType Directory -Force '" + ps2(dir) + "' | Out-Null",
+    "[IO.File]::WriteAllText('" + ps2(path) + "', [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + b64(text) + "')))"
+  ].join(`
+`);
+  return [
+    "try {",
+    "  $p = Start-Process powershell.exe -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile','-NonInteractive','-EncodedCommand','" + encode2(inner) + "'",
+    "  exit $p.ExitCode",
+    "} catch { exit 1 }"
+  ].join(`
+`);
+}
+function isWsl() {
+  if (platform3() !== "linux")
+    return false;
+  if (process.env.WSL_DISTRO_NAME)
+    return true;
+  try {
+    return /microsoft/i.test(readFileSync5("/proc/version", "utf8"));
+  } catch {
+    return false;
+  }
+}
+var currentOs = () => ["darwin", "win32"].includes(platform3()) ? platform3() : "linux";
+var REGISTRY_SCRIPT = ["HKLM", "HKCU"].map((h) => "$v = (Get-ItemProperty -Path '" + h + ":\\" + REG_KEY + "' -Name Settings -ErrorAction SilentlyContinue).Settings; if ($v) { [Console]::Out.WriteLine('" + h + ":' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$v))) }").join(`
+`);
+function parseRegistry(out) {
+  const registry = {};
+  for (const line of out.split(/\r?\n/)) {
+    const m = /^(HKLM|HKCU):(.*)$/.exec(line.trim());
+    if (m)
+      registry[m[1]] = Buffer.from(m[2], "base64").toString("utf8");
+  }
+  return registry;
+}
+async function channelAllowedAsync(env = process.env) {
+  if (env.COWORKER_CHANNEL_ALLOWED === "on")
+    return true;
+  if (env.COWORKER_CHANNEL_ALLOWED === "off")
+    return false;
+  try {
+    if (currentOs() !== "win32")
+      return channelAllowed(realSys());
+    const p = Bun.spawn(["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encode2(REGISTRY_SCRIPT)], { stdout: "pipe", stderr: "ignore" });
+    const out = await new Response(p.stdout).text();
+    await p.exited;
+    return channelAllowed(realSys(parseRegistry(out)));
+  } catch {
+    return false;
+  }
+}
+function realSys(preloaded) {
+  const os = currentOs();
+  let registry = preloaded;
+  const readRegistry = () => registry ??= parseRegistry(powershell2(REGISTRY_SCRIPT).out);
+  return {
+    os,
+    wsl: isWsl(),
+    readFile: (path) => {
+      try {
+        return readFileSync5(path, "utf8");
+      } catch {
+        return;
+      }
+    },
+    listDir: (path) => {
+      try {
+        return readdirSync2(path);
+      } catch {
+        return [];
+      }
+    },
+    canWrite: (dir) => {
+      for (let d = dir;; d = dirname4(d)) {
+        if (existsSync5(d)) {
+          try {
+            accessSync(d, constants.W_OK);
+            return true;
+          } catch {
+            return false;
+          }
+        }
+        if (dirname4(d) === d)
+          return false;
+      }
+    },
+    writeFile: (path, text) => {
+      mkdirSync7(dirname4(path), { recursive: true });
+      writeFileSync6(path, text);
+    },
+    readPolicy: (source) => {
+      if (source === "mdm") {
+        const plist = "/Library/Managed Preferences/com.anthropic.claudecode.plist";
+        if (os !== "darwin" || !existsSync5(plist))
+          return;
+        const r = run2(["plutil", "-convert", "json", "-o", "-", plist]);
+        return r.code === 0 ? r.out : undefined;
+      }
+      return os === "win32" ? readRegistry()[source] : undefined;
+    },
+    writeUserPolicy: (json) => {
+      registry = undefined;
+      const script = [
+        "$k = 'HKCU:\\" + REG_KEY + "'",
+        "if (!(Test-Path $k)) { New-Item -Path $k -Force | Out-Null }",
+        "Set-ItemProperty -Path $k -Name Settings -Value ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + b64(json) + "')))"
+      ].join(`
+`);
+      return powershell2(script).code === 0;
+    },
+    writeElevated: (path, text) => {
+      if (os === "win32") {
+        const r = powershell2(windowsElevateScript(path, text));
+        return r.code === 0 ? { ok: true } : { ok: false, detail: "UAC" };
+      }
+      const tmpDir = mkdtempSync(join5(tmpdir(), "coworker-channel-"));
+      const tmp = join5(tmpDir, FILE_NAME);
+      writeFileSync6(tmp, text);
+      try {
+        if (os === "darwin") {
+          const r = run2(["osascript", "-e", macElevateScript(tmp, path)]);
+          if (r.code === 0)
+            return { ok: true };
+          if (/-128/.test(r.err))
+            return { ok: false, detail: "\uCDE8\uC18C" };
+          return /-1713|-1719|No user interaction/i.test(r.err) ? { ok: false, unavailable: true } : { ok: false, detail: r.err.trim().slice(0, 120) };
+        }
+        if (run2(["sh", "-c", "command -v pkexec"]).code !== 0)
+          return { ok: false, unavailable: true };
+        const dir = path.slice(0, path.lastIndexOf("/"));
+        const r = run2(["pkexec", "sh", "-c", "mkdir -p " + sh(dir) + " && cp " + sh(tmp) + " " + sh(path) + " && chmod 644 " + sh(path)]);
+        if (r.code === 0)
+          return { ok: true };
+        return r.code === 127 ? { ok: false, unavailable: true } : { ok: false, detail: "pkexec " + r.code };
+      } finally {
+        rmSync4(tmpDir, { recursive: true, force: true });
+      }
+    },
+    subscription: () => {
+      const r = run2(["claude", "auth", "status"]);
+      if (r.code !== 0)
+        return;
+      try {
+        const s = JSON.parse(r.out);
+        if (!s.loggedIn)
+          return;
+        return typeof s.subscriptionType === "string" ? s.subscriptionType.toLowerCase() : "";
+      } catch {
+        return;
+      }
+    },
+    shellProfiles: () => {
+      const home = homedir2();
+      const shell = process.env.SHELL ?? "";
+      const out = [];
+      const zshrc = join5(home, ".zshrc");
+      const bashrc = join5(home, ".bashrc");
+      const fishDir = join5(home, ".config", "fish");
+      if (os !== "win32" && (existsSync5(zshrc) || /zsh$/.test(shell) || os === "darwin"))
+        out.push({ shell: "zsh", path: zshrc });
+      if (existsSync5(bashrc) || os !== "win32" && /bash$/.test(shell))
+        out.push({ shell: "bash", path: bashrc });
+      if (existsSync5(fishDir) || /fish$/.test(shell))
+        out.push({ shell: "fish", path: join5(fishDir, "config.fish") });
+      if (os === "win32") {
+        for (const exe of ["powershell.exe", "pwsh.exe"]) {
+          const r = run2([exe, "-NoProfile", "-NonInteractive", "-Command", "$PROFILE.CurrentUserCurrentHost"]);
+          const path = r.code === 0 ? r.out.trim() : "";
+          if (path && !out.some((p) => p.path === path))
+            out.push({ shell: "powershell", path });
+        }
+      }
+      return out;
+    },
+    marketplaceDirs: () => {
+      const roots = [process.env.CLAUDE_CONFIG_DIR, join5(homedir2(), ".claude")].filter((d) => !!d);
+      return [...new Set(roots)].map((r) => join5(r, "plugins", "marketplaces", OFFICIAL));
+    }
+  };
+}
+
+// src/channel.ts
 var CHANNEL_FLAG = "--dangerously-load-development-channels";
-function channelRequested(commandLine, asPlugin = false, server = "coworker") {
+var APPROVED_FLAG = "--channels";
+function channelRequested(commandLine, asPlugin = false, server = "coworker", approved = () => false) {
   const args = commandLine.trim().split(/\s+/);
   if (args.some((a) => a === "-p" || a === "--print"))
     return false;
   for (let i = 0;i < args.length; i++) {
     const [flag, inline] = args[i].split(/=(.*)/s, 2);
-    if (flag !== CHANNEL_FLAG)
+    if (flag !== CHANNEL_FLAG && flag !== APPROVED_FLAG)
       continue;
     const entries = inline !== undefined ? [inline] : [];
     for (let j = i + 1;inline === undefined && j < args.length && !args[j].startsWith("-"); j++)
       entries.push(args[j]);
     const names = entries.flatMap((e) => e.split(","));
+    if (flag === APPROVED_FLAG) {
+      const ours = (n) => asPlugin && (n === `plugin:${server}` || n === `plugin:${server}@${MARKETPLACE}`);
+      if (names.some(ours) && approved())
+        return true;
+      continue;
+    }
     const mine = (n) => asPlugin ? n === `plugin:${server}` || n.startsWith(`plugin:${server}@`) : n === `server:${server}`;
     if (names.some(mine))
       return true;
@@ -21369,7 +22004,7 @@ function channelRequested(commandLine, asPlugin = false, server = "coworker") {
 }
 function ancestorCommandLines(depth = 4) {
   try {
-    return platform3() === "win32" ? windowsAncestors(depth) : posixAncestors(depth);
+    return platform4() === "win32" ? windowsAncestors(depth) : posixAncestors(depth);
   } catch {
     return [];
   }
@@ -21416,12 +22051,12 @@ function detectChannel(env = process.env) {
   if (env.CLAUDECODE !== "1")
     return false;
   const launcher = launcherCommandLine(ancestorCommandLines());
-  return !!launcher && channelRequested(launcher, !!env.CLAUDE_PLUGIN_ROOT);
+  return !!launcher && channelRequested(launcher, !!env.CLAUDE_PLUGIN_ROOT, "coworker", () => channelAllowed());
 }
 
 // src/keep.ts
 import { spawn as spawn2 } from "child_process";
-import { existsSync as existsSync5, readFileSync as readFileSync6, writeFileSync as writeFileSync6 } from "fs";
+import { existsSync as existsSync6, readFileSync as readFileSync7, writeFileSync as writeFileSync7 } from "fs";
 import { basename as basename2, resolve as resolve4 } from "path";
 
 // src/notify.ts
@@ -21443,11 +22078,11 @@ function osNotify(title, body) {
   body = short(body, 240);
   try {
     if (process.platform === "darwin")
-      run2("osascript", ["-e", "on run argv", "-e", 'display notification (item 2 of argv) with title (item 1 of argv) sound name "Glass"', "-e", "end run", title, body]);
+      run3("osascript", ["-e", "on run argv", "-e", 'display notification (item 2 of argv) with title (item 1 of argv) sound name "Glass"', "-e", "end run", title, body]);
     else if (process.platform === "win32")
-      run2("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_TOAST], { CW_TITLE: title, CW_BODY: body });
+      run3("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_TOAST], { CW_TITLE: title, CW_BODY: body });
     else
-      run2("notify-send", ["-u", "critical", title, body]);
+      run3("notify-send", ["-u", "critical", title, body]);
   } catch {}
 }
 var WINDOWS_TOAST = [
@@ -21458,23 +22093,23 @@ var WINDOWS_TOAST = [
   "[void]$t.Item(1).AppendChild($x.CreateTextNode($env:CW_BODY))",
   "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe').Show([Windows.UI.Notifications.ToastNotification]::new($x))"
 ].join(";");
-function run2(command, args, env) {
+function run3(command, args, env) {
   const child = spawn(command, args, { stdio: "ignore", detached: true, windowsHide: true, env: env ? { ...process.env, ...env } : process.env });
   child.on("error", () => {});
   child.unref();
 }
 
 // src/resume.ts
-import { readdirSync as readdirSync2, readFileSync as readFileSync5, rmSync as rmSync4, statSync as statSync3 } from "fs";
-import { join as join5, resolve as resolve3 } from "path";
+import { readdirSync as readdirSync3, readFileSync as readFileSync6, rmSync as rmSync5, statSync as statSync3 } from "fs";
+import { join as join6, resolve as resolve3 } from "path";
 function savedPath(home, id) {
-  const dir = join5(resolve3(home), "sessions");
+  const dir = join6(resolve3(home), "sessions");
   const stem = String(id ?? "").replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+/, "").slice(0, 120) || "session";
-  return pathInside(dir, `${stem}.json`) ?? join5(dir, "session.json");
+  return pathInside(dir, `${stem}.json`) ?? join6(dir, "session.json");
 }
 function readSaved(path) {
   try {
-    const saved = JSON.parse(readFileSync5(path, "utf8"));
+    const saved = JSON.parse(readFileSync6(path, "utf8"));
     return isSavedBridge(saved) ? saved : undefined;
   } catch {
     return;
@@ -21513,10 +22148,10 @@ async function findSession(home, id) {
   return {};
 }
 function listSaved(home) {
-  const dir = join5(resolve3(home), "sessions");
+  const dir = join6(resolve3(home), "sessions");
   let names;
   try {
-    names = readdirSync2(dir);
+    names = readdirSync3(dir);
   } catch {
     return [];
   }
@@ -21548,10 +22183,10 @@ async function waitUntilStopped(saved) {
   }
 }
 function pruneSaved(home) {
-  const dir = join5(resolve3(home), "sessions");
+  const dir = join6(resolve3(home), "sessions");
   let names;
   try {
-    names = readdirSync2(dir);
+    names = readdirSync3(dir);
   } catch {
     return;
   }
@@ -21561,7 +22196,7 @@ function pruneSaved(home) {
       continue;
     try {
       if (name.endsWith(".tmp") && Date.now() - statSync3(path).mtimeMs > 60000)
-        rmSync4(path, { force: true });
+        rmSync5(path, { force: true });
     } catch {}
   }
 }
@@ -21663,7 +22298,7 @@ function keeperEnv(env, home) {
   return out;
 }
 var keeperCommand = (args) => [process.execPath, "--no-install", resolve4(process.argv[1] ?? ""), ...args];
-var keeperFolder = (home) => existsSync5(home) ? home : undefined;
+var keeperFolder = (home) => existsSync6(home) ? home : undefined;
 function launch(args, home) {
   try {
     const [program, ...rest] = keeperCommand(args);
@@ -21724,7 +22359,7 @@ async function keep(home, args) {
 async function guard(home, id) {
   const path = savedPath(home, id);
   let saved = readSaved(path);
-  for (let i = 0;i < 20 && !saved && existsSync5(path); i++) {
+  for (let i = 0;i < 20 && !saved && existsSync6(path); i++) {
     await Bun.sleep(100);
     saved = readSaved(path);
   }
@@ -21899,11 +22534,11 @@ async function stopAll(home) {
     await waitUntilStopped(e.saved);
     const path = savedPath(home, e.id);
     try {
-      const state = JSON.parse(readFileSync6(path, "utf8"));
+      const state = JSON.parse(readFileSync7(path, "utf8"));
       state.keep = false;
       state.keptBy = undefined;
       state.keptSince = undefined;
-      writeFileSync6(path, JSON.stringify(state), { mode: 384 });
+      writeFileSync7(path, JSON.stringify(state), { mode: 384 });
     } catch {}
     console.log(`stopped keeping ${e.saved.name} (port ${e.saved.port})`);
     stopped++;
@@ -21922,8 +22557,8 @@ async function stopAll(home) {
 var PARAM_REGEXP = /; *([!#$%&'*+.^_`|~0-9A-Za-z-]+) *= *("(?:[\u000b\u0020\u0021\u0023-\u005b\u005d-\u007e\u0080-\u00ff]|\\[\u000b\u0020-\u00ff])*"|[!#$%&'*+.^_`|~0-9A-Za-z-]+) */g;
 var QESC_REGEXP = /\\([\u000b\u0020-\u00ff])/g;
 var TYPE_REGEXP = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+\/[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
-var $parse = parse5;
-function parse5(string) {
+var $parse = parse6;
+function parse6(string) {
   if (!string) {
     throw new TypeError("argument string is required");
   }
@@ -22729,7 +23364,7 @@ data:
 // src/serve.ts
 import { spawn as spawn3 } from "child_process";
 import { randomUUID as randomUUID3 } from "crypto";
-import { platform as platform4 } from "os";
+import { platform as platform5 } from "os";
 import { basename as basename3, resolve as resolve5 } from "path";
 import { fileURLToPath } from "url";
 // package.json
@@ -30277,22 +30912,33 @@ var EMPTY_COMPLETION_RESULT = {
 import { randomUUID as randomUUID2 } from "crypto";
 
 // src/hint.ts
-import { existsSync as existsSync6, mkdirSync as mkdirSync7, writeFileSync as writeFileSync7 } from "fs";
-import { join as join6 } from "path";
-var HINT = [
-  "coworker: \uB3D9\uB8CC\uAC00 \uBCF4\uB0B8 \uC9C8\uBB38\uC774 \uC774 \uC138\uC158\uC5D0 \uBC14\uB85C \uB4E4\uC5B4\uC624\uAC8C \uD558\uB824\uBA74 Claude Code\uB97C \uC774\uB807\uAC8C \uCF1C\uC138\uC694.",
-  "  claude --dangerously-load-development-channels plugin:coworker@ai-coworker-without-me",
-  "\uB9E4\uBC88 \uCE58\uAE30 \uBC88\uAC70\uB85C\uC6B0\uBA74 claude-cw\uB85C \uC904\uC5EC \uB450\uC138\uC694(Mac\xB7Windows \uBC29\uBC95: https://github.com/BrilliantTiger/ai-coworker-without-me/blob/main/INSTALL.md). \uC774 \uC548\uB0B4\uB294 \uD55C \uBC88\uB9CC \uB098\uC635\uB2C8\uB2E4."
-].join(`
+import { existsSync as existsSync7, mkdirSync as mkdirSync8, writeFileSync as writeFileSync8 } from "fs";
+import { join as join7 } from "path";
+function hintText(allowed) {
+  return [
+    "coworker: \uB3D9\uB8CC\uAC00 \uBCF4\uB0B8 \uC9C8\uBB38\uC774 \uC774 \uC138\uC158\uC5D0 \uBC14\uB85C \uB4E4\uC5B4\uC624\uAC8C \uD558\uB824\uBA74 Claude Code\uB97C \uC774\uB807\uAC8C \uCF1C\uC138\uC694.",
+    `  ${allowed ? CHANNELS_COMMAND : DEV_COMMAND}`,
+    "\uB9E4\uBC88 \uCE58\uAE30 \uBC88\uAC70\uB85C\uC6B0\uBA74 claude-cw\uB85C \uC904\uC5EC \uB450\uC138\uC694(Mac\xB7Windows \uBC29\uBC95: https://github.com/BrilliantTiger/ai-coworker-without-me/blob/main/INSTALL.md). \uC774 \uC548\uB0B4\uB294 \uD55C \uBC88\uB9CC \uB098\uC635\uB2C8\uB2E4."
+  ].join(`
 `);
-function firstTimeHint(home) {
-  const seen = join6(home, "hint-shown");
-  if (existsSync6(seen))
+}
+var HINT = hintText(false);
+function resumeHint(sessionId) {
+  return [
+    "coworker: \uC774 \uC138\uC158\uC740 \uCC44\uB110 \uC5C6\uC774 \uCF1C\uC84C\uC2B5\uB2C8\uB2E4. \uC9C0\uAE08\uC740 \uB4E3\uAE30 \uBA85\uB839\uC73C\uB85C \uBA54\uC2DC\uC9C0\uB97C \uBC1B\uC2B5\uB2C8\uB2E4.",
+    "\uB2E4\uC74C\uBD80\uD130 \uCC44\uB110\uB85C \uBC1B\uC73C\uB824\uBA74 /exit \uD6C4 \uC774\uB807\uAC8C \uB2E4\uC2DC \uCF1C\uC138\uC694.",
+    `  claude --resume ${sessionId} ${CHANNELS_COMMAND.replace(/^claude /, "")}`
+  ].join(`
+`);
+}
+function firstTimeHint(home, allowed = () => false) {
+  const seen = join7(home, "hint-shown");
+  if (existsSync7(seen))
     return;
-  mkdirSync7(home, { recursive: true });
-  writeFileSync7(seen, `${new Date().toISOString()}
+  mkdirSync8(home, { recursive: true });
+  writeFileSync8(seen, `${new Date().toISOString()}
 `);
-  return HINT;
+  return hintText(allowed());
 }
 
 // src/limits.ts
@@ -30330,22 +30976,22 @@ function waitSeconds(requested, short, limitMs = LISTEN_MS) {
 }
 
 // src/session.ts
-import { rmSync as rmSync6 } from "fs";
-import { homedir as homedir2 } from "os";
-import { isAbsolute as isAbsolute2, join as join8 } from "path";
+import { rmSync as rmSync7 } from "fs";
+import { homedir as homedir3 } from "os";
+import { isAbsolute as isAbsolute2, join as join9 } from "path";
 
 // src/update.ts
-import { closeSync as closeSync2, mkdirSync as mkdirSync8, openSync as openSync2, renameSync as renameSync6, rmSync as rmSync5, statSync as statSync4, writeFileSync as writeFileSync8 } from "fs";
-import { join as join7 } from "path";
-var MARKETPLACE = "ai-coworker-without-me";
-var PLUGIN = `coworker@${MARKETPLACE}`;
+import { closeSync as closeSync2, mkdirSync as mkdirSync9, openSync as openSync2, renameSync as renameSync6, rmSync as rmSync6, statSync as statSync4, writeFileSync as writeFileSync9 } from "fs";
+import { join as join8 } from "path";
+var MARKETPLACE2 = "ai-coworker-without-me";
+var PLUGIN2 = `coworker@${MARKETPLACE2}`;
 var ANTIGRAVITY_PLUGIN = "coworker";
 var ANTIGRAVITY_SOURCE = "https://github.com/BrilliantTiger/ai-coworker-without-me/tree/release/plugin";
 var LATEST_URL = "https://raw.githubusercontent.com/BrilliantTiger/ai-coworker-without-me/release/plugin/.claude-plugin/plugin.json";
 var STALE_LOCK_MS = 10 * 60000;
 var UPDATE_EVERY_MS = Number(process.env.COWORKER_UPDATE_EVERY_MS) || 6 * 60 * 60000;
 var firstCheckMs = () => Number(process.env.COWORKER_UPDATE_FIRST_MS) || 5000 + Math.random() * 25000;
-var run3 = async (cmd) => {
+var run4 = async (cmd) => {
   const p = Bun.spawn(cmd, { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
   const [out, code] = await Promise.all([new Response(p.stdout).text(), p.exited]);
   return { code, out };
@@ -30374,14 +31020,14 @@ async function latestVersion(url = process.env.COWORKER_UPDATE_URL || LATEST_URL
     return;
   }
 }
-async function installed(app, exec = run3) {
+async function installed(app, exec = run4) {
   try {
     if (app === "claude") {
       const { code, out } = await exec([command("claude"), "plugin", "list", "--json"]);
       if (code !== 0)
         return;
       const list = JSON.parse(out);
-      const found = list.find((p) => p.id === PLUGIN);
+      const found = list.find((p) => p.id === PLUGIN2);
       return found?.version ? { version: found.version, scope: found.scope } : undefined;
     }
     if (app === "antigravity") {
@@ -30399,14 +31045,14 @@ async function installed(app, exec = run3) {
     if (code !== 0)
       return;
     const line = out.split(`
-`).find((l) => l.trim().startsWith(`${PLUGIN} `));
+`).find((l) => l.trim().startsWith(`${PLUGIN2} `));
     const version = line?.trim().split(/\s{2,}/)[2];
     return version && /^\d+(\.\d+)*$/.test(version) ? { version } : undefined;
   } catch {
     return;
   }
 }
-async function selfUpdate(app, current, home, exec = run3) {
+async function selfUpdate(app, current, home, exec = run4) {
   const latest = await latestVersion();
   if (!latest || !newer(latest, current))
     return;
@@ -30417,13 +31063,13 @@ async function selfUpdate(app, current, home, exec = run3) {
     const before = await installed(app, exec);
     if (!before || newer(latest, before.version)) {
       if (app === "claude") {
-        await exec([command("claude"), "plugin", "marketplace", "update", MARKETPLACE]);
-        await exec([command("claude"), "plugin", "update", PLUGIN, ...before?.scope ? ["--scope", before.scope] : [], "--json"]);
+        await exec([command("claude"), "plugin", "marketplace", "update", MARKETPLACE2]);
+        await exec([command("claude"), "plugin", "update", PLUGIN2, ...before?.scope ? ["--scope", before.scope] : [], "--json"]);
       } else if (app === "antigravity") {
         await exec([command("agy"), "plugin", "install", ANTIGRAVITY_SOURCE]);
       } else {
-        await exec([command("codex"), "plugin", "marketplace", "upgrade", MARKETPLACE]);
-        await exec([command("codex"), "plugin", "add", PLUGIN]);
+        await exec([command("codex"), "plugin", "marketplace", "upgrade", MARKETPLACE2]);
+        await exec([command("codex"), "plugin", "add", PLUGIN2]);
       }
     }
     const after = await installed(app, exec);
@@ -30459,7 +31105,7 @@ async function appUpdate(script, current, home, deps = {}) {
     });
     if (!text?.slice(0, 500).includes(BANNER))
       return;
-    writeFileSync8(tmp, text);
+    writeFileSync9(tmp, text);
     if (await (deps.versionOf ?? versionOfFile)(tmp).catch(() => {
       return;
     }) !== latest)
@@ -30467,7 +31113,7 @@ async function appUpdate(script, current, home, deps = {}) {
     renameSync6(tmp, script);
     return { to: latest };
   } finally {
-    rmSync5(tmp, { force: true });
+    rmSync6(tmp, { force: true });
     release();
   }
 }
@@ -30475,17 +31121,17 @@ function command(name) {
   return Bun.which(name) ?? name;
 }
 function lock(home) {
-  const path = join7(home, "update.lock");
+  const path = join8(home, "update.lock");
   try {
-    mkdirSync8(home, { recursive: true, mode: 448 });
+    mkdirSync9(home, { recursive: true, mode: 448 });
     closeSync2(openSync2(path, "wx"));
-    return () => rmSync5(path, { force: true });
+    return () => rmSync6(path, { force: true });
   } catch {
     try {
       if (Date.now() - statSync4(path).mtimeMs > STALE_LOCK_MS) {
-        rmSync5(path, { force: true });
+        rmSync6(path, { force: true });
         closeSync2(openSync2(path, "wx"));
-        return () => rmSync5(path, { force: true });
+        return () => rmSync6(path, { force: true });
       }
     } catch {}
     return;
@@ -34117,7 +34763,7 @@ function fullPaths(files) {
   if (!files?.length)
     return;
   return files.map((f) => {
-    const path = f === "~" || f.startsWith("~/") || f.startsWith("~\\") ? join8(homedir2(), f.slice(1)) : f;
+    const path = f === "~" || f.startsWith("~/") || f.startsWith("~\\") ? join9(homedir3(), f.slice(1)) : f;
     if (!isAbsolute2(path))
       throw new Error(`nothing was sent: give the full path of each file (got ${f})`);
     return path;
@@ -34229,10 +34875,21 @@ function createSession(opts) {
   - Never put secrets, tokens or passwords in a message. Anything that looks like one is refused before it leaves this PC. Make each message self-contained.`;
   const server = new McpServer({ name: "coworker", version: version2 }, { instructions: INSTRUCTIONS, capabilities: channel ? { experimental: { "claude/channel": {} } } : {} });
   const { home, portsText, relay, relayKey } = opts;
+  let allowedHere = false;
+  if (opts.hint)
+    channelAllowedAsync().then((v) => allowedHere = v);
+  let resumeTold = false;
   const channelHint = () => {
     if (!opts.hint)
       return "";
-    const text = firstTimeHint(home);
+    if (allowedHere && opts.claudeSessionId) {
+      if (resumeTold)
+        return "";
+      resumeTold = true;
+      return ` Also pass this on to your human once, word for word:
+${resumeHint(opts.claudeSessionId)}`;
+    }
+    const text = firstTimeHint(home, () => allowedHere);
     return text ? ` Also pass this on to your human once, word for word:
 ${text}` : "";
   };
@@ -34458,7 +35115,7 @@ ${text}` : "";
       const b = Bridge.restore(saved, bridgeOptions());
       adopt(b);
       b.persist();
-      rmSync6(path, { force: true });
+      rmSync7(path, { force: true });
       return b;
     }
     switchTo(id);
@@ -35374,7 +36031,7 @@ function restartApp(script) {
   if (process.env.XPC_SERVICE_NAME === LABEL)
     process.exit(0);
   const bun = process.execPath;
-  if (platform4() === "win32") {
+  if (platform5() === "win32") {
     const ps = (s) => s.replace(/'/g, "''");
     const command = `Start-Process -FilePath '${ps(bun)}' -ArgumentList '"${ps(script)}"', 'serve' -WindowStyle Minimized`;
     spawn3("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(command, "utf16le").toString("base64")], {
@@ -35451,7 +36108,7 @@ var RELAY_ENV_KEYS = new Set([
 function loadRelayEnv(home, env = process.env) {
   let text;
   try {
-    text = readFileSync7(join9(home, "relay.env"), "utf8");
+    text = readFileSync8(join10(home, "relay.env"), "utf8");
   } catch {
     return;
   }
@@ -35540,7 +36197,7 @@ function agyHookDecision(raw) {
   return {};
 }
 if (import.meta.main) {
-  const home = process.env.COWORKER_HOME ?? join9(homedir3(), ".coworker");
+  const home = process.env.COWORKER_HOME ?? join10(homedir4(), ".coworker");
   const command = process.argv[2];
   if (command === "serve") {
     loadRelayEnv(home);
@@ -35555,7 +36212,9 @@ if (import.meta.main) {
   } else if (command === "keep") {
     loadRelayEnv(home);
     process.exit(await keep(home, process.argv.slice(3)));
-  } else if (command === "version")
+  } else if (command === "setup-channel")
+    process.exit(await setupChannel(home, process.argv.slice(3)));
+  else if (command === "version")
     console.log(version2);
   else
     await stdio(home);
@@ -35570,6 +36229,7 @@ async function stdio(home) {
   const session = createSession({
     channel,
     hint: !channel && process.env.CLAUDECODE === "1",
+    claudeSessionId: id,
     home,
     portsText: process.env.COWORKER_PORTS,
     relay: process.env.COWORKER_RELAY || undefined,

@@ -31,6 +31,17 @@
     {
       "SessionStart": [
         {
+          "matcher": "startup",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "bun --no-install \"${CLAUDE_PLUGIN_ROOT}/coworker.js\" setup-channel --hook",
+              "async": true,
+              "timeout": 600
+            }
+          ]
+        },
+        {
           "matcher": "resume",
           "hooks": [
             {

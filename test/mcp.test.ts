@@ -543,6 +543,25 @@ test('a Claude Code session not started as a channel passes on how to start one,
   expect((await codex('open_bridge', {})).next).not.toContain('claude-cw')
 })
 
+test('on a PC that allows coworker, a session started without the channel is told how to resume it as one, once per session', async () => {
+  const own = mkdtempSync(join(tmpdir(), 'coworker-hint-mcp-'))
+  const env = { COWORKER_HOME: own, CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 'resume-me', COWORKER_CHANNEL_ALLOWED: 'on' }
+  const claude = await session('claude-code', env)
+  await Bun.sleep(200)
+  const first = await claude('open_bridge', {})
+  expect(first.next).toContain('claude --resume resume-me --channels plugin:coworker@ai-coworker-without-me')
+  // 듣기 명령 방식은 그대로다.
+  expect(first.next).toContain('/next')
+  const again = await claude('open_bridge', {})
+  expect(again.next).not.toContain('claude --resume')
+  // 허용되지 않은 PC 는 지금처럼 개발용 옵션 안내다.
+  const other = await session('claude-code', { ...env, COWORKER_HOME: mkdtempSync(join(tmpdir(), 'coworker-hint-mcp-')), COWORKER_CHANNEL_ALLOWED: 'off' })
+  await Bun.sleep(200)
+  const plain = await other('open_bridge', {})
+  expect(plain.next).not.toContain('claude --resume')
+  expect(plain.next).toContain('--dangerously-load-development-channels')
+})
+
 // 세션을 닫으면 MCP 서버가 끝난다. 끝나서 그 포트가 답하지 않을 때까지 기다린다.
 async function ended(client: Client, homeDir: string, id: string) {
   await client.close()

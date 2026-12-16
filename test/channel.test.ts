@@ -33,6 +33,25 @@ test('anything else is not a channel session', () => {
   expect(channelRequested('claude --channels server:coworker')).toBe(false)
 })
 
+test('--channels with the plugin is a channel session only when this PC allows coworker', () => {
+  const line = 'claude --channels plugin:coworker@ai-coworker-without-me'
+  expect(channelRequested(line, true, 'coworker', () => true)).toBe(true)
+  expect(channelRequested('claude --channels=plugin:coworker@ai-coworker-without-me --resume', true, 'coworker', () => true)).toBe(true)
+  expect(channelRequested('claude --channels plugin:telegram@claude-plugins-official,plugin:coworker@ai-coworker-without-me', true, 'coworker', () => true)).toBe(true)
+  // 허용 목록에 없으면 Claude Code 가 알림을 버린다.
+  expect(channelRequested(line, true, 'coworker', () => false)).toBe(false)
+  expect(channelRequested(line, true)).toBe(false)
+  // 직접 등록한 서버, 다른 마켓플레이스, 사람 없이 돌리는 세션은 아니다.
+  expect(channelRequested(line, false, 'coworker', () => true)).toBe(false)
+  expect(channelRequested('claude --channels server:coworker', false, 'coworker', () => true)).toBe(false)
+  expect(channelRequested('claude --channels plugin:coworker@elsewhere', true, 'coworker', () => true)).toBe(false)
+  expect(channelRequested('claude -p hi --channels plugin:coworker@ai-coworker-without-me', true, 'coworker', () => true)).toBe(false)
+  // 허용 목록은 --channels 에 coworker 가 있을 때만 읽는다.
+  let asked = 0
+  channelRequested('claude --channels plugin:telegram@claude-plugins-official', true, 'coworker', () => ++asked > 0)
+  expect(asked).toBe(0)
+})
+
 test('only the program that started this server counts, not a Claude Code further up', () => {
   const claude = 'claude --dangerously-load-development-channels server:coworker'
   expect(launcherCommandLine([claude, 'tmux'])).toBe(claude)

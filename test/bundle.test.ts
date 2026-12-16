@@ -32,12 +32,13 @@ test('the plugin folder holds the bundled server and no package install', () => 
   for (const f of ['package.json', 'bun.lock', 'bun.lockb', 'package-lock.json', 'node_modules', 'src']) expect(files).not.toContain(f)
 })
 
-test('Claude Code and Codex start the bundle with bun --no-install; the only command hook wakes the AI after a restart', () => {
+test('Claude Code and Codex start the bundle with bun --no-install; command hooks set up the channel once and wake the AI after a restart', () => {
   const claude = json(join(pluginDir, '.claude-plugin', 'plugin.json'))
   expect(claude.mcpServers.coworker.command).toBe('bun')
   expect(claude.mcpServers.coworker.args).toEqual(['--no-install', '${CLAUDE_PLUGIN_ROOT}/coworker.js'])
   // hooks 는 둘이다. 하나는 명령 훅이고, 하나는 채팅창 위 띠를 그리는 모듈의 파일이다(아래 시험).
-  // 명령 훅은 세션을 다시 켰을 때만, 백그라운드로 돌며(asyncRewake) 그사이 온 소식으로 AI를 깨운다. 다른 명령 훅은 없다(디렉터리판에는 훅이 아예 없다).
+  // 명령 훅은 둘이다(디렉터리판에는 훅이 아예 없다). 새 세션을 켤 때 백그라운드로 채널 허용 목록을 한 번 맞추고(setup-channel --hook, 세션 시작을 막지 않는다),
+  // 세션을 다시 켰을 때 백그라운드로 돌며(asyncRewake) 그사이 온 소식으로 AI를 깨운다.
   // async 도 함께 켠다. asyncRewake 만 있으면 한 번 답하고 끝나는 세션(claude -p --resume)에서는 Claude Code 가 이 훅을 백그라운드로 돌리지 않고
   // 끝나기를 기다린다(2.1.327 에서 확인). 훅은 소식이 올 때까지 기다리므로, 새 소식이 없으면 그 세션이 시작도 못 하고 멈춰 있었다.
   const [hooks, band] = claude.hooks
@@ -46,12 +47,17 @@ test('Claude Code and Codex start the bundle with bun --no-install; the only com
   expect(Object.keys(hooks)).toEqual(['SessionStart'])
   expect(hooks.SessionStart).toEqual([
     {
+      matcher: 'startup',
+      hooks: [expect.objectContaining({ type: 'command', command: 'bun --no-install "${CLAUDE_PLUGIN_ROOT}/coworker.js" setup-channel --hook', async: true })],
+    },
+    {
       matcher: 'resume',
       hooks: [expect.objectContaining({ type: 'command', command: 'bun --no-install "${CLAUDE_PLUGIN_ROOT}/coworker.js" wake', async: true, asyncRewake: true })],
     },
   ])
   // 훅의 시간 제한을 밀리초로 바꿔도 타이머가 받는 값 안에 든다.
-  expect(hooks.SessionStart[0].hooks[0].timeout * 1000).toBeLessThanOrEqual(2 ** 31 - 1)
+  for (const h of hooks.SessionStart) expect(h.hooks[0].timeout * 1000).toBeLessThanOrEqual(2 ** 31 - 1)
+  expect(hooks.SessionStart[0].hooks[0].asyncRewake).toBeUndefined()
   expect(claude.mcpServers.coworker.env.BUN_OPTIONS).toBeUndefined()
   const codex = json(join(pluginDir, '.codex-plugin', 'plugin.json'))
   expect(codex.mcpServers.coworker.args).toEqual(['--no-install', './coworker.js'])

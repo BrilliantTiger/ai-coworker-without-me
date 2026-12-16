@@ -40,7 +40,7 @@
   - Codex는 설치 뒤 첫 세션을 켤 때 이미 띄운 MCP의 플러그인 폴더를 같은 경로의 새 폴더로 바꾼다(0.165.0). 지워진 폴더에 남은 MCP에서 `process.cwd()`가 `uv_cwd` 오류를 내 `connect`가 두 번 다 실패했다. 그 세션에서 깐 패키지도 옛 폴더와 함께 사라졌다. 두 번째 세션부터는 폴더가 그대로다. 이제 작업 폴더를 못 읽으면 셸의 `PWD`를 쓰고, 패키지를 깐 뒤 사라졌으면 다시 깐다.
 - 2026-10-29에 Windows PC의 Bun 1.3.7은 새 Bun(1.4.x)이 만든 `bun.lock`(`lockfileVersion` 2)을 읽지 못했다(「Unknown lockfile version」). 플러그인이 처음 켤 때 하는 `bun install --frozen-lockfile --production`이 실패해서, Bun이 오래된 PC에서는 플러그인이 켜지지 않았다. `--production`도 lock 파일을 고정한 것처럼 다뤄 같이 실패했다. 이제 실패하면 `bun install --omit=dev`로 package.json의 범위대로 깐다. 같은 PC에서 이렇게 깔리고 서버가 뜨는 것을 확인했다. 직접 받은 저장소에서 오래된 Bun으로 `bun install`을 하면 `bun.lock`이 옛 형식으로 다시 써져 바뀐 파일로 나온다.
 - 2026-10-30에 업데이트를 시험했다. GitHub에서 플러그인을 설치한 뒤 INSTALL.md의 업데이트 명령으로 새 커밋(607b9ca → 16b173c)까지 올라오는지 봤다. 이 Mac의 Claude Code와 Codex, Windows PC의 Claude Code에서 모두 올라왔다. Windows PC에는 Codex가 없어서 Windows의 Codex는 시험하지 못했다. Codex는 `marketplace upgrade` 뒤에 `add`만 다시 해도 플러그인 폴더를 통째로 바꿔서 지우는 단계가 필요 없었다.
-- 2026-10-30에 확인했다. 개발용 채널 옵션은 `settings.json`에 넣을 수 없다. 채널 관련 설정은 관리 설정의 `channelsEnabled`와 `allowedChannelPlugins`뿐이고, 어느 쪽도 켜는 명령을 대신하지 않는다. Claude Code에는 플러그인 설치 직후에 안내를 띄우는 방법도 없다. 그래서 INSTALL.md에 별칭 `claude-cw`를 적고(Mac은 `alias`, Windows는 `claude`가 있는 폴더의 `claude-cw.cmd`), 플러그인의 세션 시작 훅이 옵션 없이 처음 켠 세션에 한 번 안내한다. 이 훅은 Claude Code 플러그인 설정(`.claude-plugin/plugin.json`)에만 넣었다. 실제 세션에서 처음에만 안내가 뜨고, 다시 켜거나 채널로 켜면 뜨지 않았다. Windows PC에서 `claude-cw.cmd`가 PowerShell과 명령 프롬프트 양쪽에서 실행됐다.
+- 2026-10-30에 확인했다. 개발용 채널 옵션은 `settings.json`에 넣을 수 없다. 채널 관련 설정은 관리 설정의 `channelsEnabled`와 `allowedChannelPlugins`뿐이고, 어느 쪽도 켜는 명령을 대신하지 않는다. (2026-12-16 바로잡음: 이 결론은 틀렸다. `allowedChannelPlugins`에 coworker를 넣으면 개발용 옵션 대신 `--channels plugin:coworker@ai-coworker-without-me`로 켜진다. 켤 때 옵션을 붙여야 하는 것은 같지만 개발용 옵션은 필요 없다. 아래 「2026-12-16: 개발용 옵션 없이 채널 켜기」를 본다.) Claude Code에는 플러그인 설치 직후에 안내를 띄우는 방법도 없다. 그래서 INSTALL.md에 별칭 `claude-cw`를 적고(Mac은 `alias`, Windows는 `claude`가 있는 폴더의 `claude-cw.cmd`), 플러그인의 세션 시작 훅이 옵션 없이 처음 켠 세션에 한 번 안내한다. 이 훅은 Claude Code 플러그인 설정(`.claude-plugin/plugin.json`)에만 넣었다. 실제 세션에서 처음에만 안내가 뜨고, 다시 켜거나 채널로 켜면 뜨지 않았다. Windows PC에서 `claude-cw.cmd`가 PowerShell과 명령 프롬프트 양쪽에서 실행됐다.
 - 2026-10-30에 확인했다. 개발용 채널 옵션을 붙였는데 Claude Code가 채널을 켜지 않으면 MCP는 그 사실을 알 수 없다. 이때는 시작 화면의 Channels 줄 바로 아래에 `plugin:coworker@… · plugin not installed` 같은 경고 줄이 뜬다. 회사 Team·Enterprise 계정에서 관리자가 채널을 켜 두지 않은 경우도 같다. 이때 질문은 대화 기록과 대화 보기에 남지만 AI가 스스로 반응하지 않으므로, INSTALL.md에 경고 줄이 보이면 옵션 없이 다시 켜라고 적었다.
 - 2026-10-30에 MCP SDK를 1.32.2로 고정했다. Claude Code의 새 MCP 런타임은 프로토콜 판 2026-07-28로 붙는 채널을 등록하지 않는다. 오래된 Bun이 package.json 범위대로 다시 깔 때 그 판을 쓰는 새 SDK가 들어오면 채널이 조용히 켜지지 않기 때문이다. 1.32.2는 2025-11-25까지만 쓴다.
 - 2026-10-30에 Claude 플러그인 디렉터리(claude.ai/directory/manage)에 제출할 초안을 만들었다(사람이 정함). 디렉터리에 올라가도 채널은 여전히 개발용 옵션으로 켜야 한다. `--channels` 승인 목록은 `claude-plugins-official`의 채널뿐이고, 디렉터리 등록과는 따로다. 검증은 통과했고, lock 파일 설치·자격 증명 오탐·MCP 실행 명령 세 가지로 검토자가 보고 게시한다. 목록은 Claude Code만 고르고(Cowork는 시험하지 않음), 아이콘과 PRIVACY.md를 더했다.
@@ -286,3 +286,35 @@
 - **무엇이:** 2026-12-14 Mac에서 시험을 돌릴 때, 다른 프로그램이 127.0.0.1에서 듣던 포트로 연 브리지에 같은 PC의 세션이 닿지 못했다(「cannot reach … at 127.0.0.1 port …」).
 - **왜:** 제품 코드 문제다. 브리지는 모든 주소(0.0.0.0)에서 듣고, 같은 PC의 세션 · 넘겨받는 세션 · 지킴이 · 재시작은 127.0.0.1로 닿는다. macOS는 다른 프로그램이 127.0.0.1에서 듣는 포트를 모든 주소로 여는 것도, 그 반대도 허락하고, 그러면 127.0.0.1 연결은 127.0.0.1에서 듣는 쪽으로 간다. CI에서 잰 결과 Linux와 Windows는 둘째 것을 거절한다.
 - **어떻게 고쳤나:** 브리지는 127.0.0.1을 먼저 연다. 거절되면 그 포트를 쓰지 않는다(포트를 안 주면 다음 포트, 주었으면 「already in use」 오류). 그다음 0.0.0.0도 열어 멈출 때까지 둘 다 쥔다. 둘을 함께 둘 수 없는 시스템이면 127.0.0.1을 놓고 0.0.0.0만 연다(`Bridge.listen`). 시험은 `test/loopback-port.test.ts`.
+
+## 2026-12-16: 개발용 옵션 없이 채널 켜기
+
+### 확인한 사실 (2026-12-16, Claude Code 2.1.348, 공식 문서 code.claude.com/docs/en/channels.md · settings-reference.md · managed-settings.md · server-managed-settings.md)
+
+- `--channels`는 Anthropic 승인 목록(`claude-plugins-official`의 채널 플러그인)만 받는다. 관리 설정 `allowedChannelPlugins`를 두면 그 목록이 승인 목록을 「대신한다」(합치지 않는다). 항목은 `{"marketplace":"ai-coworker-without-me","plugin":"coworker"}` 또는 `"coworker@ai-coworker-without-me"`(2.1.267+).
+- `allowedChannelPlugins`와 `channelsEnabled`는 관리(Managed) 범위만 읽는다. `--settings`, `~/.claude/settings.json`은 무시한다(실측: `--settings`로는 「not on the approved channels allowlist」).
+- 이 Mac(Ultra)에서 `/Library/Application Support/ClaudeCode/managed-settings.json`에 `allowedChannelPlugins`를 넣자 `claude --channels plugin:coworker@ai-coworker-without-me`가 경고 없이 켜졌다.
+- Pro·Max·Ultra는 `channelsEnabled` 없이도 채널이 된다. Team·Enterprise는 Owner가 켜기 전엔 막힌다(`channelsEnabled`). Console API 키는 기본 허용이지만 조직이 관리 설정을 배포하면 막힌다.
+- 관리 출처 순서: 서버 관리 설정(claude.ai 관리 콘솔) → MDM/OS 정책 → `managed-settings.json`(+`managed-settings.d/*.json`) → Windows `HKCU`. 기본은 first-wins로, 정책 키를 하나라도 낸 가장 높은 출처 하나만 쓴다. 조직이 서버 관리 설정을 쓰면 로컬 파일은 통째로 무시된다.
+- `managed-settings.d/*.json`은 `managed-settings.json` 뒤에 알파벳 순으로 합쳐지고, 목록 키는 합집합(중복 제거)이다.
+- 파일 위치: macOS `/Library/Application Support/ClaudeCode/`, Linux·WSL `/etc/claude-code/`, Windows `C:\Program Files\ClaudeCode\`(`C:\ProgramData`는 읽지 않는다). Windows `HKCU\SOFTWARE\Policies\ClaudeCode`의 `Settings` 값(JSON 문자열)은 관리자 권한 없이 쓸 수 있고, 위에 관리자 출처(HKLM, Program Files 파일, MDM, 서버)가 하나도 없을 때만 적용된다.
+
+### 바꾼 것
+
+- `coworker.js setup-channel`(`src/channelsetup.ts`): 효력 있는 관리 출처가 이미 coworker를 허용하면 아무것도 안 한다. 로그인 종류는 `claude auth status`의 `subscriptionType`으로 본다. team·enterprise면 파일을 쓰지 않고 조직 Owner 안내만 낸다. 개인 요금제(pro·max·ultra)면 `managed-settings.d/50-coworker-channel.json`에 `allowedChannelPlugins`만 쓴다(기존 `managed-settings.json`은 그대로, `channelsEnabled`는 쓰지 않음). 효력 있는 출처에 목록이 없으면 공식 채널(로컬 마켓플레이스 사본에서 채널을 선언한 것, 최소 telegram·discord·imessage·fakechat)을 함께 넣는다. 권한은 macOS osascript(비밀번호 창), Windows는 관리자 출처가 없으면 HKCU 값, Program Files 파일이 있으면 UAC, Linux pkexec, WSL은 쓸 수 있으면 바로 쓴다. MDM·HKLM이 효력이 있으면 로컬로 바꾸지 않고 안내한다. 실패·거절·권한 없음이면 그 PC에 맞는 명령과 문서 링크를 낸다. 로그인 종류가 개인 요금제도 조직도 아니면(API 키 등) 쓰지 않고 개발용 옵션을 안내한다.
+- 플러그인 세션 시작 훅(`startup`, async)이 `setup-channel --hook`을 돌린다. 이미 허용이면 조용히 끝나고, 한 번 물은 결과는 `~/.coworker/channel-setup.json`에 남아 다시 묻지 않는다. 로그인 종류를 몰랐으면 기록하지 않고 다음 세션에서 다시 본다. 사람이 `setup-channel`을 직접 치면 다시 해 본다.
+- 채널 판정(`src/channel.ts`): `--channels plugin:coworker@ai-coworker-without-me`로 켠 세션도 채널로 보되, 효력 있는 관리 설정 목록에 coworker가 있을 때만이다. 직접 등록(`server:coworker`)은 `--channels`로 안 되므로 지금 규칙을 유지한다.
+- 안내(`src/hint.ts`)와 별칭: 허용된 PC는 `claude --channels plugin:coworker@ai-coworker-without-me`, 아닌 PC는 개발용 옵션 줄을 알려 준다. README(영·한), INSTALL.md, guide.ko.md를 맞췄다.
+
+### 시험
+
+- `test/channelsetup.test.ts`: 가짜 OS로 계정 종류별 판정(team·enterprise 안내, 개인 요금제 쓰기, 모름·API 키), 이미 허용, 기존 목록 유무에 따른 공식 채널 포함, MDM·HKLM 우선, Windows HKCU 합치기와 UAC, WSL 바로 쓰기, 거절·창 없음일 때의 명령 안내, 훅의 한 번만 묻기와 기록. 권한 창은 띄우지 않는다.
+- `test/channel.test.ts`: `--channels` + 허용/미허용, 다른 마켓플레이스, `server:coworker`, `-p`.
+- 이 Mac에서 실제 세션(2.1.348)을 `claude --channels plugin:coworker@ai-coworker-without-me`로 켜 시작 화면의 Channels 줄 아래에 경고 줄이 없는 것을 확인했다. `setup-channel`은 이미 허용으로 아무것도 하지 않았다.
+
+### 추가: 그냥 claude 로 켜도 채널이 붙게 (2026-12-16, 사람 요청: 「claude --channels plugin:coworker@… 이게 자동으로 되게」)
+
+- 확인한 사실: Claude Code 2.1.348 에는 채널을 켜는 설정 키·환경변수가 없다(settings-reference 와 실행 파일 확인). 채널은 시작할 때의 `--channels`로만 켜지고, 이미 떠 있는 세션에 나중에 붙일 수 없다.
+- 시작 자동화(`src/shellwrap.ts`): 허용 목록이 효력이 있는 PC 에서 `setup-channel`(훅 포함)이 셸 시작 파일에 `claude` 감싸기 함수를 넣는다. zsh `~/.zshrc`, bash `~/.bashrc`(Windows Git Bash 포함), fish `~/.config/fish/config.fish`, PowerShell `$PROFILE`(Windows PowerShell·PowerShell 7 각각). 명령 프롬프트는 `claude-cw.cmd`를 유지한다. 함수는 인자에 `--channels`나 `--dangerously-load-development-channels`가 이미 있거나, `-p`/`--print`, `--version`/`--help`, 하위 명령(`mcp`·`plugin`·`auth` 등, 앞에 옵션을 붙이면 깨진다)이면 그대로, 아니면 `--channels plugin:coworker@ai-coworker-without-me`를 붙여 진짜 claude(`command claude` / `Get-Command claude -CommandType Application`)를 부른다. `# coworker channels begin/end` 줄로 감싸 다시 돌려도 한 번만 들어가고 `setup-channel --off`로 지운다. `--off` 뒤로 훅은 다시 넣지 않고(`~/.coworker/channel-shell-off`), 사람이 `setup-channel`을 직접 치면 다시 넣는다. 허용 목록이 없는 PC 에는 넣지 않는다.
+- 세션 안에서: 허용된 PC 에서 채널 없이 켠 세션이 `open_bridge`/`connect`를 부르면, 결과에 「이 세션은 채널 없이 켜졌다. 지금은 듣기 명령으로 받는다. 다음부터 채널로 받으려면 /exit 후 `claude --resume <이 세션 id> --channels plugin:coworker@ai-coworker-without-me`」를 사람에게 세션마다 한 번 전하게 한다. 허용 여부는 세션이 뜰 때 따로 알아 둔다(Windows 레지스트리 읽기가 도구 응답을 막지 않게). 듣기 명령 방식은 그대로다.
+- 시험: `test/shellwrap.test.ts`(표시 줄 사이 넣기·바꾸기·지우기, CRLF, 실제 bash·zsh 와 Windows PowerShell 에서 가짜 claude 로 붙는 인자), `test/channelsetup.test.ts`(허용된 PC 에서만 넣기, 한 번만, `--off` 뒤 훅은 넣지 않음), `test/mcp.test.ts`(허용된 PC 의 채널 없는 세션에 `--resume` 안내 한 번, 아닌 PC 는 개발용 옵션 안내).
