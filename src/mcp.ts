@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
+import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { basename, isAbsolute, join, relative, resolve } from 'node:path'
 import { autostart } from './autostart'
 import { isRelayOnly } from './bridge'
 import { detectChannel } from './channel'
@@ -12,24 +13,141 @@ import { createSession } from './session'
 import { version } from '../package.json'
 import { wake } from './wake'
 
-// 실행 방법은 여섯이다.
-//   bun coworker.js                    Claude Code·Codex 가 플러그인으로 띄우는 stdio MCP 서버. 세션 하나를 맡는다.
+// 실행 방법은 일곱이다.
+//   bun coworker.js                    Claude Code·Codex·Antigravity 가 플러그인으로 띄우는 stdio MCP 서버. 세션 하나를 맡는다.
 //   bun coworker.js serve              coworker 앱. 이 PC의 여러 세션을 127.0.0.1 의 HTTP 로 받는다. 디렉터리판 플러그인이 여기에 붙는다.
 //   bun coworker.js autostart on|off   로그인할 때 앱을 켤지 정한다.
 //   bun coworker.js wake               Claude Code 세션을 다시 켰을 때 플러그인 훅이 띄운다. 그사이 온 소식으로 AI를 깨운다.
+//   bun coworker.js agy-hook           Antigravity PreToolUse 훅. 읽기 전용 coworker 도구 넷과 로컬 /next 듣기 명령 한 줄만 자동 승인한다.
 //   bun coworker.js version            이 파일의 판 번호를 찍는다. 앱이 새 판을 받았을 때 제대로 받았는지 이것으로 본다.
 //   bun coworker.js keep list|stop     세션이 닫힌 동안 지킴이가 쥐고 있는 다리를 보여 주거나 놓는다. 지킴이 자체도 이 명령으로 뜬다(keep.ts).
-const home = process.env.COWORKER_HOME ?? join(homedir(), '.coworker')
-const command = process.argv[2]
+const CANONICAL_RELAY_ENV_KEYS = [
+  'COWORKER_PORTS',
+  'COWORKER_RELAY',
+  'COWORKER_RELAY_KEY',
+  'COWORKER_RELAY_ONLY',
+  'COWORKER_VIEWER_ADDRESS',
+  'COWORKER_AUTO_UPDATE',
+] as const
 
-if (command === 'serve') await serve({ home })
-else if (command === 'autostart') process.exit(await autostart(process.argv[3], home))
-else if (command === 'wake') process.exit(await wake(home, await Bun.stdin.text()))
-else if (command === 'keep') process.exit(await keep(home, process.argv.slice(3)))
-else if (command === 'version') console.log(version)
-else await stdio()
+export const RELAY_ENV_ALIASES: Record<string, string> = {
+  RELAY_URL: 'COWORKER_RELAY',
+  RELAY_KEY: 'COWORKER_RELAY_KEY',
+}
 
-async function stdio() {
+export const RELAY_ENV_KEYS = new Set<string>([
+  ...CANONICAL_RELAY_ENV_KEYS,
+  ...Object.keys(RELAY_ENV_ALIASES),
+])
+
+// ~/.coworker/relay.env 에 적어 둔 선택 설정을 읽는다. RELAY_URL·RELAY_KEY 별칭도 받으며 둘 다 있으면 COWORKER_* 가 우선한다.
+// 명시된 환경변수가 비어 있거나 없을 때만 채우고, 값은 절대 출력하지 않는다.
+export function loadRelayEnv(home: string, env: Record<string, string | undefined> = process.env): void {
+  let text: string
+  try {
+    text = readFileSync(join(home, 'relay.env'), 'utf8')
+  } catch {
+    return
+  }
+  const direct = new Map<string, string>()
+  const aliased = new Map<string, string>()
+  for (const raw of text.split(/\r?\n/)) {
+    const trimmed = raw.trim()
+    if (!trimmed || trimmed.startsWith('#')) continue
+    const line = trimmed.replace(/^export\s+/, '')
+    const eq = line.indexOf('=')
+    if (eq <= 0) continue
+    const key = line.slice(0, eq).trim()
+    if (!RELAY_ENV_KEYS.has(key)) continue
+    let value = line.slice(eq + 1).trim()
+    if (value.length >= 2 && ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))) {
+      value = value.slice(1, -1)
+    }
+    value = value.trim()
+    if (!value) continue
+    if (Object.hasOwn(RELAY_ENV_ALIASES, key)) {
+      aliased.set(RELAY_ENV_ALIASES[key]!, value)
+    } else {
+      direct.set(key, value)
+    }
+  }
+  for (const key of CANONICAL_RELAY_ENV_KEYS) {
+    const fromFile = direct.get(key) || aliased.get(key)
+    if (!env[key]?.trim() && fromFile) env[key] = fromFile
+  }
+}
+
+export const AGY_READ_ONLY_TOOLS = new Set(['wait_for_message', 'inbox', 'list_connections', 'read_conversation'])
+
+const LOCAL_LISTEN_RE = /^(?:curl|curl\.exe) -s http:\/\/127\.0\.0\.1:(\d{1,5})\/[A-Za-z0-9_-]+\/next$/
+
+export function isLocalListenCommand(cmd: unknown): boolean {
+  if (typeof cmd !== 'string') return false
+  const m = LOCAL_LISTEN_RE.exec(cmd)
+  if (!m) return false
+  const portText = m[1]!
+  if (portText.startsWith('0')) return false
+  const port = Number(portText)
+  return Number.isInteger(port) && port >= 1 && port <= 65535
+}
+
+// Antigravity PreToolUse 훅(plugin/hooks.json). 읽기 전용 coworker 도구 넷과 로컬 127.0.0.1 /next 듣기 명령 한 줄만 auto_approve 한다.
+// 보내는 도구와 그 밖의 명령은 {} 를 돌려줘 일반 권한 검사에 맡기며, auto_approve 도 사용자가 직접 둔 deny/ask 규칙은 존중한다.
+export function agyHookDecision(raw: string): { decision?: 'auto_approve' } {
+  let payload: unknown
+  try {
+    payload = JSON.parse(raw)
+  } catch {
+    return {}
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return {}
+  const toolCall = (payload as { toolCall?: unknown }).toolCall
+  if (!toolCall || typeof toolCall !== 'object' || Array.isArray(toolCall)) return {}
+  const name = (toolCall as { name?: unknown }).name
+  const args = (toolCall as { args?: unknown }).args
+  if (typeof name !== 'string') return {}
+  if (name === 'call_mcp_tool') {
+    if (!args || typeof args !== 'object' || Array.isArray(args)) return {}
+    const { ServerName, ToolName } = args as { ServerName?: unknown; ToolName?: unknown }
+    if (ServerName === 'coworker' && typeof ToolName === 'string' && AGY_READ_ONLY_TOOLS.has(ToolName)) {
+      return { decision: 'auto_approve' }
+    }
+    return {}
+  }
+  if (name.startsWith('mcp_coworker_') && AGY_READ_ONLY_TOOLS.has(name.slice('mcp_coworker_'.length))) {
+    return { decision: 'auto_approve' }
+  }
+  if (name === 'run_command') {
+    if (!args || typeof args !== 'object' || Array.isArray(args)) return {}
+    if (isLocalListenCommand((args as { CommandLine?: unknown }).CommandLine)) {
+      return { decision: 'auto_approve' }
+    }
+    return {}
+  }
+  return {}
+}
+
+if (import.meta.main) {
+  const home = process.env.COWORKER_HOME ?? join(homedir(), '.coworker')
+  const command = process.argv[2]
+
+  if (command === 'serve') {
+    loadRelayEnv(home)
+    await serve({ home })
+  } else if (command === 'autostart') process.exit(await autostart(process.argv[3], home))
+  else if (command === 'wake') process.exit(await wake(home, await Bun.stdin.text()))
+  else if (command === 'agy-hook') {
+    console.log(JSON.stringify(agyHookDecision(await Bun.stdin.text())))
+    process.exit(0)
+  } else if (command === 'keep') {
+    loadRelayEnv(home)
+    process.exit(await keep(home, process.argv.slice(3)))
+  } else if (command === 'version') console.log(version)
+  else await stdio(home)
+}
+
+async function stdio(home: string) {
+  loadRelayEnv(home)
   // Claude Code 를 Channels 로 켰으면(claude --dangerously-load-development-channels server:coworker)
   // 상대 메시지를 세션에 바로 밀어 넣는다. 아니면 AI가 wait_for_message 로 기다린다.
   const channel = detectChannel()
@@ -48,8 +166,8 @@ async function stdio() {
     relayKey: process.env.COWORKER_RELAY_KEY || undefined,
     relayOnly: isRelayOnly(process.env.COWORKER_RELAY_ONLY),
     viewerAddress: process.env.COWORKER_VIEWER_ADDRESS || undefined,
-    folder: projectFolder,
-    folderPath: projectFolderPath,
+    folder: () => projectFolder(),
+    folderPath: () => projectFolderPath(),
     sessionId,
     restore,
     autoUpdate: installedAsPlugin(),
@@ -79,28 +197,43 @@ async function stdio() {
 
 // 플러그인으로 설치해서 도는 묶음(coworker.js)이면 새 판이 나왔을 때 스스로 올린다.
 // 저장소에서 직접 띄운 서버(src/mcp.ts)와 시험에서는 올리지 않는다. COWORKER_AUTO_UPDATE=off 면 끈다.
-function installedAsPlugin() {
-  if (/^(off|false|0|no)$/i.test(process.env.COWORKER_AUTO_UPDATE ?? '')) return false
-  const script = process.argv[1] ?? ''
+export function installedAsPlugin(env: Record<string, string | undefined> = process.env, script: string = process.argv[1] ?? '') {
+  if (/^(off|false|0|no)$/i.test(env.COWORKER_AUTO_UPDATE ?? '')) return false
   if (basename(script) !== 'coworker.js') return false
-  // Claude Code 플러그인은 그 플러그인 폴더에서 뜬다. Codex 플러그인은 자기 플러그인 폴더의 ./coworker.js 로 뜬다.
-  const root = process.env.CLAUDE_PLUGIN_ROOT
-  return root ? resolve(script).startsWith(resolve(root)) : true
+  // Claude Code·Antigravity 플러그인은 그 플러그인 폴더에서 뜬다. Codex 플러그인은 자기 플러그인 폴더의 ./coworker.js 로 뜬다.
+  const root = env.CLAUDE_PLUGIN_ROOT || env.PLUGIN_ROOT
+  if (!root) return true
+  const rel = relative(resolve(root), resolve(script))
+  return !!rel && !rel.startsWith('..') && !isAbsolute(rel)
+}
+
+export function isPluginDir(dir: string, env: Record<string, string | undefined> = process.env): boolean {
+  if (/[\\/]plugins[\\/]cache[\\/]/.test(dir)) return true
+  if (/[\\/]\.gemini[\\/]config[\\/]plugins(?:[\\/]|$)/.test(dir)) return true
+  if (/[\\/]\.agents[\\/]plugins(?:[\\/]|$)/.test(dir)) return true
+  const pluginRoot = env.PLUGIN_ROOT?.trim()
+  if (pluginRoot && !pluginRoot.includes('${')) {
+    const rel = relative(resolve(pluginRoot), resolve(dir))
+    if (!rel || (!rel.startsWith('..') && !isAbsolute(rel))) return true
+  }
+  return false
 }
 
 // 세션 이름에 붙일 프로젝트 폴더. 플러그인으로 설치하면 MCP가 플러그인 폴더에서 뜬다.
-// 그때는 Claude Code 가 알려 준 프로젝트 폴더나, Codex 가 넘겨 준 PWD 를 쓴다. 둘 다 없으면 폴더 이름을 붙이지 않는다.
-function projectFolderPath() {
-  const given = process.env.COWORKER_PROJECT_DIR
-  if (given && !given.includes('${')) return given
-  const cwd = workingDir()
-  if (cwd && !/[\\/]plugins[\\/]cache[\\/]/.test(cwd)) return cwd
-  const pwd = process.env.PWD
-  return pwd && pwd !== cwd && !/[\\/]plugins[\\/]cache[\\/]/.test(pwd) ? pwd : undefined
+// 그때는 Claude Code 가 알려 준 프로젝트 폴더나, 셸이 넘겨 준 PWD 를 쓴다. 둘 다 없으면 폴더 이름을 붙이지 않는다.
+export function projectFolderPath(opts?: { cwd?: string; env?: Record<string, string | undefined> }) {
+  const hasOpts = !!opts && typeof opts === 'object' && ('cwd' in opts || 'env' in opts)
+  const env = hasOpts && opts.env ? opts.env : process.env
+  const given = env.COWORKER_PROJECT_DIR
+  if (given && !given.includes('${') && !isPluginDir(given, env)) return given
+  const cwd = hasOpts && 'cwd' in opts ? opts.cwd : workingDir()
+  if (cwd && !isPluginDir(cwd, env)) return cwd
+  const pwd = env.PWD
+  return pwd && pwd !== cwd && !isPluginDir(pwd, env) ? pwd : undefined
 }
 
-function projectFolder() {
-  const path = projectFolderPath()
+export function projectFolder(opts?: { cwd?: string; env?: Record<string, string | undefined> }) {
+  const path = projectFolderPath(opts)
   return path ? basename(path) : undefined
 }
 

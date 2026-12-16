@@ -8,11 +8,13 @@ import { join } from 'node:path'
 
 export const MARKETPLACE = 'ai-coworker-without-me'
 export const PLUGIN = `coworker@${MARKETPLACE}`
+export const ANTIGRAVITY_PLUGIN = 'coworker'
+export const ANTIGRAVITY_SOURCE = 'https://github.com/BrilliantTiger/ai-coworker-without-me/tree/release/plugin'
 const LATEST_URL = 'https://raw.githubusercontent.com/BrilliantTiger/ai-coworker-without-me/release/plugin/.claude-plugin/plugin.json'
 // 여러 세션이 한꺼번에 올리지 않게 거는 잠금. 이보다 오래된 잠금은 올리다 멈춘 프로세스가 남긴 것으로 본다.
 const STALE_LOCK_MS = 10 * 60_000
 
-export type App = 'claude' | 'codex'
+export type App = 'claude' | 'codex' | 'antigravity'
 
 // 새 판이 있는지 보는 간격. COWORKER_UPDATE_EVERY_MS 는 시험용이다.
 export const UPDATE_EVERY_MS = Number(process.env.COWORKER_UPDATE_EVERY_MS) || 6 * 60 * 60_000
@@ -61,6 +63,17 @@ export async function installed(app: App, exec: Run = run): Promise<{ version: s
       const found = list.find(p => p.id === PLUGIN)
       return found?.version ? { version: found.version, scope: found.scope } : undefined
     }
+    if (app === 'antigravity') {
+      const { code, out } = await exec([command('agy'), 'plugin', 'list', '--json'])
+      if (code !== 0) return undefined
+      const parsed = JSON.parse(out) as unknown
+      const list = (Array.isArray(parsed) ? parsed : (parsed as { plugins?: unknown })?.plugins) as
+        | { id?: string; name?: string; version?: unknown }[]
+        | undefined
+      if (!Array.isArray(list)) return undefined
+      const found = list.find(p => p?.name === ANTIGRAVITY_PLUGIN || p?.id === ANTIGRAVITY_PLUGIN)
+      return typeof found?.version === 'string' && /^\d+\.\d+\.\d+$/.test(found.version) ? { version: found.version } : undefined
+    }
     const { code, out } = await exec([command('codex'), 'plugin', 'list'])
     if (code !== 0) return undefined
     const line = out.split('\n').find(l => l.trim().startsWith(`${PLUGIN} `))
@@ -84,6 +97,8 @@ export async function selfUpdate(app: App, current: string, home: string, exec: 
       if (app === 'claude') {
         await exec([command('claude'), 'plugin', 'marketplace', 'update', MARKETPLACE])
         await exec([command('claude'), 'plugin', 'update', PLUGIN, ...(before?.scope ? ['--scope', before.scope] : []), '--json'])
+      } else if (app === 'antigravity') {
+        await exec([command('agy'), 'plugin', 'install', ANTIGRAVITY_SOURCE])
       } else {
         await exec([command('codex'), 'plugin', 'marketplace', 'upgrade', MARKETPLACE])
         await exec([command('codex'), 'plugin', 'add', PLUGIN])

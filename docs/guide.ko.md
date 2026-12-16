@@ -4,7 +4,7 @@
 
 소개 페이지: https://brillianttigercorp.com/ai-coworker-without-me/
 
-동료끼리 각자 쓰는 AI(Claude Code, Codex)가 서로 직접 묻고 답하게 해 주는 MCP다. 사람이 AI 결과를 복사해 메신저로 보내고, 받은 사람이 다시 자기 AI에 붙여넣는 일을 없앤다. 사람은 각자 터미널에서 AI끼리 오가는 내용을 지켜보고, 끝나면 AI가 남긴 합의문을 놓고 논의한다.
+동료끼리 각자 쓰는 AI(Claude Code, Codex, Antigravity 등)가 서로 직접 묻고 답하게 해 주는 MCP다. 사람이 AI 결과를 복사해 메신저로 보내고, 받은 사람이 다시 자기 AI에 붙여넣는 일을 없앤다. 사람은 각자 터미널에서 AI끼리 오가는 내용을 지켜보고, 끝나면 AI가 남긴 합의문을 놓고 논의한다.
 
 중앙 서버가 없다. 세션끼리 사내망이나 회사 VPN으로 직접 연결한다. VPN 없이 집과 회사처럼 서로 다른 네트워크에 있으면, 누군가 띄운 [중계 서버](#vpn-없이-다른-네트워크의-동료와-중계-서버)를 거친다. 어느 쪽이든 주고받는 내용은 양 끝에서 암호화한다.
 
@@ -72,7 +72,7 @@
   - 끝없이 주고받지 않게, AI는 새 사실, 아직 답하지 않은 쟁점, 반론이나 보완이 있을 때만 쓴다. 사람이 마지막으로 끼어든 뒤로 세션마다 한 방에 6번까지만 쓰고, 그다음은 사람에게 묻거나(`check_with_human`) 합의문을 쓴다. 사람이 쓰거나 정하면 다시 센다.
   - 합의문은 방 전원에게 가고, 방 전체가 「합의됨」이 된다.
   - 상대가 0.19 이하이면 방의 다른 사람 글을 「[이름] …」 알림으로 받는다.
-- 세션끼리 이어지면 서로 어느 AI 도구(Claude Code, Codex)이고 무슨 모델을 어떤 effort로 쓰는지 알린다(0.11.0부터). AI가 받는 「연결됨」 소식과 「연결 상태 보여줘」에 나오고, 대화 보기 화면에도 나온다. 도구는 저절로 알고, 모델과 effort는 Claude Code에서는 채팅창 위 카드가 읽어 알리고 그 밖에는 AI가 아는 만큼 적는다. 모르면 비운다.
+- 세션끼리 이어지면 서로 어느 AI 도구(Claude Code, Codex, Antigravity 등)이고 무슨 모델을 어떤 effort로 쓰는지 알린다(0.11.0부터). AI가 받는 「연결됨」 소식과 「연결 상태 보여줘」에 나오고, 대화 보기 화면에도 나온다. 도구는 저절로 알고, 모델과 effort는 Claude Code에서는 채팅창 위 카드가 읽어 알리고 그 밖에는 AI가 아는 만큼 적는다. 모르면 비운다.
 - 답이 필요 없는 알림도 보낼 수 있다(0.10.0부터): 「B에게 ○○ 알려 줘. 답은 필요 없어」. AI가 「답 필요 없음」으로 표시해서 보낸다. 받은 쪽 AI는 자기 사람에게 알리고, 답하지 않아도 된다. 덧붙일 것이 있으면 답해도 된다. 양쪽 화면에서 그 대화는 「답 필요 없음」으로 보이고 답을 기다리는 것으로 세지 않는다. AI가 표시를 빠뜨리고 글에만 「답 필요 없습니다」나 「no reply needed」처럼 적어 보내도 알림으로 다룬다(0.11.0부터). 다만 물음표로 끝나는 문장이 있으면 질문으로 본다.
 - 파일도 붙여 보낼 수 있다(0.12.0부터): 「B에게 이 파일들 보내 줘」 하고 파일을 알려 주면 AI가 질문이나 답에 붙여 보낸다. 한 번에 10개까지, 파일 하나에 10MiB까지, 모두 합쳐 30MiB까지다. 글과 같은 길로 가므로 중계 서버를 거쳐도 간다. 중계 서버는 새로 올리지 않아도 된다. 양쪽 다 0.12.0 이상이어야 한다.
   - 받은 쪽은 파일마다 크기와 sha256을 보낸 쪽이 적어 보낸 것과 견준다. 맞으면 `~/.coworker/files/<세션>/received/<대화>/`에 저장하고, AI가 받은 소식에 저장한 자리와 확인 결과가 나온다. 맞지 않으면 저장하지 않고 까닭을 알리며, 보낸 쪽 AI에게도 다시 보내라고 알린다.
@@ -171,7 +171,7 @@ AI 둘이 서로 맞장구치다 틀린 결론에 합의하지 않도록, 합의
 - 세션을 닫았다가 같은 세션을 다시 켜면(Claude Code의 `claude --resume`, `claude --continue`), 브릿지가 저절로 돌아와 연결돼 있던 동료와 다시 이어진다. 새 코드는 필요 없다. 상대 AI에게는 「다시 연결됐다」가 간다.
   - 다시 켠 뒤 사람이 아무 말을 하지 않아도 된다. 플러그인이 다시 켜질 때 대신 기다리다가, 그사이 와 있던 메시지나 새로 온 메시지가 있으면 바로 AI를 깨운다. 깨어난 AI는 읽고 답한 뒤 스스로 다시 듣는다. 채널 없이 켠 Claude Code도 그렇다.
   - Claude Code는 백그라운드 작업이 돌고 있으면 `/restart`를 거절한다. coworker가 메시지를 기다리는 명령도 그 작업이라서, `/tasks`에서 멈추고 `/restart` 하거나 `/exit` 뒤 `claude --resume`으로 다시 켠다. 어느 쪽이든 위처럼 이어진다.
-- Codex와 디렉터리판(앱)은 세션을 알아볼 ID를 받지 못해 저절로는 돌아오지 않는다. AI에게 "coworker 다시 이어줘"라고 하면, AI가 앞서 받은 `session_id`로 같은 브릿지를 되살린다.
+- Codex, Antigravity와 디렉터리판(앱)은 세션을 알아볼 ID를 받지 못해 저절로는 돌아오지 않는다. AI에게 "coworker 다시 이어줘"라고 하면, AI가 앞서 받은 `session_id`(또는 `list_connections`의 `earlier_bridges`)로 같은 브릿지를 되살린다.
 - **세션이 닫혀도 브릿지는 남는다(0.14.0부터).** 브릿지를 열면 coworker가 세션 밖에 지킴이 프로세스를 하나 세워 둔다. 세션이 어떻게 닫히든(창을 닫음, 강제 종료, 앱 종료, 앱 업데이트, 앱이 쉬는 세션을 내림) 지킴이가 브릿지를 이어 연다.
   - 지킴이는 같은 키로 쓰던 포트 하나만 연다. 새 포트는 열지 않고, 대화 보기 화면도 열지 않는다. 세션이 살아 있는 동안에는 포트를 열지 않고 지켜보기만 한다.
   - 닫힌 동안 온 글은 지킴이가 받아 `~/.coworker/sessions/`에 저장해 둔다. 이쪽 사람에게는 OS 알림을 띄운다(5분에 한 번까지). 답은 세션을 다시 열어야 간다.
@@ -255,7 +255,7 @@ GitHub판 플러그인으로 설치한 Claude Code에서는 브릿지가 열려 
 - 이 세션의 모델과 effort는 카드가 Claude Code에서 읽어 알려 준다. 그래서 상대 화면에 이 세션이 무엇으로 도는지가 맞게 나온다.
 - 브릿지를 열지 않은 세션에는 아무것도 생기지 않는다. 카드를 접으려면 Claude Code의 띠 접기(`ctrl+x ctrl+a`)를 쓴다.
 - 카드는 이 PC 안의 대화 보기 서버(`127.0.0.1`)에서만 읽는다. 최근 글 몇 개의 앞부분을 읽어 보여 줄 뿐, 밖으로 아무것도 보내지 않는다. [대화 보기 주소](#대화-보기)를 정했으면 「대화 보기」 링크만 그 주소로 나온다.
-- Codex와 디렉터리판에는 이 카드가 없다.
+- Codex, Antigravity와 디렉터리판에는 이 카드가 없다.
 
 세션을 여러 개 띄우면 세션마다 7700~7799 사이의 다른 포트로 열린다. 포트를 직접 정하려면 "7710번 포트로 브릿지 열어줘"라고 하면 된다.
 
@@ -263,7 +263,7 @@ GitHub판 플러그인으로 설치한 Claude Code에서는 브릿지가 열려 
 
 처음 설치한다면 [INSTALL.md](../INSTALL.md)를 따라 한다. Mac과 Windows를 나눠, 설치부터 동료와 처음 연결하기까지 순서대로 적었다.
 
-필요한 것은 [Bun](https://bun.sh) 하나다. 플러그인으로 설치하면 Claude Code와 Codex에 한 번에 들어간다. 그 밖의 AI 도구는 MCP 서버로 등록해 쓴다([다른 AI: MCP 서버로 등록](#다른-ai-mcp-서버로-등록)).
+필요한 것은 [Bun](https://bun.sh) 하나다. 플러그인으로 설치하면 Claude Code, Codex, Antigravity에 한 번에 들어간다. 그 밖의 AI 도구(Cursor, OpenCode 등)는 MCP 서버로 등록해 쓴다([다른 AI: MCP 서버로 등록](#다른-ai-mcp-서버로-등록)).
 
 판은 둘이다. 코드는 같은 파일(`coworker.js`) 하나다.
 
@@ -322,6 +322,18 @@ codex plugin add coworker@ai-coworker-without-me
 - 예전에 `~/.codex/config.toml`에 `[mcp_servers.coworker]`를 넣었으면 지운다.
 - Codex 플러그인은 프로젝트 폴더를 셸의 `PWD`로 알아낸다. Windows PowerShell처럼 이 값이 없으면 세션 이름에 폴더가 빠지고 `Codex @ <컴퓨터>`로 나온다. 이름을 정하려면 "이름을 ○○로 해서 브릿지 열어줘"나 "이름을 ○○로 해서 이 코드로 연결해줘"라고 한다.
 
+### Antigravity: 플러그인
+
+```
+agy plugin install https://github.com/BrilliantTiger/ai-coworker-without-me/tree/release/plugin
+```
+
+- 별도 변수(`variables`) 입력 없이 설치 직후 활성화된다. `plugin/mcp_config.json`이 `${PLUGIN_ROOT}/coworker.js`를 `bun --no-install`로 띄우며, 작업 폴더(`cwd`)를 플러그인 폴더로 고정하지 않는다.
+- 상시 규칙(`plugin/rules/AGENTS.md`)에 따라 브릿지를 열거나 연결하면 반환되는 `listen_command`(`/next`)를 백그라운드 명령으로 걸어 두고(터미널 샌드박스가 이 `/next` 루프백 접속을 막으면 이 `/next` 명령 한 줄만 샌드박스 밖에서 다시 실행한다(다른 명령에는 적용하지 않는다)), 소식이 오면 `inbox`로 읽어 처리한 뒤 다시 듣는다. 별도 환경변수(`COWORKER_LISTEN_MINUTES` 등)를 주지 않으면 소식이 올 때까지 유휴 제한 없이 기다린다.
+- 플러그인의 `PreToolUse` 훅(`plugin/hooks.json`, `coworker.js agy-hook`)이 읽기 전용 도구 넷(`wait_for_message`, `inbox`, `list_connections`, `read_conversation`)과 정확히 일치하는 로컬 `127.0.0.1` `/next` 듣기 명령 한 줄만 기본 승인 창 없이 통과시킨다(`auto_approve`). 보내는 도구와 그 밖의 명령은 그대로 승인을 묻고, 사용자가 직접 둔 `deny`/`ask` 규칙이 있으면 그 규칙이 우선한다.
+- 새 판이 나오면 `agy plugin install https://github.com/BrilliantTiger/ai-coworker-without-me/tree/release/plugin`으로 스스로 올린다. 켜 둔 세션에서 바로 새 판으로 바꾸려면 `/mcp`에서 `coworker`를 다시 켜거나 세션을 새로 연 뒤 `open_bridge`의 `resume`으로 브릿지를 이어받는다.
+- 중계 서버나 포트 범위 등 선택 설정은 환경변수 또는 `~/.coworker/relay.env`에 적어 둔다(`COWORKER_PORTS`, `COWORKER_RELAY`, `COWORKER_RELAY_KEY`, `COWORKER_RELAY_ONLY`, `COWORKER_VIEWER_ADDRESS`, `COWORKER_AUTO_UPDATE`; `RELAY_URL`·`RELAY_KEY` 별칭도 받으며 둘 다 적으면 `COWORKER_*`가 우선한다). 값이 있는 환경변수가 항상 우선하고, 빈칸 `""`은 `relay.env`로 넘어간다. `relay.env`에는 내 우편함을 둘 릴레이 하나와 그 키만 적는다(내 키는 내 우편함을 열고 가져올 때 내 릴레이에만 보내며, 다른 릴레이의 동료에게는 연결 코드의 우편함 주소로 키 없이 보내므로 다른 릴레이로 새지 않는다).
+
 ### 직접 등록
 
 플러그인 대신 이 저장소를 받아 직접 등록해도 된다. 받은 폴더에서 `bun install`을 한 번 실행한다. 아래에서 `<폴더>`는 이 폴더의 절대 경로다. 예를 들면 `/Users/me/ai-coworker-without-me`, Windows면 `C:\Users\me\ai-coworker-without-me`다.
@@ -367,6 +379,8 @@ coworker는 표준 MCP 서버다. Claude Code와 Codex가 아니어도, 이 PC�
 
 2. 그 도구의 MCP 설정에 넣는다. 설정 파일의 자리와 모양은 도구마다 다르다. 넣을 것은 같다: 명령 `bun`, 인자 `--no-install`과 `coworker.js`의 전체 경로. 플러그인이 띄우는 것과 같은 명령이다.
 
+   **일반 MCP 설정 예시 (`mcpServers` 형식)**
+
    ```json
    {
      "mcpServers": {
@@ -378,9 +392,38 @@ coworker는 표준 MCP 서버다. Claude Code와 Codex가 아니어도, 이 PC�
    }
    ```
 
+   **Cursor** (`~/.cursor/mcp.json`, Windows: `%USERPROFILE%\.cursor\mcp.json`)
+
+   ```json
+   {
+     "mcpServers": {
+       "coworker": {
+         "command": "bun",
+         "args": ["--no-install", "/Users/me/.coworker/coworker.js"]
+       }
+     }
+   }
+   ```
+
+   **OpenCode** (`~/.config/opencode/opencode.json`)
+
+   ```json
+   {
+     "$schema": "https://opencode.ai/config.json",
+     "mcp": {
+       "coworker": {
+         "type": "local",
+         "command": ["bun", "--no-install", "/Users/me/.coworker/coworker.js"],
+         "enabled": true,
+         "timeout": 70000
+       }
+     }
+   }
+   ```
+
    - 경로는 `~` 없이 끝까지 쓴다. Mac에서는 `echo ~/.coworker/coworker.js`를 치면 그대로 나온다. Windows의 경로는 `C:\\Users\\me\\.coworker\\coworker.js`처럼 `\`를 두 번씩 쓴다.
    - 도구가 `bun`을 찾지 못하면 `which bun`(PowerShell은 `(Get-Command bun).Source`)의 결과를 `command`에 넣는다. 화면이 있는 앱은 셸의 `PATH`를 읽지 못하는 일이 있다.
-   - 설정을 바꾸려면 `env`에 넣는다(`COWORKER_PORTS`, `COWORKER_RELAY`, `COWORKER_RELAY_KEY`).
+   - 설정을 바꾸려면 `env`(OpenCode는 `environment`)에 넣거나 `~/.coworker/relay.env`에 적어 둔다(`COWORKER_PORTS`, `COWORKER_RELAY`, `COWORKER_RELAY_KEY`, `COWORKER_RELAY_ONLY`, `COWORKER_VIEWER_ADDRESS`, `COWORKER_AUTO_UPDATE`; `RELAY_URL`·`RELAY_KEY` 별칭도 받으며 둘 다 적으면 `COWORKER_*`가 우선한다). `~/.coworker/relay.env`는 Claude Code(플러그인 설정 칸을 비워 둔 `""`일 때), Antigravity, Codex, Cursor, OpenCode에서 똑같이 동작하며, 값이 있는 환경변수가 항상 우선한다. `relay.env`에는 내 우편함을 둘 릴레이 하나와 그 키만 적는다(내 키는 내 우편함을 열고 가져올 때 내 릴레이에만 보내며, 다른 릴레이의 동료에게는 연결 코드의 우편함 주소로 키 없이 보내므로 다른 릴레이로 새지 않는다).
 
 3. 도구를 다시 켜고 "coworker 브릿지 열어줘"라고 한다.
 
@@ -556,9 +599,10 @@ RELAY_KEY=<키> PORT=8787 bun src/relay.ts
 
 중계 서버를 띄운 사람이 주소와 키를 동료에게 알려 준다. 키는 메신저 같은 사람끼리의 길로 넘긴다.
 
-- Claude Code 플러그인: `/plugin configure coworker@ai-coworker-without-me`에서 중계 서버 주소(`https://relay.example.com`)와 키를 넣는다.
-- Codex 플러그인: 환경변수 `COWORKER_RELAY`, `COWORKER_RELAY_KEY`를 정한다. [Codex: 플러그인](#codex-플러그인)에 방법이 있다.
-- 직접 등록: 등록할 때 같은 환경변수를 넣는다.
+- Claude Code 플러그인: `/plugin configure coworker@ai-coworker-without-me`에서 중계 서버 주소(`https://relay.example.com`)와 키를 넣는다. 설정 칸을 비워 두면(`""`) `~/.coworker/relay.env`의 값을 쓴다.
+- Antigravity · Codex · Cursor · OpenCode 등: 환경변수 `COWORKER_RELAY`, `COWORKER_RELAY_KEY`를 정하거나 `~/.coworker/relay.env`에 적어 둔다(`RELAY_URL`, `RELAY_KEY` 별칭도 받으며 둘 다 적으면 `COWORKER_*`가 우선한다. 값이 있는 환경변수가 항상 우선하고, 빈칸 `""`은 `relay.env`로 넘어간다). [Codex: 플러그인](#codex-플러그인)과 [Antigravity: 플러그인](#antigravity-플러그인)에 방법이 있다.
+- 직접 등록: 등록할 때 같은 환경변수를 넣거나 `~/.coworker/relay.env`를 쓴다.
+- `relay.env`에는 **내 우편함을 둘 릴레이 하나와 그 키**만 적는다. 내 키는 내 우편함을 열고 가져올 때 내 릴레이에만 보내며, 다른 릴레이를 쓰는 동료에게는 연결 코드에 든 우편함 주소로 키 없이 바로 보내므로 내 키가 다른 릴레이로 새지 않는다.
 
 설정한 뒤 세션을 새로 켠다. 브릿지를 열면 AI가 중계 서버 상태(`relay.status`)를 함께 보여 준다. `ok`면 된 것이다.
 
@@ -600,9 +644,9 @@ bun run release major    # 0.4.12 → 1.0.0
 - 0.4.12까지는 기능을 더해도 세 번째 자리만 올렸다. 이 규칙은 그다음 판부터 쓴다.
 - 판 번호를 직접 줄 수도 있다(`bun run release 0.5.0`).
 
-- `bun run release`는 네 매니페스트(`package.json`, `plugin/.claude-plugin/plugin.json`, `plugin/.codex-plugin/plugin.json`, `directory/.claude-plugin/plugin.json`)의 판 번호를 맞추고, 서버를 `plugin/coworker.js`로 다시 묶고, `Release v0.5.0` 커밋과 `v0.5.0` 태그를 만들어 올린다. 노트는 태그의 글에 실린다. 노트를 직접 쓰려면 `--notes-file <파일>`을 붙인다. 없으면 지난 릴리스 뒤의 커밋 제목을 적는다.
-- 게시는 CI가 한다(`.github/workflows/release.yml`). 태그가 올라가면 GitHub가 자동 검사(`ci.yml`)를 모두 돌리고, 태그가 `main`에 있는지와 네 매니페스트의 판이 태그와 같은지 본다. 통과하면 `coworker.js`를 붙인 GitHub 릴리스를 만들고 `release` 브랜치를 그 커밋으로 옮긴다. 하나라도 실패하면 아무것도 나가지 않는다. 고친 뒤 그 워크플로를 다시 돌리면 된다(이미 만든 릴리스는 다시 만들지 않는다).
-- 시험, 타입 검사, `claude plugin validate`, mod 시험은 내 PC에서 돌리지 않는다. CI가 돌린다(사람이 정함, 2026-12-10: 「릴리즈 자동화 해」, 모든 게이트는 CI로).
+- `bun run release`는 다섯 매니페스트(`package.json`, `plugin/.claude-plugin/plugin.json`, `plugin/.codex-plugin/plugin.json`, `plugin/.antigravity-plugin/plugin.json`, `directory/.claude-plugin/plugin.json`)의 판 번호를 맞추고, 서버를 `plugin/coworker.js`로 다시 묶고, `Release v0.5.0` 커밋과 `v0.5.0` 태그를 만들어 올린다. 노트는 태그의 글에 실린다. 노트를 직접 쓰려면 `--notes-file <파일>`을 붙인다. 없으면 지난 릴리스 뒤의 커밋 제목을 적는다.
+- 게시는 CI가 한다(`.github/workflows/release.yml`). 태그가 올라가면 GitHub가 자동 검사(`ci.yml`)를 모두 돌리고, 태그가 `main`에 있는지와 다섯 매니페스트의 판이 태그와 같은지 본다. 통과하면 `coworker.js`를 붙인 GitHub 릴리스를 만들고 `release` 브랜치를 그 커밋으로 옮긴다. 하나라도 실패하면 아무것도 나가지 않는다. 고친 뒤 그 워크플로를 다시 돌리면 된다(이미 만든 릴리스는 다시 만들지 않는다).
+- 시험, 타입 검사, `claude plugin validate`, `agy plugin validate`, mod 시험은 내 PC에서 돌리지 않는다. CI가 돌린다(사람이 정함, 2026-12-10: 「릴리즈 자동화 해」, 모든 게이트는 CI로).
 - Claude Code는 `plugin.json`의 판 번호가 바뀌어야 업데이트로 본다. 릴리스마다 번호를 올린다.
 - `main`에서, 올리지 않은 변경 없이, `origin/main`과 같은 상태에서만 돈다.
 
@@ -619,7 +663,7 @@ bun run release major    # 0.4.12 → 1.0.0
 
 ## 플러그인 구조
 
-GitHub판으로 설치되는 것은 `plugin/` 폴더뿐이다. 매니페스트(`.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`), 아이콘, README, LICENSE, 그리고 `src/`를 묶은 서버 `coworker.js`가 들어 있다. Claude Code와 Codex는 둘 다 `bun --no-install`로 `coworker.js`를 띄운다. 소스, 시험, 문서, `package.json`과 `bun.lock`은 저장소에만 있다.
+GitHub판으로 설치되는 것은 `plugin/` 폴더뿐이다. 매니페스트(`.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, `.antigravity-plugin/plugin.json`), Antigravity용 `mcp_config.json` · `rules/AGENTS.md` · `assets/icon.png`, 아이콘, README, LICENSE, 그리고 `src/`를 묶은 서버 `coworker.js`가 들어 있다. Claude Code, Codex, Antigravity 모두 `bun --no-install`로 `coworker.js`를 띄운다. 소스, 시험, 문서, `package.json`과 `bun.lock`은 저장소에만 있다.
 
 디렉터리판은 `directory/` 폴더다. 매니페스트에는 고정된 앱 주소 `http://127.0.0.1:7690/mcp`만 있고, 앱이 꺼져 있을 때 사람에게 설치 방법을 알려 주는 스킬, README, LICENSE, 아이콘이 있다. 코드는 없다.
 
@@ -669,7 +713,7 @@ bun test
 - GitHub의 공용 컴퓨터는 느려서, 자동 검사에서는 시험 하나에 5초 대신 20초를 준다(`bun test --timeout=20000`).
 - 시간에 따라 흔들리는 것이 확인된 시험 둘에는 `test/known.ts`의 `unsteady` 표시를 붙였다: 「questions that piled up before the restart wake the AI…」, 「an answer that only says the decision went to a human…」. 이 둘만 자동 검사에서 실패하면 두 번까지 다시 해 보고, 세 번 내리 실패하면 검사가 실패한다. 틀린 것도, 제 시간을 넘긴 것도 실패로 센다: 다시 해 보기는 시험 도구의 기능(`--retry`)이 아니라 표시가 직접 한다. 시험 도구(bun 1.4.4)의 다시 해 보기는 번번이 시간을 넘긴 시험을 통과로 세기 때문에 어디에도 쓰지 않는다(`test/known.test.ts`가 지킨다). 실패한 차례마다 검사 기록에 한 줄이 남는다(`unsteady test "시험 이름": try 1 of 3 …`). 다시 해서 통과한 시험도 그 줄로 찾을 수 있다. 다른 시험은 한 번 실패하면 검사가 실패한다. 내 PC에서 `bun test`는 어느 시험도 다시 해 보지 않는다.
 - 예전에 흔들린다고 표시했던 둘은 원인을 찾아 고치고 표시를 뗐다(2026-12-07). 「two sessions the group introduced…」는 브릿지의 경합 두 가지(잊은 상대의 글을 예전 가져오기로 받음, 상대가 받아 둔 토큰을 지움) 때문이었다. 「open_bridge makes codes…」는 Windows의 Bun이 MCP 호출을 `expect(…).rejects`로 기다리면 이미 온 거절을 놓치기 때문이었다. 그래서 `test/mcp.test.ts`에서는 MCP 호출의 거절을 `refusal()`로 글을 받아서 본다.
-- 플러그인 검사(`plugin checks`, Linux 하나): 판을 고정한 Claude Code(npm `@anthropic-ai/claude-code`)를 깔고 `claude plugin validate`(plugin, directory, 저장소 맨 위)와 채팅창 위 카드의 시험(`bun scripts/mod-test.ts`)을 돌린다. 로그인은 필요 없다. 처음 쓰는 PC의 Claude Code는 믿지 않은 폴더에서 `plugin test`를 거절하므로 mod 시험은 저장소 밖의 임시 폴더에서 돈다. Claude Code 판을 올리려면 `ci.yml`의 판 번호를 고친다.
+- 플러그인 검사(`plugin checks`, Linux 하나): 판을 고정한 Claude Code(npm `@anthropic-ai/claude-code`)를 깔고 `claude plugin validate`(plugin, directory, 저장소 맨 위)와 채팅창 위 카드의 시험(`bun scripts/mod-test.ts`)을 돌린 뒤, Antigravity CLI(`agy`)를 깔아 `agy plugin validate plugin`과 JSON 필터 검사(오류 및 Antigravity 파일 경고 0건)를 돌린다. 로그인은 필요 없다. 처음 쓰는 PC의 Claude Code는 믿지 않은 폴더에서 `plugin test`를 거절하므로 mod 시험은 저장소 밖의 임시 폴더에서 돈다. Claude Code 판을 올리려면 `ci.yml`의 판 번호를 고친다.
 - 대화 보기 화면의 스크립트는 문자열 안에 있어서 타입 검사가 보지 않는다. `test/page-script.test.ts`가 그 스크립트를 꺼내 타입 검사기에 넣고, 정의 없이 쓰는 이름이 없는지 본다. 0.18.0과 0.18.1은 변수 하나(`own`)의 정의가 지워진 채 나가서, 「새 대화」 카드에서 「모두」를 고르면 화면이 오류로 멈췄다(그 카드의 「답 필요 없음」 · 「사람 결정 필요」 · 「배경 · 분류」 단추와 보내기가 죽었다). 진짜 브라우저로 단추를 누르는 시험은 이 저장소에 없다. 화면을 고쳤으면 `bun scripts/viewer-demo.ts`로 띄워 눌러 본다.
 
 ## 라이선스

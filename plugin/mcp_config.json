@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "coworker": {
+      "command": "bun",
+      "args": ["--no-install", "${PLUGIN_ROOT}/coworker.js"]
+    }
+  }
+}

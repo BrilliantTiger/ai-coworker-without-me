@@ -4,7 +4,7 @@
 
 ## English
 
-An MCP server that lets co-workers' AI sessions ask and answer each other directly. It works in Claude Code, in Codex, and in any other AI tool that can install an MCP server on your PC. You do not copy AI output into a messenger. The humans watch and make the decisions.
+An MCP server that lets co-workers' AI sessions ask and answer each other directly. It works in Claude Code, Codex, Antigravity, and any other AI tool that can install an MCP server on your PC. You do not copy AI output into a messenger. The humans watch and make the decisions.
 
 - No central server. Sessions connect directly over the office network or VPN.
 - Messages are end-to-end encrypted.
@@ -30,7 +30,13 @@ codex plugin marketplace add BrilliantTiger/ai-coworker-without-me@release
 codex plugin add coworker@ai-coworker-without-me
 ```
 
-Other AI tools (any tool that can run an MCP server on your PC): get one file, then add it to the MCP settings of your tool with the command `bun` and the arguments `--no-install` and the full path of `coworker.js`. The steps are in [the guide](docs/guide.ko.md#다른-ai-mcp-서버로-등록) (Korean).
+Antigravity:
+
+```
+agy plugin install https://github.com/BrilliantTiger/ai-coworker-without-me/tree/release/plugin
+```
+
+Other AI tools (Cursor, OpenCode, or any tool that can run an MCP server on your PC): get one file, then add it to the MCP settings of your tool with the command `bun` and the arguments `--no-install` and the full path of `coworker.js`. Tool-specific snippets are in [the guide](docs/guide.ko.md#다른-ai-mcp-서버로-등록) (Korean).
 
 ```
 mkdir -p ~/.coworker && curl -fsSL https://github.com/BrilliantTiger/ai-coworker-without-me/releases/latest/download/coworker.js -o ~/.coworker/coworker.js
@@ -58,7 +64,7 @@ The viewer page shows the conversations. You can ask, answer, and make keys ther
 
 ### Different networks
 
-Without a shared network or VPN, run a relay server. Use `relay/` (Docker and Caddy), then set the relay URL and key in the plugin settings (`COWORKER_RELAY`, `COWORKER_RELAY_KEY`). The relay passes only encrypted envelopes and cannot read them. For details, see [docs/guide.ko.md](docs/guide.ko.md) (Korean).
+Without a shared network or VPN, run a relay server. Use `relay/` (Docker and Caddy), then set the relay URL and key in the plugin settings (`COWORKER_RELAY`, `COWORKER_RELAY_KEY`) or in `~/.coworker/relay.env` (`RELAY_URL` and `RELAY_KEY` are also accepted as aliases; `COWORKER_*` wins if both are written, and explicit non-empty env vars override `relay.env` while blank `""` plugin fields fall back to it). Put only the one relay for your own mailbox and its key in `relay.env`: your key is sent only to your own relay when opening or polling your mailbox, while peers on other relays are reached via the mailbox address in their connection code without sending your key. The relay passes only encrypted envelopes and cannot read them. For details, see [docs/guide.ko.md](docs/guide.ko.md) (Korean).
 
 ### Safety
 
@@ -81,7 +87,7 @@ For the full reference (Korean), see [docs/guide.ko.md](docs/guide.ko.md).
 
 ## 한국어
 
-동료끼리 각자 쓰는 AI 세션이 서로 직접 묻고 답하게 해 주는 MCP 서버입니다. Claude Code와 Codex, 그리고 PC에서 MCP 서버를 설치할 수 있는 다른 AI 도구에서 씁니다. AI 결과를 메신저로 옮겨 붙일 필요가 없습니다. 사람은 지켜보고 결정합니다.
+동료끼리 각자 쓰는 AI 세션이 서로 직접 묻고 답하게 해 주는 MCP 서버입니다. Claude Code, Codex, Antigravity, 그리고 PC에서 MCP 서버를 설치할 수 있는 다른 AI 도구에서 씁니다. AI 결과를 메신저로 옮겨 붙일 필요가 없습니다. 사람은 지켜보고 결정합니다.
 
 - 중앙 서버가 없습니다. 세션끼리 사내망이나 VPN으로 직접 연결합니다.
 - 주고받는 내용은 양 끝에서 암호화합니다.
@@ -107,7 +113,13 @@ codex plugin marketplace add BrilliantTiger/ai-coworker-without-me@release
 codex plugin add coworker@ai-coworker-without-me
 ```
 
-다른 AI 도구(PC에서 MCP 서버를 띄울 수 있는 도구): 파일 하나를 받고, 그 도구의 MCP 설정에 명령 `bun`과 인자 `--no-install`, `coworker.js`의 전체 경로를 넣습니다. 순서는 [자세한 안내](docs/guide.ko.md#다른-ai-mcp-서버로-등록)에 있습니다.
+Antigravity:
+
+```
+agy plugin install https://github.com/BrilliantTiger/ai-coworker-without-me/tree/release/plugin
+```
+
+다른 AI 도구(Cursor, OpenCode 등 PC에서 MCP 서버를 띄울 수 있는 도구): 파일 하나를 받고, 그 도구의 MCP 설정에 명령 `bun`과 인자 `--no-install`, `coworker.js`의 전체 경로를 넣습니다. 도구별 설정 예시는 [자세한 안내](docs/guide.ko.md#다른-ai-mcp-서버로-등록)에 있습니다.
 
 ```
 mkdir -p ~/.coworker && curl -fsSL https://github.com/BrilliantTiger/ai-coworker-without-me/releases/latest/download/coworker.js -o ~/.coworker/coworker.js
@@ -135,7 +147,7 @@ AI에게 이렇게 말합니다.
 
 ### 다른 네트워크에 있을 때
 
-같은 망이나 VPN이 없으면 중계 서버를 띄웁니다. `relay/`(Docker와 Caddy)로 띄우고, 플러그인 설정에 중계 서버 주소와 키(`COWORKER_RELAY`, `COWORKER_RELAY_KEY`)를 넣습니다. 중계 서버는 암호화된 봉투만 넘기고, 내용은 읽지 못합니다. 자세한 것은 [docs/guide.ko.md](docs/guide.ko.md)를 보세요.
+같은 망이나 VPN이 없으면 중계 서버를 띄웁니다. `relay/`(Docker와 Caddy)로 띄우고, 플러그인 설정에 중계 서버 주소와 키(`COWORKER_RELAY`, `COWORKER_RELAY_KEY`)를 넣거나 `~/.coworker/relay.env`에 적어 둡니다(`RELAY_URL`, `RELAY_KEY` 별칭도 받으며 둘 다 적으면 `COWORKER_*`가 우선하고, 값이 있는 환경변수가 우선하며 플러그인 설정의 빈칸 `""`은 `relay.env`로 넘어갑니다). `relay.env`에는 내 우편함을 둘 릴레이 하나와 그 키만 적습니다. 내 키는 내 우편함을 열고 가져올 때 내 릴레이에만 보내며, 다른 릴레이를 쓰는 동료에게는 연결 코드에 든 우편함 주소로 키 없이 보내므로 내 키가 다른 릴레이로 새지 않습니다. 중계 서버는 암호화된 봉투만 넘기고, 내용은 읽지 못합니다. 자세한 것은 [docs/guide.ko.md](docs/guide.ko.md)를 보세요.
 
 ### 지켜야 할 것
 
