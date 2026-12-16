@@ -319,7 +319,7 @@ agy plugin install https://github.com/BrilliantTiger/ai-coworker-without-me/tree
 - 별도 변수(`variables`) 입력 없이 설치 직후 활성화된다. `plugin/mcp_config.json`이 `${PLUGIN_ROOT}/coworker.js`를 `bun --no-install`로 띄우며, 작업 폴더(`cwd`)를 플러그인 폴더로 고정하지 않는다.
 - 상시 규칙(`plugin/rules/AGENTS.md`)에 따라 브릿지를 열거나 연결하면 반환되는 `listen_command`(`/next`)를 백그라운드 명령으로 걸어 두고, 소식이 오면 `inbox`로 읽어 처리한 뒤 다시 듣는다.
 - 새 판이 나오면 `agy plugin install https://github.com/BrilliantTiger/ai-coworker-without-me/tree/release/plugin`으로 스스로 올린다. 켜 둔 세션에서 바로 새 판으로 바꾸려면 `/mcp`에서 `coworker`를 다시 켜거나 세션을 새로 연 뒤 `open_bridge`의 `resume`으로 브릿지를 이어받는다.
-- 중계 서버나 포트 범위 등 선택 설정은 환경변수 또는 `~/.coworker/relay.env`에 적어 둔다(`COWORKER_PORTS`, `COWORKER_RELAY`, `COWORKER_RELAY_KEY`, `COWORKER_RELAY_ONLY`, `COWORKER_VIEWER_ADDRESS`, `COWORKER_AUTO_UPDATE`). 명시된 환경변수가 있으면 환경변수가 항상 우선한다.
+- 중계 서버나 포트 범위 등 선택 설정은 환경변수 또는 `~/.coworker/relay.env`에 적어 둔다(`COWORKER_PORTS`, `COWORKER_RELAY`, `COWORKER_RELAY_KEY`, `COWORKER_RELAY_ONLY`, `COWORKER_VIEWER_ADDRESS`, `COWORKER_AUTO_UPDATE`; `RELAY_URL`·`RELAY_KEY` 별칭도 받으며 둘 다 적으면 `COWORKER_*`가 우선한다). 값이 있는 환경변수가 항상 우선하고, 빈칸 `""`은 `relay.env`로 넘어간다. `relay.env`에는 내 우편함을 둘 릴레이 하나와 그 키만 적는다(내 키는 내 우편함을 열고 가져올 때 내 릴레이에만 보내며, 다른 릴레이의 동료에게는 연결 코드의 우편함 주소로 키 없이 보내므로 다른 릴레이로 새지 않는다).
 
 ### 직접 등록
 
@@ -410,7 +410,7 @@ coworker는 표준 MCP 서버다. Claude Code와 Codex가 아니어도, 이 PC�
 
    - 경로는 `~` 없이 끝까지 쓴다. Mac에서는 `echo ~/.coworker/coworker.js`를 치면 그대로 나온다. Windows의 경로는 `C:\\Users\\me\\.coworker\\coworker.js`처럼 `\`를 두 번씩 쓴다.
    - 도구가 `bun`을 찾지 못하면 `which bun`(PowerShell은 `(Get-Command bun).Source`)의 결과를 `command`에 넣는다. 화면이 있는 앱은 셸의 `PATH`를 읽지 못하는 일이 있다.
-   - 설정을 바꾸려면 `env`(OpenCode는 `environment`)에 넣거나 `~/.coworker/relay.env`에 적어 둔다(`COWORKER_PORTS`, `COWORKER_RELAY`, `COWORKER_RELAY_KEY`, `COWORKER_RELAY_ONLY`, `COWORKER_VIEWER_ADDRESS`, `COWORKER_AUTO_UPDATE`). `~/.coworker/relay.env`는 Antigravity, Codex, Cursor, OpenCode에서 똑같이 동작하며, 명시된 환경변수가 있으면 환경변수가 항상 우선한다.
+   - 설정을 바꾸려면 `env`(OpenCode는 `environment`)에 넣거나 `~/.coworker/relay.env`에 적어 둔다(`COWORKER_PORTS`, `COWORKER_RELAY`, `COWORKER_RELAY_KEY`, `COWORKER_RELAY_ONLY`, `COWORKER_VIEWER_ADDRESS`, `COWORKER_AUTO_UPDATE`; `RELAY_URL`·`RELAY_KEY` 별칭도 받으며 둘 다 적으면 `COWORKER_*`가 우선한다). `~/.coworker/relay.env`는 Claude Code(플러그인 설정 칸을 비워 둔 `""`일 때), Antigravity, Codex, Cursor, OpenCode에서 똑같이 동작하며, 값이 있는 환경변수가 항상 우선한다. `relay.env`에는 내 우편함을 둘 릴레이 하나와 그 키만 적는다(내 키는 내 우편함을 열고 가져올 때 내 릴레이에만 보내며, 다른 릴레이의 동료에게는 연결 코드의 우편함 주소로 키 없이 보내므로 다른 릴레이로 새지 않는다).
 
 3. 도구를 다시 켜고 "coworker 브릿지 열어줘"라고 한다.
 
@@ -586,9 +586,10 @@ RELAY_KEY=<키> PORT=8787 bun src/relay.ts
 
 중계 서버를 띄운 사람이 주소와 키를 동료에게 알려 준다. 키는 메신저 같은 사람끼리의 길로 넘긴다.
 
-- Claude Code 플러그인: `/plugin configure coworker@ai-coworker-without-me`에서 중계 서버 주소(`https://relay.example.com`)와 키를 넣는다.
-- Antigravity · Codex · Cursor · OpenCode 등: 환경변수 `COWORKER_RELAY`, `COWORKER_RELAY_KEY`를 정하거나 `~/.coworker/relay.env`에 적어 둔다(명시된 환경변수가 있으면 환경변수가 우선한다). [Codex: 플러그인](#codex-플러그인)과 [Antigravity: 플러그인](#antigravity-플러그인)에 방법이 있다.
+- Claude Code 플러그인: `/plugin configure coworker@ai-coworker-without-me`에서 중계 서버 주소(`https://relay.example.com`)와 키를 넣는다. 설정 칸을 비워 두면(`""`) `~/.coworker/relay.env`의 값을 쓴다.
+- Antigravity · Codex · Cursor · OpenCode 등: 환경변수 `COWORKER_RELAY`, `COWORKER_RELAY_KEY`를 정하거나 `~/.coworker/relay.env`에 적어 둔다(`RELAY_URL`, `RELAY_KEY` 별칭도 받으며 둘 다 적으면 `COWORKER_*`가 우선한다. 값이 있는 환경변수가 항상 우선하고, 빈칸 `""`은 `relay.env`로 넘어간다). [Codex: 플러그인](#codex-플러그인)과 [Antigravity: 플러그인](#antigravity-플러그인)에 방법이 있다.
 - 직접 등록: 등록할 때 같은 환경변수를 넣거나 `~/.coworker/relay.env`를 쓴다.
+- `relay.env`에는 **내 우편함을 둘 릴레이 하나와 그 키**만 적는다. 내 키는 내 우편함을 열고 가져올 때 내 릴레이에만 보내며, 다른 릴레이를 쓰는 동료에게는 연결 코드에 든 우편함 주소로 키 없이 바로 보내므로 내 키가 다른 릴레이로 새지 않는다.
 
 설정한 뒤 세션을 새로 켠다. 브릿지를 열면 AI가 중계 서버 상태(`relay.status`)를 함께 보여 준다. `ok`면 된 것이다.
 

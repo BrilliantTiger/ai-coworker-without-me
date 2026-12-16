@@ -64,7 +64,7 @@ The viewer page shows the conversations. You can ask, answer, and make keys ther
 
 ### Different networks
 
-Without a shared network or VPN, run a relay server. Use `relay/` (Docker and Caddy), then set the relay URL and key in the plugin settings (`COWORKER_RELAY`, `COWORKER_RELAY_KEY`) or in `~/.coworker/relay.env`. The relay passes only encrypted envelopes and cannot read them. For details, see [docs/guide.ko.md](docs/guide.ko.md) (Korean).
+Without a shared network or VPN, run a relay server. Use `relay/` (Docker and Caddy), then set the relay URL and key in the plugin settings (`COWORKER_RELAY`, `COWORKER_RELAY_KEY`) or in `~/.coworker/relay.env` (`RELAY_URL` and `RELAY_KEY` are also accepted as aliases; `COWORKER_*` wins if both are written, and explicit non-empty env vars override `relay.env` while blank `""` plugin fields fall back to it). Put only the one relay for your own mailbox and its key in `relay.env`: your key is sent only to your own relay when opening or polling your mailbox, while peers on other relays are reached via the mailbox address in their connection code without sending your key. The relay passes only encrypted envelopes and cannot read them. For details, see [docs/guide.ko.md](docs/guide.ko.md) (Korean).
 
 ### Safety
 
@@ -147,7 +147,7 @@ AI에게 이렇게 말합니다.
 
 ### 다른 네트워크에 있을 때
 
-같은 망이나 VPN이 없으면 중계 서버를 띄웁니다. `relay/`(Docker와 Caddy)로 띄우고, 플러그인 설정에 중계 서버 주소와 키(`COWORKER_RELAY`, `COWORKER_RELAY_KEY`)를 넣거나 `~/.coworker/relay.env`에 적어 둡니다. 중계 서버는 암호화된 봉투만 넘기고, 내용은 읽지 못합니다. 자세한 것은 [docs/guide.ko.md](docs/guide.ko.md)를 보세요.
+같은 망이나 VPN이 없으면 중계 서버를 띄웁니다. `relay/`(Docker와 Caddy)로 띄우고, 플러그인 설정에 중계 서버 주소와 키(`COWORKER_RELAY`, `COWORKER_RELAY_KEY`)를 넣거나 `~/.coworker/relay.env`에 적어 둡니다(`RELAY_URL`, `RELAY_KEY` 별칭도 받으며 둘 다 적으면 `COWORKER_*`가 우선하고, 값이 있는 환경변수가 우선하며 플러그인 설정의 빈칸 `""`은 `relay.env`로 넘어갑니다). `relay.env`에는 내 우편함을 둘 릴레이 하나와 그 키만 적습니다. 내 키는 내 우편함을 열고 가져올 때 내 릴레이에만 보내며, 다른 릴레이를 쓰는 동료에게는 연결 코드에 든 우편함 주소로 키 없이 보내므로 내 키가 다른 릴레이로 새지 않습니다. 중계 서버는 암호화된 봉투만 넘기고, 내용은 읽지 못합니다. 자세한 것은 [docs/guide.ko.md](docs/guide.ko.md)를 보세요.
 
 ### 지켜야 할 것
 

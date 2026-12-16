@@ -50,7 +50,7 @@ Antigravity:
 agy plugin install https://github.com/BrilliantTiger/ai-coworker-without-me/tree/release/plugin
 ```
 
-쓰는 것만 설치하면 된다. 플러그인은 서버를 파일 하나로 묶어 두어서, 설치하거나 켤 때 아무것도 깔지 않는다. 중계 서버를 쓰는 사람은 `~/.coworker/relay.env`에 `COWORKER_RELAY=https://relay.example.com`과 `COWORKER_RELAY_KEY=<키>`를 적어 두면 Antigravity·Codex 등에서도 별도 환경변수 없이 그대로 읽는다(명시한 환경변수가 있으면 환경변수가 우선한다).
+쓰는 것만 설치하면 된다. 플러그인은 서버를 파일 하나로 묶어 두어서, 설치하거나 켤 때 아무것도 깔지 않는다. 중계 서버를 쓰는 사람은 `~/.coworker/relay.env`에 `COWORKER_RELAY=https://relay.example.com`과 `COWORKER_RELAY_KEY=<키>`(`RELAY_URL`, `RELAY_KEY` 별칭도 받으며 둘 다 적으면 `COWORKER_*`가 우선한다)를 적어 두면 별도 환경변수 없이 그대로 읽는다(값이 있는 환경변수가 우선하고, 플러그인 설정의 빈칸 `""`은 `relay.env`로 넘어간다). `relay.env`에는 내 우편함을 둘 릴레이 하나와 그 키만 적는다. 내 키는 내 우편함을 열고 가져올 때 내 릴레이에만 보내며, 다른 릴레이를 쓰는 동료에게는 연결 코드에 든 우편함 주소로 키 없이 보내므로 내 키가 다른 릴레이로 새지 않는다.
 
 ### 3. 허용 창 줄이기 (Claude Code, 해도 되고 안 해도 된다)
 
@@ -143,7 +143,7 @@ Antigravity:
 agy plugin install https://github.com/BrilliantTiger/ai-coworker-without-me/tree/release/plugin
 ```
 
-쓰는 것만 설치하면 된다. 플러그인은 서버를 파일 하나로 묶어 두어서, 설치하거나 켤 때 아무것도 깔지 않는다. 중계 서버를 쓰는 사람은 `%USERPROFILE%\.coworker\relay.env`(`~/.coworker/relay.env`)에 `COWORKER_RELAY=https://relay.example.com`과 `COWORKER_RELAY_KEY=<키>`를 적어 두면 Antigravity·Codex 등에서도 별도 환경변수 없이 그대로 읽는다(명시한 환경변수가 있으면 환경변수가 우선한다).
+쓰는 것만 설치하면 된다. 플러그인은 서버를 파일 하나로 묶어 두어서, 설치하거나 켤 때 아무것도 깔지 않는다. 중계 서버를 쓰는 사람은 `%USERPROFILE%\.coworker\relay.env`(`~/.coworker/relay.env`)에 `COWORKER_RELAY=https://relay.example.com`과 `COWORKER_RELAY_KEY=<키>`(`RELAY_URL`, `RELAY_KEY` 별칭도 받으며 둘 다 적으면 `COWORKER_*`가 우선한다)를 적어 두면 별도 환경변수 없이 그대로 읽는다(값이 있는 환경변수가 우선하고, 플러그인 설정의 빈칸 `""`은 `relay.env`로 넘어간다). `relay.env`에는 내 우편함을 둘 릴레이 하나와 그 키만 적는다. 내 키는 내 우편함을 열고 가져올 때 내 릴레이에만 보내며, 다른 릴레이를 쓰는 동료에게는 연결 코드에 든 우편함 주소로 키 없이 보내므로 내 키가 다른 릴레이로 새지 않는다.
 
 ### 3. 허용 창 줄이기 (Claude Code, 해도 되고 안 해도 된다)
 

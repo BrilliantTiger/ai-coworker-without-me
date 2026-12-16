@@ -4,7 +4,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { installedAsPlugin, isPluginDir, loadRelayEnv, projectFolder, projectFolderPath } from '../src/mcp'
+import { installedAsPlugin, isPluginDir, loadRelayEnv, projectFolder, projectFolderPath, RELAY_ENV_ALIASES, RELAY_ENV_KEYS } from '../src/mcp'
 import { startRelay } from '../src/relay'
 
 const clients: Client[] = []
@@ -124,6 +124,79 @@ test('loadRelayEnv applies allowlisted keys when unset, respects explicit env ov
   expect(env.OPENAI_API_KEY).toBeUndefined()
   expect(env.PATH).toBeUndefined()
   expect(env.COWORKER_HOME).toBeUndefined()
+
+  // Exported aliases and allowlist include RELAY_URL and RELAY_KEY.
+  expect(RELAY_ENV_ALIASES).toEqual({
+    RELAY_URL: 'COWORKER_RELAY',
+    RELAY_KEY: 'COWORKER_RELAY_KEY',
+  })
+  expect(RELAY_ENV_KEYS.has('RELAY_URL')).toBe(true)
+  expect(RELAY_ENV_KEYS.has('RELAY_KEY')).toBe(true)
+
+  // 1. Alias-only relay.env fills COWORKER_RELAY and COWORKER_RELAY_KEY when absent, empty, or whitespace,
+  //    without setting RELAY_URL or RELAY_KEY.
+  const aliasOnlyHome = makeTemp('coworker-relay-env-alias-only-')
+  writeFileSync(
+    join(aliasOnlyHome, 'relay.env'),
+    ['RELAY_URL="https://alias-relay.example.com"', "RELAY_KEY='alias-secret-key'"].join('\n'),
+  )
+  for (const candidate of [
+    {} as Record<string, string | undefined>,
+    { COWORKER_RELAY: '', COWORKER_RELAY_KEY: '' } as Record<string, string | undefined>,
+    { COWORKER_RELAY: '   ', COWORKER_RELAY_KEY: ' \t ' } as Record<string, string | undefined>,
+  ]) {
+    loadRelayEnv(aliasOnlyHome, candidate)
+    expect(candidate.COWORKER_RELAY).toBe('https://alias-relay.example.com')
+    expect(candidate.COWORKER_RELAY_KEY).toBe('alias-secret-key')
+    expect(candidate.RELAY_URL).toBeUndefined()
+    expect(candidate.RELAY_KEY).toBeUndefined()
+  }
+
+  // 2. When both COWORKER_* and RELAY_* appear in relay.env, COWORKER_* wins regardless of line order.
+  const aliasFirstHome = makeTemp('coworker-relay-env-alias-first-')
+  writeFileSync(
+    join(aliasFirstHome, 'relay.env'),
+    [
+      'RELAY_URL=https://alias-first.example.com',
+      'RELAY_KEY=alias-first-key',
+      'COWORKER_RELAY=https://canonical-wins.example.com',
+      'COWORKER_RELAY_KEY=canonical-wins-key',
+    ].join('\n'),
+  )
+  const aliasFirstEnv: Record<string, string | undefined> = {}
+  loadRelayEnv(aliasFirstHome, aliasFirstEnv)
+  expect(aliasFirstEnv.COWORKER_RELAY).toBe('https://canonical-wins.example.com')
+  expect(aliasFirstEnv.COWORKER_RELAY_KEY).toBe('canonical-wins-key')
+  expect(aliasFirstEnv.RELAY_URL).toBeUndefined()
+  expect(aliasFirstEnv.RELAY_KEY).toBeUndefined()
+
+  const canonicalFirstHome = makeTemp('coworker-relay-env-canonical-first-')
+  writeFileSync(
+    join(canonicalFirstHome, 'relay.env'),
+    [
+      'COWORKER_RELAY=https://canonical-first.example.com',
+      'COWORKER_RELAY_KEY=canonical-first-key',
+      'RELAY_URL=https://alias-second.example.com',
+      'RELAY_KEY=alias-second-key',
+    ].join('\n'),
+  )
+  const canonicalFirstEnv: Record<string, string | undefined> = {}
+  loadRelayEnv(canonicalFirstHome, canonicalFirstEnv)
+  expect(canonicalFirstEnv.COWORKER_RELAY).toBe('https://canonical-first.example.com')
+  expect(canonicalFirstEnv.COWORKER_RELAY_KEY).toBe('canonical-first-key')
+  expect(canonicalFirstEnv.RELAY_URL).toBeUndefined()
+  expect(canonicalFirstEnv.RELAY_KEY).toBeUndefined()
+
+  // 3. Explicit non-empty env still overrides RELAY_URL and RELAY_KEY in relay.env.
+  const explicitOverrideEnv: Record<string, string | undefined> = {
+    COWORKER_RELAY: 'https://explicit-override.example.com',
+    COWORKER_RELAY_KEY: 'explicit-override-key',
+  }
+  loadRelayEnv(aliasOnlyHome, explicitOverrideEnv)
+  expect(explicitOverrideEnv.COWORKER_RELAY).toBe('https://explicit-override.example.com')
+  expect(explicitOverrideEnv.COWORKER_RELAY_KEY).toBe('explicit-override-key')
+  expect(explicitOverrideEnv.RELAY_URL).toBeUndefined()
+  expect(explicitOverrideEnv.RELAY_KEY).toBeUndefined()
 })
 
 test('projectFolderPath and isPluginDir ignore Antigravity, Codex, Claude plugin directories and PLUGIN_ROOT', () => {
@@ -188,9 +261,11 @@ test('clientLabel maps antigravity-client to Antigravity and gemini-cli to Gemin
   await gemini('close_bridge')
 }, 20_000)
 
-test('relay.env secret COWORKER_RELAY_KEY never leaks in tool outputs or files written under COWORKER_HOME', async () => {
+test('relay.env secret COWORKER_RELAY_KEY and RELAY_KEY never leak in tool outputs or files written under COWORKER_HOME', async () => {
   const SECRET = 'test-secret-relay-key-9f8e7d6c'
+  const ALIAS_SECRET = 'test-alias-relay-key-4a3b2c1d'
   const validRelay = startRelay({ port: 0, hostname: '127.0.0.1', key: SECRET })
+  const validAliasRelay = startRelay({ port: 0, hostname: '127.0.0.1', key: ALIAS_SECRET })
   const rejectedRelay = startRelay({ port: 0, hostname: '127.0.0.1', key: 'some-other-relay-key' })
 
   try {
@@ -237,8 +312,59 @@ test('relay.env secret COWORKER_RELAY_KEY never leaks in tool outputs or files w
     }
 
     await errClient('close_bridge')
+
+    // 3. Valid relay authentication loaded from RELAY_URL/RELAY_KEY aliases with blank plugin env.
+    const aliasOkHome = makeTemp('coworker-alias-secret-ok-')
+    const aliasOkEnvPath = resolve(join(aliasOkHome, 'relay.env'))
+    writeFileSync(aliasOkEnvPath, `RELAY_URL=http://127.0.0.1:${validAliasRelay.port}\nRELAY_KEY=${ALIAS_SECRET}\n`)
+
+    const aliasOkClient = await startStdio('antigravity-client', {
+      home: aliasOkHome,
+      env: { COWORKER_RELAY: '', COWORKER_RELAY_KEY: '' },
+    })
+    const aliasOkOpen = await aliasOkClient('open_bridge', {})
+    const aliasOkList = await aliasOkClient('list_connections')
+    const aliasOkLog = await aliasOkClient('connection_log', { other_side: false })
+
+    expect(aliasOkOpen.relay).toMatchObject({ url: `http://127.0.0.1:${validAliasRelay.port}`, status: 'ok' })
+    expect(JSON.stringify(aliasOkOpen)).not.toContain(ALIAS_SECRET)
+    expect(JSON.stringify(aliasOkList)).not.toContain(ALIAS_SECRET)
+    expect(JSON.stringify(aliasOkLog)).not.toContain(ALIAS_SECRET)
+
+    for (const file of walkFiles(aliasOkHome)) {
+      if (resolve(file) === aliasOkEnvPath) continue
+      expect(readFileSync(file, 'utf8')).not.toContain(ALIAS_SECRET)
+    }
+
+    await aliasOkClient('close_bridge')
+
+    // 4. Rejected RELAY_URL/RELAY_KEY aliases error path also never leaks the secret.
+    const aliasErrHome = makeTemp('coworker-alias-secret-err-')
+    const aliasErrEnvPath = resolve(join(aliasErrHome, 'relay.env'))
+    writeFileSync(aliasErrEnvPath, `RELAY_URL=http://127.0.0.1:${rejectedRelay.port}\nRELAY_KEY=${ALIAS_SECRET}\n`)
+
+    const aliasErrClient = await startStdio('antigravity-client', {
+      home: aliasErrHome,
+      env: { COWORKER_RELAY: '', COWORKER_RELAY_KEY: '' },
+    })
+    const aliasErrOpen = await aliasErrClient('open_bridge', {})
+    const aliasErrList = await aliasErrClient('list_connections')
+    const aliasErrLog = await aliasErrClient('connection_log', { other_side: false })
+
+    expect(aliasErrOpen.relay?.status).not.toBe('ok')
+    expect(JSON.stringify(aliasErrOpen)).not.toContain(ALIAS_SECRET)
+    expect(JSON.stringify(aliasErrList)).not.toContain(ALIAS_SECRET)
+    expect(JSON.stringify(aliasErrLog)).not.toContain(ALIAS_SECRET)
+
+    for (const file of walkFiles(aliasErrHome)) {
+      if (resolve(file) === aliasErrEnvPath) continue
+      expect(readFileSync(file, 'utf8')).not.toContain(ALIAS_SECRET)
+    }
+
+    await aliasErrClient('close_bridge')
   } finally {
     validRelay.stop(true)
+    validAliasRelay.stop(true)
     rejectedRelay.stop(true)
   }
-}, 25_000)
+}, 35_000)

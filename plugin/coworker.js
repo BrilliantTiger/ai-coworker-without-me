@@ -35144,13 +35144,21 @@ async function wake(home, input) {
 }
 
 // src/mcp.ts
-var RELAY_ENV_KEYS = new Set([
+var CANONICAL_RELAY_ENV_KEYS = [
   "COWORKER_PORTS",
   "COWORKER_RELAY",
   "COWORKER_RELAY_KEY",
   "COWORKER_RELAY_ONLY",
   "COWORKER_VIEWER_ADDRESS",
   "COWORKER_AUTO_UPDATE"
+];
+var RELAY_ENV_ALIASES = {
+  RELAY_URL: "COWORKER_RELAY",
+  RELAY_KEY: "COWORKER_RELAY_KEY"
+};
+var RELAY_ENV_KEYS = new Set([
+  ...CANONICAL_RELAY_ENV_KEYS,
+  ...Object.keys(RELAY_ENV_ALIASES)
 ]);
 function loadRelayEnv(home, env = process.env) {
   let text;
@@ -35159,6 +35167,8 @@ function loadRelayEnv(home, env = process.env) {
   } catch {
     return;
   }
+  const direct = new Map;
+  const aliased = new Map;
   for (const raw of text.split(/\r?\n/)) {
     const trimmed = raw.trim();
     if (!trimmed || trimmed.startsWith("#"))
@@ -35174,8 +35184,19 @@ function loadRelayEnv(home, env = process.env) {
     if (value.length >= 2 && (value.startsWith('"') && value.endsWith('"') || value.startsWith("'") && value.endsWith("'"))) {
       value = value.slice(1, -1);
     }
-    if (!env[key] && value)
-      env[key] = value;
+    value = value.trim();
+    if (!value)
+      continue;
+    if (Object.hasOwn(RELAY_ENV_ALIASES, key)) {
+      aliased.set(RELAY_ENV_ALIASES[key], value);
+    } else {
+      direct.set(key, value);
+    }
+  }
+  for (const key of CANONICAL_RELAY_ENV_KEYS) {
+    const fromFile = direct.get(key) || aliased.get(key);
+    if (!env[key]?.trim() && fromFile)
+      env[key] = fromFile;
   }
 }
 if (import.meta.main) {
@@ -35289,6 +35310,7 @@ function workingDir() {
   }
 }
 export {
+  RELAY_ENV_ALIASES,
   RELAY_ENV_KEYS,
   installedAsPlugin,
   isPluginDir,

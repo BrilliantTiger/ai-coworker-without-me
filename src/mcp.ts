@@ -20,16 +20,27 @@ import { wake } from './wake'
 //   bun coworker.js wake               Claude Code 세션을 다시 켰을 때 플러그인 훅이 띄운다. 그사이 온 소식으로 AI를 깨운다.
 //   bun coworker.js version            이 파일의 판 번호를 찍는다. 앱이 새 판을 받았을 때 제대로 받았는지 이것으로 본다.
 //   bun coworker.js keep list|stop     세션이 닫힌 동안 지킴이가 쥐고 있는 다리를 보여 주거나 놓는다. 지킴이 자체도 이 명령으로 뜬다(keep.ts).
-export const RELAY_ENV_KEYS = new Set([
+const CANONICAL_RELAY_ENV_KEYS = [
   'COWORKER_PORTS',
   'COWORKER_RELAY',
   'COWORKER_RELAY_KEY',
   'COWORKER_RELAY_ONLY',
   'COWORKER_VIEWER_ADDRESS',
   'COWORKER_AUTO_UPDATE',
+] as const
+
+export const RELAY_ENV_ALIASES: Record<string, string> = {
+  RELAY_URL: 'COWORKER_RELAY',
+  RELAY_KEY: 'COWORKER_RELAY_KEY',
+}
+
+export const RELAY_ENV_KEYS = new Set<string>([
+  ...CANONICAL_RELAY_ENV_KEYS,
+  ...Object.keys(RELAY_ENV_ALIASES),
 ])
 
-// ~/.coworker/relay.env 에 적어 둔 선택 설정을 읽는다. 명시된 환경변수가 비어 있거나 없을 때만 채우고, 값은 절대 출력하지 않는다.
+// ~/.coworker/relay.env 에 적어 둔 선택 설정을 읽는다. RELAY_URL·RELAY_KEY 별칭도 받으며 둘 다 있으면 COWORKER_* 가 우선한다.
+// 명시된 환경변수가 비어 있거나 없을 때만 채우고, 값은 절대 출력하지 않는다.
 export function loadRelayEnv(home: string, env: Record<string, string | undefined> = process.env): void {
   let text: string
   try {
@@ -37,6 +48,8 @@ export function loadRelayEnv(home: string, env: Record<string, string | undefine
   } catch {
     return
   }
+  const direct = new Map<string, string>()
+  const aliased = new Map<string, string>()
   for (const raw of text.split(/\r?\n/)) {
     const trimmed = raw.trim()
     if (!trimmed || trimmed.startsWith('#')) continue
@@ -49,7 +62,17 @@ export function loadRelayEnv(home: string, env: Record<string, string | undefine
     if (value.length >= 2 && ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))) {
       value = value.slice(1, -1)
     }
-    if (!env[key] && value) env[key] = value
+    value = value.trim()
+    if (!value) continue
+    if (Object.hasOwn(RELAY_ENV_ALIASES, key)) {
+      aliased.set(RELAY_ENV_ALIASES[key]!, value)
+    } else {
+      direct.set(key, value)
+    }
+  }
+  for (const key of CANONICAL_RELAY_ENV_KEYS) {
+    const fromFile = direct.get(key) || aliased.get(key)
+    if (!env[key]?.trim() && fromFile) env[key] = fromFile
   }
 }
 
