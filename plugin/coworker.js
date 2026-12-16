@@ -17339,6 +17339,7 @@ class Bridge {
   peers = new Map;
   threads = new Map;
   server;
+  loopback;
   timer;
   tokens = new Map;
   grants = new Map;
@@ -17619,14 +17620,13 @@ class Bridge {
         throw new Error(`bridge is already open on port ${this.port}`);
       return;
     }
-    const bindHost = "0.0.0.0";
     if (port) {
-      if (!this.listen(port, bindHost))
+      if (!this.listen(port))
         throw new Error(`port ${port} is already in use; pick another port or leave it empty`);
     } else {
       const [min, max] = this.opts.ports;
       for (let p = min;p <= max && !this.server; p++)
-        this.listen(p, bindHost);
+        this.listen(p);
       if (!this.server)
         throw new Error(`no free port between ${min} and ${max}`);
     }
@@ -18953,6 +18953,8 @@ ${f.evidence}`).join(`
       for (const wake of [...wakers])
         wake();
     clearInterval(this.timer);
+    this.loopback?.stop(true);
+    this.loopback = undefined;
     this.server?.stop(true);
     this.server = undefined;
     this.relaySecret = undefined;
@@ -18970,20 +18972,35 @@ ${f.evidence}`).join(`
     this.outbox = [];
     this.changed();
   }
-  listen(port, hostname = "0.0.0.0") {
-    try {
-      this.server = Bun.serve({
-        port,
-        hostname,
-        maxRequestBodySize: 1 << 20,
-        idleTimeout: 60,
-        fetch: (req, server) => this.handle(req, server)
-      });
-      this.port = this.server.port ?? port;
-      return true;
-    } catch {
+  listen(port) {
+    const serve = (hostname) => {
+      try {
+        return Bun.serve({
+          port,
+          hostname,
+          maxRequestBodySize: 1 << 20,
+          idleTimeout: 60,
+          fetch: (req, server) => this.handle(req, server)
+        });
+      } catch {
+        return;
+      }
+    };
+    let loopback = serve("127.0.0.1");
+    if (!loopback)
       return false;
+    let all = serve("0.0.0.0");
+    if (!all) {
+      loopback.stop(true);
+      all = serve("0.0.0.0");
+      if (!all)
+        return false;
+      loopback = serve("127.0.0.1");
     }
+    this.server = all;
+    this.loopback = loopback;
+    this.port = all.port ?? port;
+    return true;
   }
   async handle(req, server) {
     if (req.method !== "POST" || new URL(req.url).pathname !== `/v1/${this.route}`)
