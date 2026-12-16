@@ -978,6 +978,8 @@ export class Bridge {
   readonly threads = new Map<string, Thread>()
 
   private server?: Server<undefined>
+  // 같은 포트를 127.0.0.1 에서 따로 연 것. 모든 주소로 연 것과 함께 둘 수 있는 운영체제에서만 있다(listen 의 설명).
+  private loopback?: Server<undefined>
   private timer?: ReturnType<typeof setInterval>
   private tokens = new Map<string, { expires: number; private: boolean; outside?: boolean }>()
   private grants = new Map<string, Grant>()
@@ -1307,12 +1309,11 @@ export class Bridge {
       if (port && port !== this.port) throw new Error(`bridge is already open on port ${this.port}`)
       return
     }
-    const bindHost = '0.0.0.0'
     if (port) {
-      if (!this.listen(port, bindHost)) throw new Error(`port ${port} is already in use; pick another port or leave it empty`)
+      if (!this.listen(port)) throw new Error(`port ${port} is already in use; pick another port or leave it empty`)
     } else {
       const [min, max] = this.opts.ports
-      for (let p = min; p <= max && !this.server; p++) this.listen(p, bindHost)
+      for (let p = min; p <= max && !this.server; p++) this.listen(p)
       if (!this.server) throw new Error(`no free port between ${min} and ${max}`)
     }
     this.abort = new AbortController()
@@ -2693,6 +2694,8 @@ export class Bridge {
     this.peerWaiters.clear()
     for (const wakers of this.pollWaiters.values()) for (const wake of [...wakers]) wake()
     clearInterval(this.timer)
+    this.loopback?.stop(true)
+    this.loopback = undefined
     this.server?.stop(true)
     this.server = undefined
     this.relaySecret = undefined
@@ -2710,20 +2713,43 @@ export class Bridge {
     this.changed()
   }
 
-  private listen(port: number, hostname: '0.0.0.0' | '127.0.0.1' = '0.0.0.0'): boolean {
-    try {
-      this.server = Bun.serve({
-        port,
-        hostname,
-        maxRequestBodySize: 1 << 20,
-        idleTimeout: 60,
-        fetch: (req, server) => this.handle(req, server),
-      })
-      this.port = this.server.port ?? port
-      return true
-    } catch {
-      return false
+  // 그 포트를 PC의 모든 주소에서 연다. 127.0.0.1 로 그 포트에 건 연결이 이 다리에 닿을 때만 연다.
+  // 같은 PC의 세션, 지킴이, 다시 켜는 쪽이 모두 127.0.0.1 로 이 포트를 부른다(askToMove, watchHolder, resume.ts 의 stillRunning).
+  // 운영체제마다 다르다(bun 1.4.4 로 잰 것. 자동 검사의 test/loopback-port.test.ts 가 운영체제마다 한 줄 적는다):
+  // - macOS: 다른 프로그램이 127.0.0.1 에서 듣는 포트를 모든 주소(0.0.0.0)로 또 열게 두고, 그 반대도 된다.
+  //   그때 127.0.0.1 로 건 연결은 127.0.0.1 에서 듣는 쪽으로만 간다. 한 프로세스가 둘 다 여는 것도 된다.
+  // - 한 포트에 둘을 함께 두지 않는 운영체제에서는 모든 주소로 연 것 하나가 127.0.0.1 쪽도 쥔다.
+  // 그래서 이름을 보지 않고 해 본 결과로 정한다. 127.0.0.1 을 먼저 열어 본다. 못 열면 다른 프로그램이 그쪽을 쥔 것이니 이 포트를 쓰지 않는다.
+  // 열었으면 모든 주소로도 열고, 둘 다 다리가 멈출 때까지 쥔다. 뒤에 다른 프로그램이 127.0.0.1 쪽을 가져가지 못한다.
+  // 둘을 함께 둘 수 없는 운영체제면 127.0.0.1 을 놓고 모든 주소로만 연다. 그런 곳에서는 127.0.0.1 을 다시 열어 보면 거절된다.
+  private listen(port: number): boolean {
+    const serve = (hostname: '0.0.0.0' | '127.0.0.1') => {
+      try {
+        return Bun.serve({
+          port,
+          hostname,
+          maxRequestBodySize: 1 << 20,
+          idleTimeout: 60,
+          fetch: (req, server) => this.handle(req, server),
+        })
+      } catch {
+        return undefined
+      }
     }
+    let loopback = serve('127.0.0.1')
+    if (!loopback) return false
+    let all = serve('0.0.0.0')
+    if (!all) {
+      // 다른 프로그램이 이 포트를 다른 주소에서 쥐고 있거나, 이 운영체제가 한 포트에 둘을 함께 두지 않는다. 뒤의 경우면 혼자서는 열린다.
+      loopback.stop(true)
+      all = serve('0.0.0.0')
+      if (!all) return false
+      loopback = serve('127.0.0.1')
+    }
+    this.server = all
+    this.loopback = loopback
+    this.port = all.port ?? port
+    return true
   }
 
   private async handle(req: Request, server: Server<undefined>): Promise<Response> {

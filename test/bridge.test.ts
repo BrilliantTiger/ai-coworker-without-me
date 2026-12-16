@@ -249,6 +249,7 @@ describe('bridge', () => {
     const port = a.port
     // A가 완전히 사라진 상황: 받지도 않고, B에게 가져가러 오지도 않는다.
     ;(a as any).server.stop(true)
+    ;(a as any).loopback?.stop(true)
     ;(a as any).abort.abort()
     b.peers.get(a.key)!.lastPollAt = undefined
 
@@ -429,6 +430,7 @@ describe('bridge', () => {
     const port = a.port
     // A의 프로세스가 알리지 않고 사라졌다.
     ;(a as any).server.stop(true)
+    ;(a as any).loopback?.stop(true)
     ;(a as any).abort.abort()
     b.peers.get(a.key)!.lastPollAt = undefined
     expect((await b.ask(undefined, 'still there?')).delivery).toBe('queued')
@@ -473,6 +475,7 @@ describe('bridge', () => {
     expect(b.peers.size).toBe(1)
     // 상대가 닿지 않아도 실패하지 않는다. 연결은 남고 스스로 다시 붙는다.
     ;(a as any).server.stop(true)
+    ;(a as any).loopback?.stop(true)
     ;(a as any).abort.abort()
     expect((await b.connect(code)).key).toBe(a.key)
     expect(b.peers.has(a.key)).toBe(true)
@@ -1408,6 +1411,7 @@ describe('connection log', () => {
     await next(b, 'connected').catch(() => {})
     const port = a.port
     ;(a as any).server.stop(true)
+    ;(a as any).loopback?.stop(true)
     ;(a as any).abort.abort()
     b.peers.get(a.key)!.lastPollAt = undefined
     await b.ask(undefined, 'there?')
