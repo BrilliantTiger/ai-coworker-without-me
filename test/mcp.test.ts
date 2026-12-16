@@ -229,6 +229,49 @@ test('the asking side writes the agreement, and secrets never leave', async () =
   expect(await claude('send_question', { question: 'Anything else for the release?' })).toMatchObject({ delivery: 'delivered' })
 }, 20_000)
 
+// 인계 모드(2026-12-13): 「Codex에 인계해줘」 한마디로 hand_off 를 부르면 Codex 는 인계로 받아 이어서 일하고, 같은 대화로 되묻는다.
+test('Claude Code hands its work to Codex: Codex gets a handoff to continue, both keep the file, and Codex asks back in it', async () => {
+  const claude = await session('claude-code')
+  const codex = await session('codex-mcp-client')
+  const opened = await claude('open_bridge', {})
+  await codex('connect', { code: opened.code })
+  await claude('wait_for_message', { timeout_sec: 5 })
+
+  const handed = await claude('hand_off', {
+    to: 'Codex',
+    goal: 'Move the refund API to v2.',
+    done: ['refund_v2 endpoint (commit a1b2c3d)'],
+    failed: [{ what: 'sandbox integration test', why: 'expired key, 401' }],
+    next_steps: ['finish the partial refund test', 'open the PR'],
+    decisions: [{ decision: 'refunds need an idempotency key', why: 'no double refunds' }],
+    related_files: ['src/refund.ts'],
+    note: 'Usage limit reached, handing over.',
+  })
+  // 견주기 전에 값을 꺼내 둔다(견주는 함수가 견준 자리를 바꿔 놓는다).
+  const sentFile: string = handed.file
+  expect(sentFile).toStartWith(join(home, 'handoffs'))
+  expect(handed).toMatchObject({ delivery: 'delivered' })
+  expect(handed.next).toContain('answer them with reply')
+  const got = (await codex('wait_for_message', { timeout_sec: 5 })).events[0]
+  expect(got).toMatchObject({ type: 'message', kind: 'question', thread: handed.thread, no_answer_needed: true, handoff: { goal: 'Move the refund API to v2.', doing: [], next: ['finish the partial refund test', 'open the PR'] } })
+  expect(got.text).toContain('## 하던 것\n\n- 없음')
+  expect(existsSync(got.file)).toBe(true)
+  expect(got.file).not.toBe(sentFile)
+  expect(readFileSync(got.file, 'utf8')).toContain('## 다음 단계\n\n1. finish the partial refund test')
+
+  await codex('reply', { thread: handed.thread, text: 'Which amount is the minimum for a partial refund?' })
+  expect((await claude('wait_for_message', { timeout_sec: 5 })).events[0]).toMatchObject({ kind: 'answer', thread: handed.thread, text: 'Which amount is the minimum for a partial refund?' })
+  await claude('reply', { thread: handed.thread, text: '100 won.' })
+  expect((await codex('wait_for_message', { timeout_sec: 5 })).events[0]).toMatchObject({ kind: 'answer', text: '100 won.' })
+  expect(readFileSync(sentFile, 'utf8')).toContain('100 won.')
+  expect(readFileSync(got.file, 'utf8')).toContain('100 won.')
+  // 대화 보기 화면도 첫 글을 인계로 받는다.
+  const view = (await (await fetch(`${opened.viewer}/data`)).json()) as { conversations: { id: string; subject: string; messages: { handoff?: unknown }[] }[] }
+  const c = view.conversations.find(x => x.id === handed.thread)!
+  expect(c.subject).toBe('인계: Move the refund API to v2.')
+  expect(c.messages[0]!.handoff).toMatchObject({ goal: 'Move the refund API to v2.' })
+}, 20_000)
+
 test('a long wait in Claude Code keeps reporting progress, so Claude Code does not cut it off', async () => {
   const client = new Client({ name: 'claude-code', version: '1.0.0' })
   const claude = await session('claude-code', { COWORKER_KEEPALIVE_MS: '100' }, client)
@@ -589,6 +632,26 @@ test('the plugin server and a directly added server in the same Claude Code sess
   expect(await direct('list_connections')).toMatchObject({ session_id: 'session-two.direct', me: { open: false } })
 }, 30_000)
 
+// what 은 무엇을 기다렸는지다. 시간을 넘기면 오류에 함께 적는다(test/keep.test.ts 의 until 과 같다).
+async function until<T>(look: () => T | undefined | false | Promise<T | undefined | false>, ms = 5_000, what = String(look).replace(/\s+/g, ' ').slice(0, 160)): Promise<T> {
+  const start = Date.now()
+  for (;;) {
+    const found = await look()
+    if (found) return found
+    if (Date.now() - start > ms) throw new Error(`did not happen in time (${Date.now() - start} ms): ${what}`)
+    await Bun.sleep(50)
+  }
+}
+
+// wait_for_message 로 소식을 모은다. 소식은 한 번에 올 수도, 나뉘어 올 수도 있다. done 이 될 때까지 모으고,
+// 못 모으면 무엇을 기다렸고 그때까지 무엇을 받았는지를 오류에 적는다.
+async function gather<E>(call: (tool: string, args?: Record<string, unknown>) => Promise<{ events: E[] }>, done: (got: E[]) => boolean, what: string, tries = 10): Promise<E[]> {
+  const got: E[] = []
+  for (let i = 0; i < tries && !done(got); i++) got.push(...(await call('wait_for_message', { timeout_sec: 2 })).events)
+  if (!done(got)) throw new Error(`did not arrive after ${tries} waits: ${what}; got ${JSON.stringify(got).slice(0, 600)}`)
+  return got
+}
+
 // 질문 창을 띄울 수 있는 클라이언트(Claude Code, Codex 처럼). answer 가 사람의 대답 노릇을 한다.
 function windowClient(answer: (params: ElicitRequest['params']) => Promise<ElicitResult> | ElicitResult) {
   const client = new Client({ name: 'claude-code', version: '1.0.0' }, { capabilities: { elicitation: {} } })
@@ -657,17 +720,16 @@ test('a message asking for the human opens a question window by itself, and "no 
   await claude('wait_for_message', { timeout_sec: 5 })
   const asked = await codex('send_question', { question: '인수인계서를 사람이 직접 확인해 주세요.', needs_human_decision: true, category: '인수인계' })
   expect(asked.next).toContain("straight to the other side's human")
-  for (let i = 0; i < 80 && shown.length === 0; i++) await Bun.sleep(50)
+  await until(() => shown.length > 0, 4_000, 'the question window on this side')
   expect(shown).toHaveLength(1)
   expect(shown[0]!.message).toContain('인수인계서를 사람이 직접 확인해 주세요.')
-  // 상대에게는 사람에게 묻는 중이라는 알림과, 사람이 답하지 않기로 했다는 답이 간다.
-  const got: { kind?: string; text?: string; human?: boolean; declined_by_their_human?: boolean }[] = []
-  for (let i = 0; i < 10 && !got.some(e => e.kind === 'answer'); i++) got.push(...(await codex('wait_for_message', { timeout_sec: 2 })).events)
-  expect(got.find(e => e.kind === 'note')).toBeDefined()
+  // 상대에게는 사람에게 묻는 중이라는 알림과, 사람이 답하지 않기로 했다는 답이 간다. 알림이 답보다 먼저 닿는다(2026-12-13).
+  type Got = { kind?: string; text?: string; human?: boolean; declined_by_their_human?: boolean }
+  const got = await gather<Got>(codex, g => g.some(e => e.kind === 'answer'), 'the "no answer (later)" answer on the sender side')
+  expect(got.map(e => e.kind).filter(k => k === 'note' || k === 'answer')).toEqual(['note', 'answer'])
   expect(got.find(e => e.kind === 'answer')).toMatchObject({ human: true, declined_by_their_human: true })
   // 받은 글 소식과 결정 소식은 한 번에 올 수도, 나뉘어 올 수도 있다(Windows 러너에서는 나뉘어 왔다).
-  const events: { type?: string }[] = []
-  for (let i = 0; i < 10 && !(events.some(e => e.type === 'message') && events.some(e => e.type === 'decision')); i++) events.push(...(await claude('wait_for_message', { timeout_sec: 2 })).events)
+  const events = await gather<{ type?: string }>(claude, g => g.some(e => e.type === 'message') && g.some(e => e.type === 'decision'), 'the message and the decision events on this side')
   expect(events).toEqual(expect.arrayContaining([expect.objectContaining({ type: 'message', needs_human_decision: true, shown_to_your_human: true }), expect.objectContaining({ type: 'decision', declined: true, via: 'window' })]))
   expect((await claude('inbox')).waiting_for_your_human).toBeUndefined()
   // 보낸 쪽 AI는 글마다 받음 · AI가 읽음 · 사람이 봄을 본다.
