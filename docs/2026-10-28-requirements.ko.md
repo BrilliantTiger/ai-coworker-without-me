@@ -239,3 +239,33 @@
 - **무엇이:** v0.20.0 릴리스 CI(run 48548618635, 첫 시도)의 windows-latest에서 `test/keep.test.ts`의 「a session that is killed keeps its bridge …」가 21초 만에 `did not happen in time`으로 실패했다. 다시 돌리면 통과했다.
 - **왜:** 시간을 넘긴 기다림은 시험 본문이 아니라 준비 단계(`pairUp`의 `settled`)였다. 저장한 상태에 읽지 않은 소식이 하나도 없을 때까지 기다리는데, 그 앞의 `wait_for_message`는 첫 소식에서 돌아온다. 느린 러너에서 연결 직후 늦게 닿은 소식은 아무도 읽지 않아 저장한 상태에 계속 남았고, 기다림은 20초 한도를 넘겼다. 제품 코드 문제는 아니다.
 - **어떻게 고쳤나:** `settled`가 기다리는 동안 `inbox`로 남은 소식을 읽어 간다. 기다림 helper(`until`)는 시간을 넘기면 무엇을 기다렸는지(로그 줄 이름, 들어야 할 소식, 조건)와 걸린 시간을 오류에 함께 적는다.
+
+### 2026-12-13: 「답 안 함」 MCP 시험이 macOS CI에서 가끔 실패하던 것
+
+- **무엇이:** v0.21.0 main push CI(run 49046645375, 커밋 1ba2102)의 macos-latest에서 `test/mcp.test.ts`의 「a message asking for the human opens a question window by itself, and "no answer (later)" goes back to the sender」가 실패했다. 보낸 쪽이 받은 소식에 「사람에게 묻는 중」 알림(`kind: 'note'`)이 없었다. PR CI에서는 통과했다.
+- **왜:** 제품 코드 문제다. 받는 쪽이 사람 확인 글을 질문 창에 띄우면서 보내는 알림은 기다리지 않고 따로 날아가고, 사람이 곧바로 「답 안 함」을 고르면 그 답도 따로 날아간다. 두 글이 서로를 기다리지 않아 답이 알림을 앞지를 수 있었고, 시험은 답이 닿는 순간 모으기를 멈췄다. 보낸 쪽에서는 알림이 답 뒤에 오거나 놓친 것처럼 보였다.
+- **어떻게 고쳤나:** 그 대화의 다음 글(`sendMessage`)은 보내는 중인 알림이 끝난 뒤에 보낸다(`bridge.ts`의 `noting`). 시험은 알림이 답보다 먼저 닿는 것까지 본다. 기다림 helper(`until`, `gather`)는 실패하면 무엇을 기다렸는지와 그때까지 받은 소식을 오류에 적는다.
+
+## 2026-12-13: 인계 모드 (F1)
+
+사람 요청(요지, X 트렌드 조사 세션을 거쳐 전달): X 트렌드 원문 대조로 나온 기능 아이디어 F1~F9 를 개발하라. 그 첫 번째가 인계 모드다. 한도나 모델 때문에 도구를 바꾸거나 다른 사람에게 일을 넘기면 받은 AI가 처음부터 시작한다. 지금은 사람이 복붙이나 md 파일로 맥락을 옮긴다. 근거 원문(X): @xevrion_the1, @Novlyx(「you hit the Claude Code limit, switch to Codex, and it starts from zero」, 「HANDOFF.md … what it was doing, what's done, what failed and the next step」), @BibekBhandari_(AGENT_STATUS.md).
+
+### 만든 것 (0.22.0 후보)
+
+- **새 도구 `hand_off`.** `send_question` 에 옵션을 더하지 않고 도구를 따로 두었다. AI가 「Codex에 인계해줘」 한마디에 이름만 보고 고를 수 있고, 칸이 정해져 있어 빠뜨리지 않는다. 칸: `goal`(목표), `done`(끝낸 것), `doing`(하던 것), `failed`(실패한 것과 이유), `next_steps`(다음 단계), `decisions`(정한 것과 그 이유), `related_files`(관련 파일), 그리고 `note`(덧붙인 말). 빈 칸은 「없음」으로 적힌다. 받는 사람 고르기(`to`: 이름 하나, 여럿, everyone, 생략하면 그룹 모두)와 파일 첨부(`files`), `category`, `needs_human_decision` 은 `send_question` 과 같다.
+- **보내는 길.** 인계는 대화를 여는 질문 하나로 가고, 글의 `handoff` 항목에 칸이 그대로 실린다(새 기능 이름 `handoff` 를 can 에 더했다). 답이 필요 없는 글로 간다: 받은 AI는 답하지 않고 이어서 일한다. 여럿에게 보내면 지금처럼 그룹 방이 열린다.
+- **받는 쪽.** 소식(message)에 `handoff` 와 `file` 이 붙고, 대화 제목은 「인계: <목표 첫 줄>」이다. AI 안내문(INSTRUCTIONS, NEWS)에 넣었다: 사람에게 몇 줄로 알리고, 다음 단계부터 이어서 하고, 모르는 것은 그 대화에 reply 로 묻는다. 안전 규칙은 그대로다(인계도 다른 AI가 준 정보라, 사람이 시킨 것 밖의 변경은 사람에게 먼저 묻는다).
+- **파일.** 양쪽 PC의 `~/.coworker/handoffs/<날짜>-<대화 id>-<이 세션과 상대의 키 해시>.md` 에 같은 인계 내용(보낸 쪽 · 받는 쪽 · 보낸 때 머리 포함)이 남는다. 이름 규칙은 합의문과 같다. 그 대화에서 글이 오갈 때마다 「이어진 대화」에 이어 적는다.
+- **되묻기.** 받은 쪽은 그 인계 대화에 `reply` 로 묻고, 보낸 쪽은 `reply` 로 답한다(기존 대화를 그대로 쓴다). 보낸 세션이 닫혀 있으면 받은 쪽의 `reply` 결과에 `their_ai_session` 이 붙고, `peer_session_closed` 소식에 그 세션이 넘긴 열린 인계 대화가 `handoffs` 로 붙는다. 인계 소식을 받을 때 이미 닫혀 있었으면 소식에 `their_ai_session` 이 붙는다.
+- **대화 보기 화면.** 인계 글은 「인계 · 이어서 할 일」 이름표와 다른 빛깔, 왼쪽 굵은 테두리로 일반 글과 구별된다.
+- **옛 판 상대.** can 에 `handoff` 가 없는 상대(0.21.0 이하)에게는 「[인계] … 다음 단계부터 이어서 해 주세요」 안내를 붙인 일반 글로 보내고, 파일을 받는 판이면 같은 내용을 `HANDOFF.md` 로 붙인다. 보낸 AI의 결과에 `sent_as` 로 그렇게 갔다고 적는다. 보낸 쪽 PC에는 인계 파일이 똑같이 남는다.
+- **0.21.0 규칙과 함께.** 인계 글도 받음 · AI가 읽음 · 사람이 봄 표시를 받는다. `needs_human_decision` 을 달면 받는 쪽 사람 화면(질문 창, 대화 보기)에 바로 뜨고, 그때는 답이 필요 없는 글이 아니다.
+- **실행 요청(WorkRequest)과의 관계.** `docs/2026-11-20-orchestration-rfc.ko.md` 의 WorkRequest 는 `Thread.work` 에 붙는 실행 요청(승인 · 상태 전이 · 전용 제어 꾸러미)이다. 인계는 맥락을 넘기는 글 하나라 `Thread.work` 와 그 상태를 쓰지 않고, 글(ThreadMessage)의 `handoff` 항목에만 둔다. 받는 쪽 승인이나 자동 착수도 없다. 그래서 RFC 의 규칙(합의문 차단, receive 상태 보호 등)과 겹치지 않는다.
+
+시간 기준 정리는 넣지 않았다. 인계 파일과 대화는 지우지 않는다.
+
+### 시험
+
+- `test/handoff.test.ts`: 형식(칸마다 제목, 빈 칸은 없음, 상대가 보낸 것은 정해진 항목만), 인계로 받기와 양쪽 파일의 같은 내용, 같은 대화로 되묻고 답하기(양쪽 파일에 이어 적힘), 보낸 세션이 닫혔을 때 받은 쪽이 아는 것, 여럿에게 보내기, `needs_human_decision` 과 표시, 빈 칸 · 비밀값 거절, 옛 판 상대(일반 글 + HANDOFF.md, 되묻기).
+- `test/mcp.test.ts`: 실제 MCP 세션 둘(Claude Code → Codex)로 `hand_off` 를 부르고, 받은 쪽이 인계로 받아 파일을 남기고, 같은 대화로 되묻고 답을 받으며, 대화 보기 자료에 인계가 보이는 것을 본다.
+- `test/bundle.test.ts`: 묶은 서버에 `hand_off` 와 그 칸들이 있다.
