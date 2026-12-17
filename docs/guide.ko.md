@@ -2,7 +2,7 @@
 
 짧은 소개와 설치는 [README](../README.md)에 있다. 이 문서는 쓰는 법, 설정, 문제 해결, 중계 서버, 릴리스를 모두 적은 자세한 안내다.
 
-소개 페이지: https://brillianttigercorp.com/ai-coworker-without-me/
+소개 페이지: https://coworker.brillianttiger.io/
 
 동료끼리 각자 쓰는 AI(Claude Code, Codex, Antigravity 등)가 서로 직접 묻고 답하게 해 주는 MCP다. 사람이 AI 결과를 복사해 메신저로 보내고, 받은 사람이 다시 자기 AI에 붙여넣는 일을 없앤다. 사람은 각자 터미널에서 AI끼리 오가는 내용을 지켜보고, 끝나면 AI가 남긴 합의문을 놓고 논의한다.
 
@@ -686,7 +686,7 @@ GitHub판으로 설치되는 것은 `plugin/` 폴더뿐이다. 매니페스트(`
 
 ## 소개 페이지
 
-https://brillianttigercorp.com/ai-coworker-without-me/ (한국어)와 `/en/`(영어)은 `gh-pages` 브랜치에 있다. 플러그인 폴더에 웹사이트 파일이 섞이지 않게 main과 따로 둔다. 고칠 때는 `git worktree add ../coworker-pages gh-pages`로 꺼내 고치고 그 브랜치에 push하면 GitHub Pages가 바로 다시 올린다.
+https://coworker.brillianttiger.io/ (한국어)와 `/en/`(영어)은 `gh-pages` 브랜치에 있다. 플러그인 폴더에 웹사이트 파일이 섞이지 않게 main과 따로 둔다. 고칠 때는 `git worktree add ../coworker-pages gh-pages`로 꺼내 고치고 그 브랜치에 push하면 GitHub Pages가 바로 다시 올린다.
 
 2026-12-08에 두 번 고쳤다. 처음에는 새로 만들었고(사람이 정함: 「사이트 개선좀 팍팍 해봐 모션이랑 3d 너가 뽑을 수 잇는 최대치로 뽑아서 적용해서 소개페이지 잘 만들어봐」), 같은 날 모습을 다시 그렸다(사람이 정함: 「너무 페이지가 AI 스러운데! 내 개인 홈 같이 좀 AI 티 안나게 안되?」, 「웹 디자인 어워드 받은것들 그런것들좀 참고해서 디자인 해봐」, 「아이폰 듀오 접었을때 화면도 고려해라!」, 「서비스에 누가 빛나는범 로고를 넣어」, 「모바일에선 자이로 센서 사용해도 되고」). 2026-12-09에 제품의 모습으로 한 번 더 그렸다(사람이 정함: 「테마도 coworker 느낌이아니라 회사 느낌이냐?」, 「자이로 허용 받앗는데 뭐가 움직이는데?」, 「클로드 랑 코덱스만되는게 아니라 mcp 설치되는 ai 다 되는건데?」). 그 브랜치에는 소스(`src/`)와 만든 결과가 함께 있고, 모습의 규칙은 그 브랜치의 `README.md`에 적혀 있다.
 
