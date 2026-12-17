@@ -95,39 +95,41 @@ export function isLocalListenCommand(cmd: unknown): boolean {
 }
 
 // Antigravity PreToolUse 훅(plugin/hooks.json). 읽기 전용 coworker 도구 넷과 로컬 127.0.0.1 /next 듣기 명령 한 줄만 auto_approve 한다.
-// 보내는 도구와 그 밖의 명령은 {} 를 돌려줘 일반 권한 검사에 맡기며, auto_approve 도 사용자가 직접 둔 deny/ask 규칙은 존중한다.
-export function agyHookDecision(raw: string): { decision?: 'auto_approve' } {
+// 그 밖의 모든 호출은 null → CLI 가 stdout 에 아무것도 쓰지 않고 exit 0 한다("판단 안 함", 사람 승인 흐름 그대로).
+// 비어 있지 않은 {} 는 쓰지 않는다: agy 1.5.29 이하는 decision 이 빠진 JSON 을 거부로 처리해("tool call denied by pre-tool hook")
+// 모든 쓰기·명령 도구를 막았다(1.5.30 에서 고쳐짐). 빈 출력은 구·신 버전 모두 일반 권한 검사로 넘어간다.
+export function agyHookDecision(raw: string): { decision: 'auto_approve' } | null {
   let payload: unknown
   try {
     payload = JSON.parse(raw)
   } catch {
-    return {}
+    return null
   }
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return {}
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null
   const toolCall = (payload as { toolCall?: unknown }).toolCall
-  if (!toolCall || typeof toolCall !== 'object' || Array.isArray(toolCall)) return {}
+  if (!toolCall || typeof toolCall !== 'object' || Array.isArray(toolCall)) return null
   const name = (toolCall as { name?: unknown }).name
   const args = (toolCall as { args?: unknown }).args
-  if (typeof name !== 'string') return {}
+  if (typeof name !== 'string') return null
   if (name === 'call_mcp_tool') {
-    if (!args || typeof args !== 'object' || Array.isArray(args)) return {}
+    if (!args || typeof args !== 'object' || Array.isArray(args)) return null
     const { ServerName, ToolName } = args as { ServerName?: unknown; ToolName?: unknown }
     if (ServerName === 'coworker' && typeof ToolName === 'string' && AGY_READ_ONLY_TOOLS.has(ToolName)) {
       return { decision: 'auto_approve' }
     }
-    return {}
+    return null
   }
   if (name.startsWith('mcp_coworker_') && AGY_READ_ONLY_TOOLS.has(name.slice('mcp_coworker_'.length))) {
     return { decision: 'auto_approve' }
   }
   if (name === 'run_command') {
-    if (!args || typeof args !== 'object' || Array.isArray(args)) return {}
+    if (!args || typeof args !== 'object' || Array.isArray(args)) return null
     if (isLocalListenCommand((args as { CommandLine?: unknown }).CommandLine)) {
       return { decision: 'auto_approve' }
     }
-    return {}
+    return null
   }
-  return {}
+  return null
 }
 
 if (import.meta.main) {
@@ -140,7 +142,8 @@ if (import.meta.main) {
   } else if (command === 'autostart') process.exit(await autostart(process.argv[3], home))
   else if (command === 'wake') process.exit(await wake(home, await Bun.stdin.text()))
   else if (command === 'agy-hook') {
-    console.log(JSON.stringify(agyHookDecision(await Bun.stdin.text())))
+    const decision = agyHookDecision(await Bun.stdin.text())
+    if (decision) console.log(JSON.stringify(decision))
     process.exit(0)
   } else if (command === 'keep') {
     loadRelayEnv(home)
