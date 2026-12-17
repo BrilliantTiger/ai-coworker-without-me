@@ -723,6 +723,8 @@ bun test
 
 올릴 때마다(브랜치의 모든 push와 pull request, 그리고 릴리스 태그) GitHub가 Linux, macOS, Windows에서 타입 검사와 `bun test`를 돌리고, 빌드한 번들이 저장소의 `plugin/coworker.js`와 같은지 본다(`.github/workflows/ci.yml`).
 
+GitHub가 macOS 검사에 컴퓨터를 15분 안에 내주지 못하면 그 검사는 아무 단계도 돌지 않고 취소된다(검사 기록: 「was not acquired by Runner」). `ci`나 `release` 실행이 이 까닭으로만 실패했으면 `.github/workflows/ci-rerun.yml`이 실패한 검사만 다시 돌린다(한 실행에 모두 세 번까지). 시험이 실패했거나 새 push에 밀려 취소된 실행은 다시 돌리지 않는다.
+
 - Linux와 macOS에서는 모든 시험이 통과한다.
 - Windows에서는 시험 둘이 아직 통과하지 못한다. `test/known.ts`의 표시를 붙여 두었고 까닭은 시험마다 적혀 있다. 하나(`failsOnWindows`)는 Windows에서 실패해야 통과로 쳐서, 고쳐지면 검사가 실패해 표시를 떼라고 알려 준다. 시간 초과로 끝나는 하나(`skippedOnWindows`)는 Windows에서 건너뛴다. 표시하지 않은 시험이 실패하면 검사가 실패한다.
 - GitHub의 공용 컴퓨터는 느려서, 자동 검사에서는 시험 하나에 5초 대신 20초를 준다(`bun test --timeout=20000`).

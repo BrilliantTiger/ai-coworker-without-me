@@ -1,0 +1,70 @@
+name: ci rerun
+
+# Runs a failed ci or release run again when the only jobs that failed are ones GitHub never gave a runner.
+#
+# On 2026-12-17 check (macos-latest) was cancelled three times with no runner and no step run, each time exactly
+# 15 minutes after it was queued (ci runs 50018229831 and 50048315128, release run 50043921007). Its check run
+# says "The job was not acquired by Runner of type hosted even after multiple attempts", next to the notice
+# "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times". That
+# 15 minutes is GitHub's own limit for giving a hosted runner to a job, not the job's timeout-minutes: with
+# timeout-minutes 60 the job was still cancelled at 15 minutes. Running the failed jobs again passed each time.
+# The macOS check stays in the gate, because it is the system the users run coworker on.
+#
+# Only that kind of cancellation is run again. A failed test, or a run cancelled because a newer push took its
+# place, is left as it is. A run is tried at most three times in all (run_attempt 1 and 2 can be run again).
+#
+# This workflow reads runs and runs them again; it never checks out or runs the code of the run it looks at,
+# so a pull request from a fork cannot reach the write token. It uses only the gh CLI on the runner.
+
+on:
+  workflow_run:
+    workflows: [ci, release]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+jobs:
+  rerun:
+    name: run again when no runner was given
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+    steps:
+      - name: Decide
+        id: decide
+        # The deciding sign is the check run's annotation "was not acquired by Runner". No step run and no
+        # runner name are only written to the log: a job cancelled before it started looks the same.
+        run: |
+          set -euo pipefail
+          jobs=$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out")
+                  | [.id, .conclusion, (.steps | length), .name, (.runner_name // "")] | @tsv')
+          # The runner name is last: read merges empty fields between tabs, and it is empty when no runner was given.
+          if [ -z "$jobs" ]; then
+            echo "run $RUN_ID attempt $RUN_ATTEMPT: no failed or cancelled job; not running it again"
+            echo "rerun=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          rerun=true
+          while IFS=$'\t' read -r id conclusion steps name runner; do
+            messages=$(gh api --paginate "repos/$REPO/check-runs/$id/annotations?per_page=100" --jq '.[].message')
+            if grep -qF 'was not acquired by Runner' <<< "$messages"; then
+              echo "$name: $conclusion, no runner was given (steps run: $steps, runner: '${runner}')"
+            else
+              echo "$name: $conclusion for another reason (steps run: $steps, runner: '${runner}')"
+              rerun=false
+            fi
+          done <<< "$jobs"
+          echo "run $RUN_ID attempt $RUN_ATTEMPT: run again = $rerun"
+          echo "rerun=$rerun" >> "$GITHUB_OUTPUT"
+      - name: Run the failed jobs again
+        if: steps.decide.outputs.rerun == 'true'
+        run: gh run rerun "$RUN_ID" --failed --repo "$REPO"
