@@ -21,7 +21,10 @@ jobs:
   check:
     name: check (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # The job limit also counts the time spent waiting for a runner: on 2026-12-17 check (macos-latest) waited
+    # for a macOS runner, got none, and was cancelled at exactly 15 minutes with no step run (runs 50004267872,
+    # 50018229831). So the job gets 60 minutes, and the Test step keeps its own 15-minute limit for a hung test.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -61,6 +64,7 @@ jobs:
         # because it counts a test that runs out of time on every try as passed.
         # Any other test fails the check the first time it fails.
         run: bun test --timeout=20000
+        timeout-minutes: 15
       - name: Build
         run: bun run build
       - name: The committed bundle is what the build makes
