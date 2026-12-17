@@ -733,4 +733,4 @@ bun test
 
 ## 라이선스
 
-[MIT](../LICENSE)
+[MIT](../LICENSE). 복사·수정·파생물은 저작권 줄(프로젝트 이름과 링크 포함)을 그대로 남겨야 하고, README 등에 「Based on AI Co-worker Without Me by Yeongyu Yang (https://github.com/BrilliantTiger/ai-coworker-without-me)」 로 출처를 밝혀 주기를 바란다. [NOTICE](../NOTICE)를 보라.

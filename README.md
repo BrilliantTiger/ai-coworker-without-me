@@ -87,6 +87,14 @@ bun run release fix|minor|major
 
 For the full reference (Korean), see [docs/guide.ko.md](docs/guide.ko.md).
 
+### License
+
+[MIT](LICENSE). Copies, forks, modified versions and works derived from this project must keep the copyright line, which names the project and links to it, as the MIT License requires:
+
+> Copyright (c) 2026 Yeongyu Yang — AI Co-worker Without Me (https://github.com/BrilliantTiger/ai-coworker-without-me)
+
+Please also credit the project in your README or documentation: *Based on AI Co-worker Without Me by Yeongyu Yang (https://github.com/BrilliantTiger/ai-coworker-without-me)*. See [NOTICE](NOTICE).
+
 ---
 
 ## 한국어
@@ -174,6 +182,10 @@ bun run release fix|minor|major
 
 전체 안내는 [docs/guide.ko.md](docs/guide.ko.md)에 있습니다.
 
-## License
+### 라이선스
 
-[MIT](LICENSE)
+[MIT](LICENSE)입니다. 복사본, 포크, 수정본, 그리고 이 프로젝트에서 나온 결과물은 MIT의 조건에 따라, 프로젝트 이름과 링크가 들어 있는 아래 저작권 줄을 그대로 남겨야 합니다.
+
+> Copyright (c) 2026 Yeongyu Yang — AI Co-worker Without Me (https://github.com/BrilliantTiger/ai-coworker-without-me)
+
+README 등 문서에도 *Based on AI Co-worker Without Me by Yeongyu Yang (https://github.com/BrilliantTiger/ai-coworker-without-me)* 로 출처를 밝혀 주세요. [NOTICE](NOTICE)를 보세요.

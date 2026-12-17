@@ -32,4 +32,4 @@ Say "open a coworker bridge". Your AI shows a connection code; send it to your c
 
 The app listens only on `127.0.0.1` and refuses requests from web pages. Messages go only to the sessions you connected, encrypted end to end; nothing goes to the authors of this project. See [PRIVACY.md](https://github.com/BrilliantTiger/ai-coworker-without-me/blob/main/PRIVACY.md).
 
-Independent open source (MIT). Not affiliated with Anthropic or OpenAI.
+Independent open source (MIT; copies and modified versions keep the copyright line that names this project, see LICENSE and NOTICE). Not affiliated with Anthropic or OpenAI.
