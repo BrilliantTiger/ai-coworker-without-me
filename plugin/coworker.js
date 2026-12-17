@@ -36165,38 +36165,38 @@ function agyHookDecision(raw) {
   try {
     payload = JSON.parse(raw);
   } catch {
-    return {};
+    return null;
   }
   if (!payload || typeof payload !== "object" || Array.isArray(payload))
-    return {};
+    return null;
   const toolCall = payload.toolCall;
   if (!toolCall || typeof toolCall !== "object" || Array.isArray(toolCall))
-    return {};
+    return null;
   const name = toolCall.name;
   const args = toolCall.args;
   if (typeof name !== "string")
-    return {};
+    return null;
   if (name === "call_mcp_tool") {
     if (!args || typeof args !== "object" || Array.isArray(args))
-      return {};
+      return null;
     const { ServerName, ToolName } = args;
     if (ServerName === "coworker" && typeof ToolName === "string" && AGY_READ_ONLY_TOOLS.has(ToolName)) {
       return { decision: "auto_approve" };
     }
-    return {};
+    return null;
   }
   if (name.startsWith("mcp_coworker_") && AGY_READ_ONLY_TOOLS.has(name.slice("mcp_coworker_".length))) {
     return { decision: "auto_approve" };
   }
   if (name === "run_command") {
     if (!args || typeof args !== "object" || Array.isArray(args))
-      return {};
+      return null;
     if (isLocalListenCommand(args.CommandLine)) {
       return { decision: "auto_approve" };
     }
-    return {};
+    return null;
   }
-  return {};
+  return null;
 }
 if (import.meta.main) {
   const home = process.env.COWORKER_HOME ?? join10(homedir4(), ".coworker");
@@ -36209,7 +36209,9 @@ if (import.meta.main) {
   else if (command === "wake")
     process.exit(await wake(home, await Bun.stdin.text()));
   else if (command === "agy-hook") {
-    console.log(JSON.stringify(agyHookDecision(await Bun.stdin.text())));
+    const decision = agyHookDecision(await Bun.stdin.text());
+    if (decision)
+      console.log(JSON.stringify(decision));
     process.exit(0);
   } else if (command === "keep") {
     loadRelayEnv(home);

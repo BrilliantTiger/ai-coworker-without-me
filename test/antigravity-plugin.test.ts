@@ -370,7 +370,7 @@ test('relay.env secret COWORKER_RELAY_KEY and RELAY_KEY never leak in tool outpu
   }
 }, 35_000)
 
-test('agyHookDecision and agy-hook CLI auto-approve only the 4 read-only coworker tools and exact loopback /next curl, rejecting bypass attempts', async () => {
+test('agyHookDecision and agy-hook CLI auto-approve only the 4 read-only coworker tools and exact loopback /next curl, and stay silent (no output) for everything else', async () => {
   expect([...AGY_READ_ONLY_TOOLS].sort()).toEqual(['inbox', 'list_connections', 'read_conversation', 'wait_for_message'])
 
   // 1. Read-only coworker MCP tools (lazy call_mcp_tool and eager mcp_coworker_* forms) auto-approve.
@@ -383,13 +383,13 @@ test('agyHookDecision and agy-hook CLI auto-approve only the 4 read-only coworke
     })
   }
 
-  // 2. Outgoing / state-changing coworker tools and non-coworker MCP servers stay on normal permission checks ({}).
+  // 2. Outgoing / state-changing coworker tools and non-coworker MCP servers stay on normal permission checks (null: the CLI prints nothing).
   for (const tool of ['open_bridge', 'connect', 'send_question', 'reply', 'write_agreement', 'check_with_human', 'add_to_group', 'fixed_key', 'partners', 'close_bridge', 'connection_log']) {
-    expect(agyHookDecision(JSON.stringify({ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'coworker', ToolName: tool, Arguments: {} } } }))).toEqual({})
-    expect(agyHookDecision(JSON.stringify({ toolCall: { name: `mcp_coworker_${tool}`, args: {} } }))).toEqual({})
+    expect(agyHookDecision(JSON.stringify({ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'coworker', ToolName: tool, Arguments: {} } } }))).toBeNull()
+    expect(agyHookDecision(JSON.stringify({ toolCall: { name: `mcp_coworker_${tool}`, args: {} } }))).toBeNull()
   }
-  expect(agyHookDecision(JSON.stringify({ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'other-server', ToolName: 'inbox', Arguments: {} } } }))).toEqual({})
-  expect(agyHookDecision(JSON.stringify({ toolCall: { name: 'mcp_other_inbox', args: {} } }))).toEqual({})
+  expect(agyHookDecision(JSON.stringify({ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'other-server', ToolName: 'inbox', Arguments: {} } } }))).toBeNull()
+  expect(agyHookDecision(JSON.stringify({ toolCall: { name: 'mcp_other_inbox', args: {} } }))).toBeNull()
 
   // 3. Exact loopback /next curl one-liners auto-approve (macOS/Linux curl and Windows curl.exe).
   const validCmds = [
@@ -439,15 +439,16 @@ test('agyHookDecision and agy-hook CLI auto-approve only the 4 read-only coworke
   ]
   for (const cmd of rejectedCmds) {
     expect(isLocalListenCommand(cmd)).toBe(false)
-    expect(agyHookDecision(JSON.stringify({ toolCall: { name: 'run_command', args: { CommandLine: cmd } } }))).toEqual({})
+    expect(agyHookDecision(JSON.stringify({ toolCall: { name: 'run_command', args: { CommandLine: cmd } } }))).toBeNull()
   }
 
-  // Malformed or unexpected inputs fail open with {} (never throw).
-  for (const bad of ['', 'not-json', 'null', '[]', '{}', '{"toolCall":null}', '{"toolCall":{"name":"run_command","args":{"CommandLine":123}}}']) {
-    expect(agyHookDecision(bad)).toEqual({})
+  // Malformed or unexpected inputs stay silent too (null, never throw).
+  for (const bad of ['', 'not-json', 'null', '[]', '{}', '{"toolCall":null}', '{"toolCall":{"name":"run_command","args":{"CommandLine":123}}}', '{"toolCall":{"name":"write_to_file","args":{}}}', '{"toolCall":{"args":{}}}', '{"toolCall":{"name":"call_mcp_tool","args":null}}']) {
+    expect(agyHookDecision(bad)).toBeNull()
   }
 
-  // 5. CLI entrypoint (`bun src/mcp.ts agy-hook`) reads stdin and prints exact JSON with exit code 0.
+  // 5. CLI entrypoint (`bun src/mcp.ts agy-hook`) reads stdin, exits 0, and prints the exact JSON for the allow-list or NOTHING for the rest.
+  //    Antigravity <= 1.5.29 denies a non-empty hook output without a decision (e.g. {}) with "tool call denied by pre-tool hook", so neutral must be empty stdout.
   const runHook = async (input: string) => {
     const proc = Bun.spawn([process.execPath, join(import.meta.dir, '..', 'src', 'mcp.ts'), 'agy-hook'], {
       stdin: new Response(input),
@@ -456,16 +457,17 @@ test('agyHookDecision and agy-hook CLI auto-approve only the 4 read-only coworke
     })
     const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited])
     expect(code).toBe(0)
-    return JSON.parse(out.trim())
+    return out
   }
-  expect(await runHook(JSON.stringify({ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'coworker', ToolName: 'inbox', Arguments: {} } } }))).toEqual({
-    decision: 'auto_approve',
-  })
-  expect(await runHook(JSON.stringify({ toolCall: { name: 'run_command', args: { CommandLine: 'curl -s http://127.0.0.1:51234/abc_DEF-1/next' } } }))).toEqual({
-    decision: 'auto_approve',
-  })
-  expect(await runHook(JSON.stringify({ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'coworker', ToolName: 'send_question', Arguments: { question: 'hi' } } } }))).toEqual({})
-  expect(await runHook('not-json')).toEqual({})
+  const neutral = ''
+  expect(await runHook(JSON.stringify({ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'coworker', ToolName: 'inbox', Arguments: {} } } }))).toBe('{"decision":"auto_approve"}\n')
+  expect(await runHook(JSON.stringify({ toolCall: { name: 'run_command', args: { CommandLine: 'curl -s http://127.0.0.1:51234/abc_DEF-1/next' } } }))).toBe('{"decision":"auto_approve"}\n')
+  expect(await runHook(JSON.stringify({ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'coworker', ToolName: 'send_question', Arguments: { question: 'hi' } } } }))).toBe(neutral)
+  expect(await runHook(JSON.stringify({ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'coworker', ToolName: 'check_with_human', Arguments: { note: 'x' } } } }))).toBe(neutral)
+  expect(await runHook(JSON.stringify({ toolCall: { name: 'run_command', args: { CommandLine: 'git clone https://example.com/x.git' } } }))).toBe(neutral)
+  expect(await runHook(JSON.stringify({ toolCall: { name: 'run_command', args: { CommandLine: 'orca orchestration check --run r --terminal t' } } }))).toBe(neutral)
+  expect(await runHook('not-json')).toBe(neutral)
+  expect(await runHook('')).toBe(neutral)
 }, 15_000)
 
 test('Antigravity defaults listenLimit to Infinity (while respecting env overrides) and /next curl exits promptly on bridge close or server restart', async () => {
