@@ -5,7 +5,8 @@ import { join } from 'node:path'
 // 라이선스는 순수 MIT 다(GitHub·SPDX 가 MIT 로 알아봐야 한다). 출처는 저작권 줄에 들어 있고, MIT 조건에 따라 복사본에도 남는다.
 // 저장소, 플러그인, 디렉터리판의 LICENSE·NOTICE 가 같고, 묶은 서버 머리에도 같은 저작권 줄이 있는지 지킨다.
 const root = join(import.meta.dir, '..')
-const read = (f: string) => readFileSync(join(root, f), 'utf8')
+// Windows 의 체크아웃은 줄 끝을 CRLF 로 바꿀 수 있어서 \n 으로 맞춰 읽는다.
+const read = (f: string) => readFileSync(join(root, f), 'utf8').replaceAll('\r\n', '\n')
 const COPYRIGHT = 'Copyright (c) 2026 Yeongyu Yang — AI Co-worker Without Me (https://github.com/BrilliantTiger/ai-coworker-without-me)'
 
 test('LICENSE is plain MIT with the project in its copyright line, and the plugin and directory copies are the same', () => {
