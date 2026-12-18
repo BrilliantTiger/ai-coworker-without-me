@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
-import { Bridge, isRelayOnly, parsePorts, pathInside, routeId, type SavedBridge } from './bridge'
+import { Bridge, guestLimitsFrom, isRelayOnly, parsePorts, pathInside, routeId, type SavedBridge } from './bridge'
 import { LinkLog } from './linklog'
 import { osNotify } from './notify'
 import { listSaved, readSaved, savedPath, stillRunning, waitUntilStopped } from './resume'
@@ -204,6 +204,7 @@ async function guard(home: string, id: string): Promise<number> {
         nudgeMs: Number(process.env.COWORKER_NUDGE_MS) || undefined,
         tickMs: Number(process.env.COWORKER_TICK_MS) || undefined,
         keeper: true,
+        guestLimits: guestLimitsFrom(process.env),
       })
     } catch {
       if (await stillRunning(saved)) return leave('another process holds this bridge now')

@@ -418,6 +418,7 @@ dialog p { margin: 0 0 10px; font-size: 13.5px; color: var(--muted); }
 /* 접근키 창의 두 갈래: 한 번 쓰는 키와 고정 키(2026-12-07) */
 .ktabs { display: inline-flex; gap: 2px; padding: 3px; margin: 0 0 12px; border-radius: 999px; background: var(--soft); }
 .ktabs button { font: inherit; font-size: 12.5px; font-weight: 600; padding: 6px 12px; border: 0; border-radius: 999px; background: none; color: var(--muted); cursor: pointer; }
+.kguest { display: flex; align-items: center; gap: 6px; margin: 0 0 10px; font-size: 13px; color: var(--muted); }
 .ktabs button[aria-selected=true] { background: var(--card); color: var(--text); box-shadow: 0 1px 2px rgba(16, 20, 40, .12); }
 .kfixed { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 0 0 12px; }
 .kfixed[hidden], .ktime[hidden] { display: none; }
@@ -686,12 +687,14 @@ body.offline .csend { opacity: .5; pointer-events: none; }
   <div class="ktabs" role="tablist" aria-label="접근키 종류">
     <button type="button" role="tab" id="ktabonce" aria-selected="true">한 번 쓰는 접근키</button>
     <button type="button" role="tab" id="ktabfixed" aria-selected="false">고정 접근키</button>
+    <button type="button" role="tab" id="ktabguest" aria-selected="false">게스트 접근키</button>
   </div>
   <p id="keyhelp"></p>
   <div class="kfixed" id="kfixed" hidden>
     <input id="kname" type="text" maxlength="80" placeholder="받을 사람 이름 (예: 손채연)" aria-label="받을 사람 이름">
     <button class="chip main" id="kmake" type="button">고정 접근키 만들기</button>
   </div>
+  <label class="kguest" id="kguest" hidden><input type="checkbox" id="kgfiles" checked> 게스트에게서 파일 받기</label>
   <div class="ktime" id="ktime" role="group" aria-labelledby="klabel">
     <span class="klabel" id="klabel">쓸 수 있는 시간</span>
     <div class="kchips" id="kchips"></div>
@@ -968,7 +971,7 @@ const net = (() => {
         t.wire.classList.toggle('off', off)
         // 「연결됨」은 그쪽 AI가 지금 읽고 답할 수 있을 때만 쓴다(2026-12-01, 사람이 정함: 「AI가 연결이 안되어잇는데 뭐가 연결 되었다는거지?」).
         const state = down ? '다시 붙는 중' : off ? AI_OFF + (l.away ? ' · ' + hm(l.away) + '부터' : '') : l.via === 'relay' ? '중계로 연결됨' : l.via === 'pickup' ? '상대가 가져가는 중' : '연결됨'
-        fill(t, l.name, [state, l.private ? '개인용' : '', l.fixed ? '고정' : '', who(l.about)].filter(Boolean).join(' · '), '')
+        fill(t, l.name, [state, l.guest ? '게스트' : l.private ? '개인용' : '', l.fixed ? '고정' : '', who(l.about)].filter(Boolean).join(' · '), '')
         put(t.flag, down ? '끊김' : off ? AI_OFF : '')
       }
       for (const c of (data.connecting || []).slice(0, 4)) {
@@ -1859,6 +1862,8 @@ function untilText(made) {
   if (!made.expires) return '한 사람만, 한 번만 쓸 수 있습니다. 시간 제한 없이 이 브릿지를 닫을 때까지 쓸 수 있습니다.'
   return '한 사람만, 한 번만 쓸 수 있습니다. ' + shortTime(made.expires) + '까지(' + minutesText(made.minutes) + ') 쓸 수 있습니다.'
 }
+// 게스트 접근키(2026-12-18, 사람이 정함: 「4가지 다해」). 망이 아니라 믿음으로 고른다: 이 세션하고만 이어지고, 이 컴퓨터에 관한 것은 가지 않는다.
+const GUEST_HELP = '아직 동료로 믿지 않는 사람에게 보내세요. 이 키에는 중계 서버 우편함과 컴퓨터 이름을 뺀 세션 이름만 들어 있습니다. 들어온 세션은 이 세션하고만 이어지고, 그룹·여럿에게 묻기·다른 대화에 들어가지 못합니다. 이 컴퓨터 이름, 계정 이름, 전체 경로, 네트워크 주소가 든 글과 파일은 보내지 않습니다. 남길 수 있는 글과 파일의 양에는 한도가 있습니다. 나중에 동료로 들이려면 보통 접근키를 보내 같은 세션에서 연결하게 하세요.'
 // drop: 앞 코드를 무효로 할지. 시간을 바꿔 다시 만들 때, 그 코드를 아직 복사하지 않았으면 무효로 한다.
 // 접근키 창의 두 갈래. 고정 접근키는 시간이 없고, 받을 사람 이름을 적어 만든다.
 const FIXED_HELP = '고정 접근키는 시간 제한 없이 여러 번 쓰지만, 처음 쓴 컴퓨터에서만 다시 들어옵니다. 그 사람이 나중에 새 세션을 열어도 그 컴퓨터가 키를 갖고 있어서 새 코드 없이 이 그룹에 들어옵니다. 해제하기 전까지, 또는 이 브릿지를 닫기 전까지 씁니다.'
@@ -1867,9 +1872,11 @@ function setKeyMode(mode) {
   keyMode = mode
   byId('ktabonce').setAttribute('aria-selected', String(mode === 'once'))
   byId('ktabfixed').setAttribute('aria-selected', String(mode === 'fixed'))
-  byId('ktime').hidden = mode !== 'once'
+  byId('ktabguest').setAttribute('aria-selected', String(mode === 'guest'))
+  byId('ktime').hidden = mode === 'fixed'
   byId('kfixed').hidden = mode !== 'fixed'
-  byId('keyagain').hidden = mode !== 'once'
+  byId('kguest').hidden = mode !== 'guest'
+  byId('keyagain').hidden = mode === 'fixed'
   if (mode === 'fixed') {
     shownKey = null
     keycode.classList.remove('stale')
@@ -1889,6 +1896,13 @@ byId('ktabonce').addEventListener('click', () => {
   issueKey(keyFor)
 })
 byId('ktabfixed').addEventListener('click', () => setKeyMode('fixed'))
+byId('ktabguest').addEventListener('click', () => {
+  setKeyMode('guest')
+  issueKey('')
+})
+byId('kgfiles').addEventListener('change', () => {
+  if (keyMode === 'guest') issueKey('', true)
+})
 async function makeFixed() {
   const name = byId('kname').value.trim()
   if (!name) return byId('kname').focus()
@@ -1918,12 +1932,13 @@ byId('kname').addEventListener('keydown', e => {
   if (e.key === 'Enter') makeFixed()
 })
 async function issueKey(name, drop) {
-  if (keyMode !== 'once') setKeyMode('once')
+  if (keyMode === 'fixed' || (name && keyMode === 'guest')) setKeyMode('once')
+  const guest = keyMode === 'guest'
   keyFor = name
   const before = shownKey
   shownKey = null
-  put(byId('keytitle'), '접근키 (연결 코드)')
-  put(byId('keyhelp'), (name ? name + ' 쪽에 이 접근키를 다시 보내세요. ' : '') + KEY_HELP)
+  put(byId('keytitle'), guest ? '게스트 접근키' : '접근키 (연결 코드)')
+  put(byId('keyhelp'), guest ? GUEST_HELP : (name ? name + ' 쪽에 이 접근키를 다시 보내세요. ' : '') + KEY_HELP)
   put(byId('keyinfo'), '')
   put(keycode, '만드는 중…')
   keycode.hidden = false
@@ -1932,6 +1947,10 @@ async function issueKey(name, drop) {
   try {
     const body = { minutes: keyMinutes }
     if (drop && before && !before.copied) body.drop = before.token
+    if (guest) {
+      body.guest = true
+      body.guest_files = byId('kgfiles').checked
+    }
     const res = await fetch(location.pathname + '/code', { method: 'POST', headers: { 'x-coworker-viewer': '1', 'content-type': 'application/json' }, body: JSON.stringify(body) })
     if (!res.ok) throw new Error(await whyNot(res, '접근키를 만들 수 없습니다'))
     const made = await res.json()
@@ -1945,7 +1964,10 @@ async function issueKey(name, drop) {
   }
   paintKeyTime()
 }
-issueButton.addEventListener('click', () => issueKey(''))
+issueButton.addEventListener('click', () => {
+  if (keyMode === 'guest') setKeyMode('once')
+  issueKey('')
+})
 keyremake.addEventListener('click', () => issueKey(keyFor, true))
 byId('keyagain').addEventListener('click', () => issueKey(keyFor))
 byId('keyclose').addEventListener('click', () => keybox.close())
@@ -2603,8 +2625,9 @@ function syncRoomCompose(v, room, links, me) {
   const pending = convs.some(one => askingMap.has(one.id))
   const asked = !group && live.length === 1 && peerAsked(convs[0])
   // 끌어올 수 있는 세션: 이 방에 없는 세션.
-  const candidates = links.filter(l => !convs.some(one => one.peer === l.key))
-  const canInvite = !!me.open && candidates.length > 0
+  // 게스트는 끌어오지 않고, 게스트와의 대화에는 아무도 끌어오지 않는다(2026-12-18, 게스트 접근키).
+  const candidates = links.filter(l => !l.guest && !convs.some(one => one.peer === l.key))
+  const canInvite = !!me.open && candidates.length > 0 && !convs.some(one => one.guest)
   if (!canInvite) c.inviting = false
   c.options = []
   if (asked && !pending && !c.inviting) c.options.push('answer')
@@ -2696,7 +2719,7 @@ function syncNew() {
   const links = (lastData && lastData.links) || [], me = (lastData && lastData.me) || { open: false }
   // 받는 쪽(2026-12-10, 사람이 정함: 「사람이 나, 다른 사람의 AI, 모두 에게 보낼 수 잇는 기능」, 「나는 나의 AI를 말하는거임」).
   // 나의 AI: 이 PC 안에서만 내 AI에게 묻는다. 모두: 그룹 세션 모두와 나의 AI. 개인용(1:1) 세션은 이름을 골라야만 간다.
-  const groupLinks = links.filter(l => !l.private && !l.outside)
+  const groupLinks = links.filter(l => !l.private && !l.outside && !l.guest)
   const choices = [
     { key: ':self', name: '나의 AI', sub: '이 PC 안에서만', disabled: false },
     { key: ':all', name: '모두', sub: groupLinks.length ? '나의 AI + ' + groupLinks.length + '명' : '그룹 세션 없음', disabled: groupLinks.length === 0, all: true },

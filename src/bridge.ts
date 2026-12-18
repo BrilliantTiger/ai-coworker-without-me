@@ -12,6 +12,7 @@ import { assertNoSecrets, findSecrets, type Found } from './secrets'
 import { LinkLog, MAX_LOG_LINES, type LogEntry } from './linklog'
 import { writeOver } from './savefile'
 import { fileText } from './text'
+import { assertNoComputerInfo, cleanGuestName, findComputerInfo, guestFileTexts, guestRelayError, relayPortOf } from './guest'
 import { checkPc, pcClaim, pcIdentity } from './identity'
 import { dropKey, keepKey, savedKeys } from './fixed'
 
@@ -35,7 +36,10 @@ export const routeId = (key: string) => Buffer.from(key, 'base64').toString('bas
 // 연결된 세션마다 붙는 짧은 ID. 이름이 같은 세션이 여럿일 때 하나를 집어 부를 수 있다.
 export const peerId = (key: string) => routeId(key).slice(0, 6)
 // 세션 이름 뒤에 짧은 ID를 붙여 보인다. 이름이 같은 세션이 여럿이어도 하나를 집어 부를 수 있다.
-const labelOf = (p: { key: string; name: string }) => `${p.name} [${peerId(p.key)}]`
+// 소식에 붙이는 표시: 이쪽이 낸 게스트 접근키로 들어온 세션에 관한 소식이다.
+const guestMark = (p: { guest?: boolean; host?: boolean } | undefined) => (isGuestIn(p) ? { guest: true as const } : {})
+// 게스트 세션은 이름 뒤에 (guest) 를 붙인다. 그 이름은 그쪽이 정한 글이라 동료의 이름과 같을 수도 있다. ID는 늘 맨 끝에 둔다.
+const labelOf = (p: { key: string; name: string; guest?: boolean; host?: boolean }) => `${p.name}${isGuestIn(p) ? ' (guest)' : ''} [${peerId(p.key)}]`
 const CLOCK_FIX =
   "Messages are kept and sent once the clocks agree. Turn on automatic date and time on this PC and ask the coworker to do the same (macOS: System Settings > General > Date & Time; Windows: Settings > Time & language > Date & time > Set time automatically)."
 const isLoopback = (addr: string) => addr.startsWith('127.') || addr === '::1' || addr === 'localhost'
@@ -43,6 +47,44 @@ const isLoopback = (addr: string) => addr.startsWith('127.') || addr === '::1' |
 export const isRelayAddr = (addr: string) => /^https?:\/\//.test(addr)
 // 외부용 코드인지. 표시가 있어도 중계 서버의 우편함이 아닌 주소가 섞여 있으면 외부용 코드로 보지 않는다.
 export const isOutsideCode = (code: ConnectionCode) => code.outside === true && code.addrs.every(isRelayAddr)
+// 게스트 접근키(0.24.0부터). 주소가 중계 서버 우편함뿐일 때만 게스트 코드로 본다.
+export const isGuestCode = (code: ConnectionCode) => code.guest === true && code.addrs.every(isRelayAddr)
+// 이쪽이 낸 게스트 접근키로 들어온 세션. 이쪽이 그 세션에 거는 제한은 모두 이것으로 판정한다(그 세션의 판과 상관없다).
+export const isGuestIn = (p: { guest?: boolean; host?: boolean } | undefined) => !!p?.guest && !p.host
+
+// 게스트 세션 하나가 이쪽에 남길 수 있는 양. 믿지 않는 상대라 한도를 둔다. 넘으면 받지 않고 까닭을 알려 준다.
+// sessions: 한 브릿지에 이어 두는 게스트 세션의 수. conversations: 그 세션이 연 대화의 수. messages: 그 세션이 보낸 글의 수.
+// messageBytes: 글 하나의 크기. totalBytes: 그 세션이 보낸 글을 모두 합친 크기. fileBytes: 그 세션의 파일을 모두 합친 크기.
+// 시간으로 지우거나 풀지 않는다.
+export type GuestLimits = { sessions: number; conversations: number; messages: number; messageBytes: number; totalBytes: number; fileBytes: number }
+export const GUEST_LIMITS: GuestLimits = {
+  sessions: 5,
+  conversations: 20,
+  messages: 200,
+  messageBytes: 64 * 1024,
+  totalBytes: 2 * 1024 * 1024,
+  fileBytes: 20 * 1024 * 1024,
+}
+// COWORKER_GUEST_MAX_SESSIONS 같은 설정에서 한도를 읽는다(0.17 의 COWORKER_OUTSIDE_MAX_* 도 읽는다). 크기는 KiB 와 MiB 로 적는다.
+export function guestLimitsFrom(env: Record<string, string | undefined>): Partial<GuestLimits> {
+  const read = (name: string, unit = 1) => {
+    for (const key of [`COWORKER_GUEST_${name}`, `COWORKER_OUTSIDE_${name}`]) {
+      const n = Number(env[key])
+      if (env[key]?.trim() && Number.isFinite(n) && n >= 0) return Math.floor(n * unit)
+    }
+    return undefined
+  }
+  const out: Partial<GuestLimits> = {
+    sessions: read('MAX_SESSIONS'),
+    conversations: read('MAX_CONVERSATIONS'),
+    messages: read('MAX_MESSAGES'),
+    messageBytes: read('MAX_MESSAGE_KB', 1024),
+    totalBytes: read('MAX_TOTAL_MB', 1024 * 1024),
+    fileBytes: read('MAX_FILES_MB', 1024 * 1024),
+  }
+  for (const k of Object.keys(out) as (keyof GuestLimits)[]) if (out[k] === undefined) delete out[k]
+  return out
+}
 // 중계 전용 모드(COWORKER_RELAY_ONLY=on|true|1|yes). 기본은 꺼져 있다.
 export const isRelayOnly = (value: string | undefined) => /^(on|true|1|yes)$/i.test((value ?? '').trim())
 
@@ -100,6 +142,10 @@ export type Peer = {
   // 외부용 코드를 만든 쪽이다(이쪽이 그 코드로 들어갔다). 주소는 코드에 적힌 우편함 그대로 쓰고, 인사로 바꾸지 않는다.
   // outside 이면서 host 가 아니면 이쪽이 만든 외부용 코드로 들어온 세션이다. 그 세션이 적어 보낸 주소로는 아무것도 보내지 않는다.
   host?: boolean
+  // 게스트 접근키로 이어진 상대(0.24.0부터, 2026-12-18 사람이 정함: 「4가지 다해」). 망이 아니라 신뢰로 나눈다.
+  // host 가 아니면 이쪽이 낸 게스트 접근키로 들어온 세션이다: 언제나 개인용이고, 중계 서버 우편함으로만 오가며,
+  // 이 컴퓨터에 관한 것을 보내지 않고, 받는 양에 한도가 있다. host 이면 이쪽이 남의 게스트 접근키로 들어갔다.
+  guest?: boolean
   lastSeen?: number
   lastError?: { kind: LinkError; at: number; detail?: string; addr?: string }
   retryAt?: number
@@ -317,6 +363,8 @@ export type Thread = {
   peerName: string
   // 외부용 코드로 이어진 세션과의 대화다. 그 세션이 떠난 뒤에도 표시가 남는다.
   outside?: boolean
+  // 이쪽이 낸 게스트 접근키로 들어온 세션과의 대화다. 그 세션이 떠난 뒤에도 표시가 남아, 끌어오기와 지난 대화 공유를 막는다.
+  guest?: boolean
   peerAddr?: string
   subject: string
   startedBy: 'me' | 'peer'
@@ -378,9 +426,11 @@ export type BridgeEvent =
   // about: 그 세션이 어느 AI 도구이고 무슨 모델을 어떤 강도로 쓰는지. 상대가 알려 준 만큼만 있다.
   // their_ai_session closed: 그 PC에는 닿았지만 그쪽 AI 세션은 닫혀 있다. 지금 읽고 답할 AI가 없으니 「연결됨」이 아니다. since 부터 닫혀 있다.
   // outside: 외부용 코드로 이어진 세션이다. 그 세션의 이름은 그쪽이 정한 글이라 동료의 이름과 같을 수도 있다. 이름이 아니라 이 표시로 가린다.
-  | { type: 'connected'; peer: string; via?: string; again?: boolean; about?: About; their_ai_session?: 'closed'; since?: string; at: string }
+  | { type: 'connected'; peer: string; via?: string; again?: boolean; about?: About; their_ai_session?: 'closed'; since?: string; guest?: boolean; at: string }
   | {
       type: 'message'
+      // 이쪽이 낸 게스트 접근키로 들어온 세션이 보냈다.
+      guest?: boolean
       thread: string
       from: string
       kind: MessageKind
@@ -421,7 +471,7 @@ export type BridgeEvent =
       files?: { name: string; size: number; sha256: string; saved_to?: string; verified: boolean; problem?: string }[]
       at: string
     }
-  | { type: 'peer_closed'; peer: string; at: string }
+  | { type: 'peer_closed'; peer: string; guest?: boolean; at: string }
   // 개인용으로 이어져 있던 상대가 그룹에 들어왔다. by you: 이쪽이 넣었다. by them: 상대가 이쪽을 자기 그룹에 넣었다.
   // with: 그래서 새로 이어질 세션들. 이어지면 그 세션마다 connected 가 따로 온다.
   | { type: 'grouped'; peer: string; by: 'you' | 'them'; with: string[]; at: string }
@@ -616,6 +666,20 @@ export type HandoffOptions = { note?: string; attach?: string[]; reviewed?: bool
 export const HANDOFF_NOT_SAVED = 'this handoff was shown but could not be saved as a file on this PC. Tell your human, and keep its text another way if it is needed later'
 // 인계를 모르는 옛 판 상대에게 어떻게 갔는지 보낸 AI에게 알린다.
 const HANDOFF_AS_TEXT = 'it runs a coworker older than 0.22.0, which does not know handoffs: it went as a plain message, with the same content attached as HANDOFF.md when that session takes files. Its AI reads it as a normal message'
+// 게스트에게 나가는 글에서 사람이 읽는 칸을 모두 모은다(마지막 그물).
+function wireFields(msg: WireMessage): Record<string, string | undefined> {
+  const a = msg.agreement as Agreement | undefined
+  return {
+    text: msg.text,
+    context: typeof msg.context === 'string' ? msg.context : undefined,
+    category: typeof msg.category === 'string' ? msg.category : undefined,
+    subject: typeof msg.subject === 'string' ? msg.subject : undefined,
+    agreement: a ? JSON.stringify(a) : undefined,
+    handoff: msg.handoff ? JSON.stringify(msg.handoff) : undefined,
+    'file names': Array.isArray(msg.files) ? msg.files.map(f => (f as { name?: string }).name ?? '').join('\n') : undefined,
+  }
+}
+
 function wireText(peer: Peer, text: string, needsHuman?: boolean, kind: 'question' | 'answer' = 'question') {
   if (!needsHuman || peer.can?.includes(kind === 'question' ? 'needs_human' : 'deliver')) return text
   return (KOREAN.test(text) ? NEEDS_HUMAN_NOTE_KO : NEEDS_HUMAN_NOTE_EN) + text
@@ -751,6 +815,10 @@ export type BridgeOptions = {
   tickMs?: number
   // 지킴이 프로세스가 연 다리다(keep.ts). AI가 붙어 있지 않다: 글을 받아 두기만 하고, 상대에게 AI 세션이 닫혀 있다고 알린다.
   keeper?: boolean
+  // 이 세션이 일하는 프로젝트 폴더. 게스트에게 이 경로가 나가지 않게 본다.
+  projectDir?: string
+  // 게스트 세션 하나에 두는 한도. 준 것만 기본값을 바꾼다.
+  guestLimits?: Partial<GuestLimits>
   // 다리가 열릴 때 부른다. 이 프로세스가 죽어도 다리를 이어 열 지킴이를 세워 둔다.
   guard?: () => void
 }
@@ -765,15 +833,18 @@ export type SavedBridge = {
   outsideName?: string
   outsideOnly?: boolean
   outsideFiles?: boolean
+  // 게스트가 보내는 파일을 받을지(기본 받음)와 프로젝트 폴더(0.24.0부터).
+  guestFiles?: boolean
+  projectDir?: string
   publicKey: string
   secretKey: string
   port: number
   peers: Peer[]
   threads: Thread[]
   outbox: Outgoing[]
-  tokens: { token: string; expires: number | null; private: boolean; outside?: boolean }[]
+  tokens: { token: string; expires: number | null; private: boolean; outside?: boolean; guest?: boolean }[]
   // 이미 쓴 코드와 그 코드로 들어온 세션. 같은 세션이 그 코드를 다시 들고 오면 받아 준다.
-  used?: { token: string; key: string; private: boolean; outside?: boolean }[]
+  used?: { token: string; key: string; private: boolean; outside?: boolean; guest?: boolean }[]
   ended?: Ended[]
   // 중계 서버 우편함의 비밀. 다시 켜도 같은 우편함을 쓰므로, 양쪽이 다 다시 켜져도 서로의 우편함을 찾는다.
   relaySecret?: string
@@ -812,6 +883,8 @@ export function isSavedBridge(v: unknown): v is SavedBridge {
     (s.outsideName === undefined || typeof s.outsideName === 'string') &&
     (s.outsideOnly === undefined || typeof s.outsideOnly === 'boolean') &&
     (s.outsideFiles === undefined || typeof s.outsideFiles === 'boolean') &&
+    (s.guestFiles === undefined || typeof s.guestFiles === 'boolean') &&
+    (s.projectDir === undefined || typeof s.projectDir === 'string') &&
     (s.relayOnly === undefined || typeof s.relayOnly === 'boolean') &&
     (s.invites === undefined || Array.isArray(s.invites)) &&
     typeof s.publicKey === 'string' &&
@@ -987,6 +1060,7 @@ const savedPeer = (p: Peer) => ({
   port: p.port,
   private: p.private || undefined,
   outside: p.outside || undefined,
+  guest: p.guest || undefined,
   host: p.host || undefined,
   joining: p.joining || undefined,
   pc: p.pc,
@@ -1018,9 +1092,20 @@ export class Bridge {
   // 같은 포트를 127.0.0.1 에서 따로 연 것. 모든 주소로 연 것과 함께 둘 수 있는 운영체제에서만 있다(listen 의 설명).
   private loopback?: Server<undefined>
   private timer?: ReturnType<typeof setInterval>
-  private tokens = new Map<string, { expires: number; private: boolean; outside?: boolean }>()
+  private tokens = new Map<string, { expires: number; private: boolean; outside?: boolean; guest?: boolean }>()
   private grants = new Map<string, Grant>()
-  private used = new Map<string, { key: string; private: boolean; outside?: boolean }>()
+  private used = new Map<string, { key: string; private: boolean; outside?: boolean; guest?: boolean }>()
+  // 게스트 세션마다 지금까지 받아 둔 양. 저장한 대화에서 다시 센다.
+  private kept = new Map<string, { conversations: number; messages: number; bytes: number }>()
+  // 게스트가 보내는 중인 파일마다 처음 적은 크기.
+  private partialSizes = new Map<string, number>()
+  // 옛 판 게스트에게 한도를 알린 것. 한도마다 한 번만 알린다.
+  private toldLimit = new Set<string>()
+  // 게스트가 보내는 파일을 받을지(기본 받음). 사람이 open_bridge 의 guest_files: false 로 끈다.
+  private guestFiles = true
+  // 이 세션이 일하는 프로젝트 폴더. 게스트에게 이 경로가 나가지 않게 본다.
+  projectDir?: string
+  readonly guestLimits: GuestLimits
   private ended: Ended[] = []
   // 상대마다 다시 붙기를 기다리는 중이면, 그 기다림을 바로 끝내는 함수.
   private retryWakers = new Map<string, () => void>()
@@ -1087,7 +1172,7 @@ export class Bridge {
   private saveMisses = 0
   // close 로 닫았으면 저장한 상태를 지운다. 프로세스가 끝나서 닫힐 때는 다시 켤 때를 위해 남긴다.
   private forget = false
-  private readonly opts: Required<Omit<BridgeOptions, 'home' | 'relay' | 'relayKey' | 'relayOnly' | 'keys' | 'saveTo' | 'clock' | 'keeper' | 'guard'>> & {
+  private readonly opts: Required<Omit<BridgeOptions, 'home' | 'relay' | 'relayKey' | 'relayOnly' | 'keys' | 'saveTo' | 'clock' | 'keeper' | 'guard' | 'projectDir' | 'guestLimits'>> & {
     home?: string
     relay?: string
     relayKey?: string
@@ -1110,6 +1195,8 @@ export class Bridge {
     this.route = routeId(this.key)
     this.name = options.name
     this.relayOnly = !!options.relayOnly
+    this.projectDir = options.projectDir
+    this.guestLimits = { ...GUEST_LIMITS, ...options.guestLimits }
     this.opts = {
       ports: DEFAULT_PORTS,
       addrs: localAddresses,
@@ -1135,11 +1222,14 @@ export class Bridge {
       ...options,
       name: saved.name,
       relayOnly: !!saved.relayOnly || !!options.relayOnly,
+      projectDir: options.projectDir ?? (typeof saved.projectDir === 'string' ? saved.projectDir : undefined),
       keys: { publicKey: fromB64(saved.publicKey), secretKey: fromB64(saved.secretKey) },
     })
     b.about = cleanAbout(saved.about)
+    if (saved.guestFiles === false) b.guestFiles = false
     for (const p of saved.peers) {
-      const isPrivate = p.private || p.outside || undefined
+      const guestIn = !!p.guest && !p.host
+      const isPrivate = p.private || p.outside || p.guest || undefined
       const groupKeys = isPrivate ? undefined : cleanGroupKeys((p as { groupKeys?: unknown }).groupKeys)
       b.peers.set(p.key, {
         key: p.key,
@@ -1148,12 +1238,13 @@ export class Bridge {
         can: cleanCan((p as { can?: unknown }).can),
         // 예전 외부용 코드로 이어진 세션(0.17 이하). 제한은 없고, 닿는 길만 그대로 둔다.
         // 이쪽이 만든 코드로 들어온 세션에는 주소가 없다. 그 세션이 이쪽 우편함에 와서 가져간다.
-        addrs: p.outside && !p.host ? [] : p.addrs,
+        addrs: (p.outside && !p.host) || guestIn ? [] : p.addrs,
         port: p.port,
         private: isPrivate,
         outside: p.outside || undefined,
-        host: (p.outside && p.host) || undefined,
-        directFailed: p.outside && !p.host ? true : undefined,
+        guest: p.guest || undefined,
+        host: ((p.outside || p.guest) && p.host) || undefined,
+        directFailed: (p.outside && !p.host) || guestIn ? true : undefined,
         joining: (p.private && p.joining) || undefined,
         lastSeen: typeof p.lastSeen === 'number' ? p.lastSeen : undefined,
         token: isToken(p.token) ? p.token : undefined,
@@ -1168,9 +1259,9 @@ export class Bridge {
     // 글로만 답이 필요 없다고 적은 알림을 알아보기 전(0.10 이하)에 저장한 대화도 알림으로 표시한다.
     for (const t of b.threads.values()) for (const m of t.messages ?? []) if (m.kind === 'question' && !m.noAnswer && saysNoAnswer(m.text)) m.noAnswer = true
     b.outbox = saved.outbox.filter(o => b.peers.has(o.peer))
-    for (const t of saved.tokens) b.tokens.set(t.token, { expires: t.expires ?? Infinity, private: !!t.private || !!t.outside, outside: t.outside || undefined })
+    for (const t of saved.tokens) b.tokens.set(t.token, { expires: t.expires ?? Infinity, private: !!t.private || !!t.outside || !!t.guest, outside: t.outside || undefined, guest: t.guest || undefined })
     for (const u of saved.used ?? [])
-      if (typeof u?.token === 'string' && typeof u.key === 'string') b.used.set(u.token, { key: u.key, private: !!u.private || !!u.outside, outside: u.outside || undefined })
+      if (typeof u?.token === 'string' && typeof u.key === 'string') b.used.set(u.token, { key: u.key, private: !!u.private || !!u.outside || !!u.guest, outside: u.outside || undefined, guest: u.guest || undefined })
     for (const g of saved.grants ?? []) if (isGrant(g)) b.grants.set(g.id, g)
     for (const k of saved.partners ?? []) if (typeof k === 'string' && b.peers.has(k)) b.partners.add(k)
     for (const inv of saved.invites ?? [])
@@ -1285,8 +1376,10 @@ export class Bridge {
       outbox: this.outbox.filter(o => o.payload.type !== 'peer_req' && o.payload.type !== 'peer_res'),
       tokens: [...this.tokens]
         .filter(([, t]) => t.expires > Date.now())
-        .map(([token, t]) => ({ token, expires: Number.isFinite(t.expires) ? t.expires : null, private: t.private, outside: t.outside || undefined })),
-      used: [...this.used].map(([token, u]) => ({ token, key: u.key, private: u.private, outside: u.outside || undefined })),
+        .map(([token, t]) => ({ token, expires: Number.isFinite(t.expires) ? t.expires : null, private: t.private, outside: t.outside || undefined, guest: t.guest || undefined })),
+      used: [...this.used].map(([token, u]) => ({ token, key: u.key, private: u.private, outside: u.outside || undefined, guest: u.guest || undefined })),
+      guestFiles: this.guestFiles ? undefined : false,
+      projectDir: this.projectDir,
       grants: this.grants.size ? [...this.grants.values()] : undefined,
       partners: this.partners.size ? [...this.partners] : undefined,
       relayOnly: this.relayOnly || undefined,
@@ -1319,9 +1412,60 @@ export class Bridge {
     return this.opts.relay && this.relayBox ? `${this.opts.relay}/v1/box/${this.relayBox}` : undefined
   }
 
-  // 외부 상대에게 보여 줄 이 세션의 이름. 컴퓨터 이름이나 폴더 경로는 넣지 않는다.
-  private canFor(_peer: Peer | undefined): string[] {
-    return CAN
+  // 상대에게 알리는 「할 수 있는 것」. 게스트에게는 그룹에 관한 것을 알리지 않고, 파일을 받지 않기로 했으면 files 도 뺀다.
+  private canFor(peer: Peer | undefined): string[] {
+    if (!isGuestIn(peer)) return CAN
+    return CAN.filter(c => !['group', 'fixed', 'peer_relay', 'group_keys', 'rooms'].includes(c) && (c !== 'files' || this.guestFiles))
+  }
+
+  // 게스트에게 보이는 이 세션의 이름: AI 도구 이름(about.app). 없으면 기본 이름에서 「@ 컴퓨터」와 폴더를 뗀 것.
+  // 컴퓨터 정보가 걸리면 coworker 라고만 한다.
+  nameFor(peer: Peer | boolean | undefined): string {
+    const guest = typeof peer === 'boolean' ? peer : !!peer?.guest
+    if (!guest) return this.name
+    const name = this.about?.app || this.name.replace(/\s*@\s*.*$/, '').replace(/^.*·\s*/, '').trim() || 'coworker'
+    return findComputerInfo({ name }, [this.projectDir]).length ? 'coworker' : name
+  }
+
+  // 게스트에게 알리는 이 세션의 소개. 컴퓨터 정보가 걸리는 항목은 뺀다.
+  private aboutFor(peer: Peer | undefined): About | undefined {
+    if (!peer?.guest || !this.about) return this.about
+    const out: About = {}
+    for (const k of ['app', 'model', 'effort'] as const) if (this.about[k] && !findComputerInfo({ [k]: this.about[k] }, [this.projectDir]).length) out[k] = this.about[k]
+    return Object.keys(out).length ? out : undefined
+  }
+
+  // 게스트에게 알리는 주소와 포트: 중계 서버 우편함 하나와 중계 서버의 포트.
+  private guestAddrs(): string[] {
+    const box = this.relayAddr()
+    return box ? [box] : []
+  }
+
+  private guestPort(): number {
+    return this.opts.relay ? relayPortOf(this.opts.relay) : 443
+  }
+
+  // 게스트에게 나가는 글에 이 컴퓨터에 관한 것이 있으면 보내지 않는다. 게스트가 아니면 아무것도 하지 않는다.
+  // 게스트로 이어진 사이면 양쪽이 같다(0.17 의 외부용 코드처럼): 이쪽이 낸 게스트 키로 들어온 세션에도, 이쪽이 게스트로 들어간 상대에게도.
+  private guardGuest(peers: (Peer | undefined)[], fields: Record<string, string | undefined>) {
+    if (peers.some(p => p?.guest)) assertNoComputerInfo(fields, [this.projectDir])
+  }
+
+  // 게스트에게는 혼자만 묻는다. 다른 세션과 함께 고르면 아무것도 보내지 않는다(서로의 이름과 방이 섞이지 않게).
+  private assertGuestAlone(peers: (Peer | undefined)[]) {
+    if (peers.length > 1 && peers.some(isGuestIn)) throw new Error('nothing was sent: a guest session is asked on its own, not together with other sessions. Ask it in a separate message')
+  }
+
+  // 게스트 파일을 받을지(기본 받음). 바뀌면 이어진 게스트에게 「할 수 있는 것」을 다시 알린다.
+  setGuestFiles(allow: boolean) {
+    if (this.guestFiles === allow) return
+    this.guestFiles = allow
+    this.dirty()
+    for (const peer of this.peers.values()) if (isGuestIn(peer)) this.greet(peer)
+  }
+
+  get takesGuestFiles() {
+    return this.guestFiles
   }
 
   // 이 키의 짧은 ID가 이 다리의 ID나, 이미 이어진 다른 세션의 ID와 같은지.
@@ -1391,13 +1535,21 @@ export class Bridge {
   }
 
   // newCode 와 같고, 만든 코드의 토큰과 끝나는 때(제한 없으면 Infinity)도 돌려준다.
-  makeCode(options: { private?: boolean; ttlMs?: number | null } = {}): { code: string; token: string; expires: number } {
+  makeCode(options: { private?: boolean; ttlMs?: number | null; guest?: boolean } = {}): { code: string; token: string; expires: number } {
     this.open()
+    // 게스트 접근키(0.24.0부터): 중계 서버가 작동할 때만 만든다. 코드에는 우편함과 중계 포트, 컴퓨터 정보를 뺀 이름만 싣는다.
+    // 중계 서버가 없으면 이 PC의 주소로 물러서지 않고 만들지 않는다.
+    if (options.guest) {
+      const box = this.relayAddr()
+      if (!this.opts.relay || this.relayState !== 'ok' || !box) throw new Error(guestRelayError(this.opts.relay, this.relayState))
+    }
     const token = randomToken()
     const ttlMs = options.ttlMs === undefined ? this.opts.tokenTtlMs : options.ttlMs
     const expires = ttlMs === null ? Infinity : Date.now() + ttlMs
-    this.tokens.set(token, { expires, private: !!options.private })
-    this.lastCode = encodeCode({ v: 1, name: this.name, addrs: this.addrs(), port: this.port, key: this.key, token, ...(options.private ? { private: true } : {}) })
+    this.tokens.set(token, { expires, private: !!options.private || !!options.guest, ...(options.guest ? { guest: true } : {}) })
+    this.lastCode = options.guest
+      ? encodeCode({ v: 1, name: this.nameFor(true), addrs: this.guestAddrs(), port: this.guestPort(), key: this.key, token, private: true, guest: true })
+      : encodeCode({ v: 1, name: this.name, addrs: this.addrs(), port: this.port, key: this.key, token, ...(options.private ? { private: true } : {}) })
     this.writeState()
     this.dirty()
     return { code: this.lastCode, token, expires }
@@ -1425,6 +1577,7 @@ export class Bridge {
   // 옛 판이면 보내지 못한다: 사람이 코드를 복사해 보낸다. 신원 서명을 보내지 않은 세션(옛 판)에는 묶을 PC가 없어서 하지 않는다.
   async allowFixed(to: string): Promise<{ id: string; code: string; sent: boolean; peer: string }> {
     const peer = await this.resolvePeer(to)
+    if (isGuestIn(peer)) throw new Error(`${labelOf(peer)} joined with a guest key; a fixed access key is for colleagues in the group, not for guests`)
     if (!peer.pc) throw new Error(`${labelOf(peer)} runs a version older than 0.18.0, so its computer cannot be told apart; make a fixed key for that person instead (open_bridge with fixed_for), and they connect with it once after updating`)
     let grant = [...this.grants.values()].find(g => g.pc === peer.pc)
     if (!grant) {
@@ -1636,7 +1789,9 @@ export class Bridge {
   }
 
   // hello_ack 에 붙이는 것: 이 PC의 신원 서명과, 이 브릿지의 지금 주소와 포트(상대가 받아 둔 고정 키를 고친다).
+  // 게스트에게는 신원 서명을 주지 않고(고정 접근키가 없다), 주소는 우편함과 중계 포트만 준다.
   private ackExtra(to: string) {
+    if (isGuestIn(this.peers.get(to))) return { addrs: this.guestAddrs(), port: this.guestPort() }
     return { pc: this.pcProof(to), addrs: this.addrs(), port: this.port }
   }
 
@@ -1659,6 +1814,8 @@ export class Bridge {
     if (code.key === this.key) throw new Error('that is this session\'s own code; give it to your coworker instead')
     // 0.17 이하가 만든 외부용 코드. 주소는 중계 서버의 우편함뿐이라 그 우편함으로만 오간다. 이쪽이 숨기는 것은 없다.
     const outside = isOutsideCode(code)
+    // 게스트 접근키(0.24.0부터)로 들어간다. 그 상대에게는 이 PC의 주소와 신원 서명, 「@ 컴퓨터」를 적지 않는다(helloFor).
+    const guest = !outside && isGuestCode(code)
     const wantPrivate = options.private === true
     if (this.relayOnly && !code.addrs.some(isRelayAddr))
       throw new Error('cannot connect with relay_only: that connection code has no relay mailbox (only direct network addresses), so connecting would expose this computer\'s network address')
@@ -1680,6 +1837,15 @@ export class Bridge {
     if (known) {
       // 이미 이어진 상대의 코드를 다시 넣었다. 코드에 적힌 주소를 더해 두고 바로 다시 붙어 본다.
       // 닿지 않아도 끊긴 것으로 보지 않는다. 사람이 닫기 전까지 스스로 다시 붙는다.
+      // 게스트로 들어가 있던 상대가 이번에 보통(동료용) 코드를 주었다: 그 상대가 이쪽을 동료로 올린다. 게스트 표시를 풀고 코드의 주소를 쓴다.
+      if (known.guest && known.host && !guest) {
+        known.guest = undefined
+        known.host = undefined
+        known.directFailed = false
+        known.addrs = code.addrs.slice(0, MAX_ADDRS)
+        known.port = code.port
+        this.log.write('guest_promoted', { id: peerId(known.key), peer: known.name })
+      }
       known.addrs = [...new Set([...known.addrs, ...code.addrs])].slice(0, MAX_ADDRS)
       known.token ??= code.token
       this.wakeRetry(known.key)
@@ -1695,8 +1861,9 @@ export class Bridge {
       addrs: code.addrs,
       port: code.port,
       outside: outside || undefined,
-      host: outside || undefined,
-      private: outside || wantPrivate || !!code.private || undefined,
+      guest: guest || undefined,
+      host: outside || guest || undefined,
+      private: outside || guest || wantPrivate || !!code.private || undefined,
       token: code.token,
     }
     let reply: Payload
@@ -1720,7 +1887,7 @@ export class Bridge {
       throw new Error('unexpected answer from the other session')
     }
     peer.name = String(reply.name).slice(0, MAX_NAME)
-    peer.private = !!reply.private || outside || wantPrivate
+    peer.private = !!reply.private || outside || guest || wantPrivate
     peer.token ??= code.token
     if (peer.given) this.used.set(peer.given, { key: peer.key, private: peer.private, outside: outside || undefined })
     this.addPeer(peer, { how: code.fixed ? 'fixed key' : 'code' })
@@ -1761,11 +1928,13 @@ export class Bridge {
         // 그쪽 AI 세션이 닫혀 있다. 닿기는 한다: 그 PC의 지킴이가 받아 둔다.
         ...(peer.away ? { away: peer.away } : {}),
         // 개인용으로 이어진 상대다. 화면에서 그룹에 넣을 수 있다. joining: 넣으라고 했고 상대가 받아들이기를 기다린다.
-        ...(peer.private ? { private: true as const } : {}),
+        // 게스트는 그룹에 넣지 않는다: 개인용 표시 대신 guest 를 단다. 화면은 그룹에 넣기·고정 허용을 보이지 않는다.
+        ...(peer.private && !isGuestIn(peer) ? { private: true as const } : {}),
+        ...(isGuestIn(peer) ? { guest: true as const } : {}),
         ...(peer.joining ? { joining: true as const } : {}),
         // 고정 접근키: fixed 는 그 세션의 PC에 고정 키가 있다. canFix 는 「고정 허용」을 할 수 있다(0.18.0 이상이고 아직 없다).
         ...(peer.grant || this.fixedFor(peer).grant ? { fixed: true as const } : {}),
-        ...(this.fixedFor(peer).can ? { canFix: true as const } : {}),
+        ...(this.fixedFor(peer).can && !peer.guest ? { canFix: true as const } : {}),
         via: peer.lastAddr ? (isRelayAddr(peer.lastAddr) ? ('relay' as const) : ('direct' as const)) : peer.lastVia ? ('relay' as const) : pulling ? ('pickup' as const) : ('direct' as const),
       }
     })
@@ -1776,7 +1945,7 @@ export class Bridge {
   async ask(to: string | undefined, question: string, context?: string, files?: string[], reviewed = false) {
     const peer = await this.resolvePeer(to)
     if (files?.length) await this.assertTakesFiles([peer])
-    return this.sendQuestion(peer, question, context, undefined, false, undefined, this.stage(files, reviewed))
+    return this.sendQuestion(peer, question, context, undefined, false, undefined, this.stage(files, reviewed, !!peer.guest))
   }
 
   // to 가 여러 명이나 everyone 이면 받는 사람마다 대화를 하나씩 만들고 같은 ask 로 묶는다. 한 명이면 ask 와 같다.
@@ -1792,8 +1961,10 @@ export class Bridge {
   // 받은 AI는 답하지 않고 이어서 일하며, 궁금한 것은 같은 대화에 reply 로 묻는다. needsHuman 이면 받는 쪽 사람 화면에도 바로 뜬다(0.21.0 규칙).
   // 인계를 모르는 옛 판(can 에 handoff 가 없음)에게는 안내를 붙인 일반 글과 HANDOFF.md 첨부로 보낸다. 양쪽 PC에 같은 내용을 handoffs/ 에 남긴다.
   async handoff(to: string | string[] | undefined, input: HandoffInput, opts: HandoffOptions = {}) {
+    const peers = await this.resolvePeers(to)
     const handoff: Handoff = {
-      by: this.name,
+      // 게스트에게는 컴퓨터 정보를 뺀 이름을 적는다(게스트는 다른 세션과 함께 받지 않는다).
+      by: this.nameFor(peers.length === 1 ? peers[0] : undefined),
       goal: input.goal,
       done: input.done ?? [],
       doing: input.doing ?? [],
@@ -1806,7 +1977,8 @@ export class Bridge {
     const note = opts.note?.trim() || undefined
     const text = [`# ${handoffTitle(handoff)}`, ...(note ? [note] : []), renderHandoff(handoff)].join('\n\n')
     this.checkText({ handoff: text })
-    const peers = await this.resolvePeers(to)
+    this.assertGuestAlone(peers)
+    this.guardGuest(peers, { handoff: text })
     // 인계를 아는지 모르는 상대에게는 한 번 물어본다(그사이 새 판으로 올렸을 수 있다).
     await Promise.all(peers.filter(p => !p.can?.includes('handoff') && !this.down.has(p.key)).map(p => this.refreshCan(p)))
     // 인계를 모르지만 파일은 받는 상대에게 붙일 HANDOFF.md. 받을 파일 수가 이미 꽉 찼으면 글로만 간다.
@@ -1971,6 +2143,9 @@ export class Bridge {
         return p
       })
       if (guests.some(p => roomThreads.some(t => t.peer === p.key))) throw new Error('a chosen session is already in this conversation')
+      // 게스트는 대화에 끌어오지 않고, 게스트와의 대화(게스트가 떠난 뒤에도)에는 다른 세션을 끌어오지 않는다.
+      if (guests.some(isGuestIn)) throw new Error('a guest session is not brought into a conversation')
+      if (roomThreads.some(t => t.guest || isGuestIn(this.peers.get(t.peer)))) throw new Error('a conversation with a guest session is not shared with other sessions')
       if (invite.share === 'history') {
         history = this.transcript(roomThreads)
         this.checkText({ context: history })
@@ -2116,7 +2291,11 @@ export class Bridge {
       if (loose.length !== 1) throw new Error(loose.length ? `more than one session matches "${n}"; use its id` : `no connected session matches "${n}"`)
       return loose[0]!
     }
-    for (const n of add) this.partners.add(pick(n).key)
+    for (const n of add) {
+      const p = pick(n)
+      if (isGuestIn(p)) throw new Error(`${labelOf(p)} joined with a guest key; a guest session cannot be a partner`)
+      this.partners.add(p.key)
+    }
     for (const n of remove) {
       const p = [...this.partners].map(k => this.peers.get(k)).find(p => p && (p.name === n || peerId(p.key) === n || p.name.includes(n)))
       if (p) this.partners.delete(p.key)
@@ -2141,12 +2320,14 @@ export class Bridge {
   // what: opened(대화가 막 열림), later(열린 방에 새 글). who: 그 글을 쓴 쪽.
   withPartners(thread: Thread, what: 'opened' | 'later', who: string, text: string, context?: string) {
     if (!this.partners.size || this.partners.has(thread.peer)) return
+    // 게스트와의 대화는 짝에게도 넘기지 않는다(끌어오기를 막는 것과 같은 까닭).
+    if (thread.guest || isGuestIn(this.peers.get(thread.peer))) return
     const room = this.roomKey(thread)
     const inRoom = this.roomThreads(room)
     const ko = KOREAN.test(text + thread.subject)
     for (const key of this.partners) {
       const p = this.peers.get(key)
-      if (!p || p.key === thread.peer || p.outside) continue
+      if (!p || p.key === thread.peer || p.outside || isGuestIn(p)) continue
       // 그룹 방에 이미 든 짝은 방의 글을 이미 받는다. 다시 알리지 않는다.
       if (thread.roomMembers?.some(m => m.key === key)) continue
       const theirs = inRoom.find(t => t.peer === key)
@@ -2234,10 +2415,11 @@ export class Bridge {
   // byHuman: 사람이 대화 보기 화면에서 직접 쓴 질문이다(askAsHuman).
   private async askPeers(peers: Peer[], question: string, context?: string, answers: AnswerMode = 'all', noAnswer = false, category?: string, files?: string[], reviewed = false, extra: QuestionExtra = {}) {
     // 파일은 아무에게도 보내기 전에 모두 확인한다. 받는 사람마다 사본을 따로 둔다(한 사람에게 다 가면 그 사본만 지운다).
+    this.assertGuestAlone(peers)
     if (files?.length) await this.assertTakesFiles(peers)
     // 인계를 모르는 옛 판 상대에게는 HANDOFF.md 를 함께 붙인다(파일을 받는 판이면).
     const extraFile = (p: Peer) => (extra.handoffFile && !p.can?.includes('handoff') && p.can?.includes('files') ? [...(files ?? []), extra.handoffFile] : files)
-    const staged = peers.map(p => this.stage(extraFile(p), reviewed))
+    const staged = peers.map(p => this.stage(extraFile(p), reviewed, !!p.guest))
     if (peers.length === 1) return this.sendQuestion(peers[0]!, question, context, undefined, noAnswer, category, staged[0], extra)
     // 함께 물은 세션의 이름은 서로에게 간다. 외부 세션의 이름은 거기에 넣지 않는다.
     const ask: AskInfo = { id: randomUUID().slice(0, 8), to: peers.map(p => p.name), answers }
@@ -2263,6 +2445,7 @@ export class Bridge {
   private async sendQuestion(peer: Peer, question: string, context?: string, ask?: AskInfo, noAnswer = false, category?: string, files: FileNote[] = [], extra: QuestionExtra = {}) {
     const byHuman = extra.byHuman === true
     this.checkText({ question, context, category })
+    this.guardGuest([peer], { question, context, category, note: extra.note, ...(extra.handoff ? { handoff: renderHandoff(extra.handoff) } : {}) })
     const label = cleanCategory(category)
     const handoff = extra.handoff
     // 인계를 아는 상대면 handoff 항목을 함께 보내고, 모르면 안내를 붙인 글로 보낸다.
@@ -2280,16 +2463,17 @@ export class Bridge {
       ...(byHuman ? { startedByHuman: true } : {}),
       ...(extra.room ? { room: extra.room } : {}),
       ...(extra.wireRoom ? { roomMembers: extra.wireRoom.members } : {}),
+      ...(isGuestIn(peer) ? { guest: true } : {}),
       messages: [],
     }
     this.threads.set(thread.id, thread)
     // 표시하지 않고 글에 답이 필요 없다고만 적어도 알림으로 보낸다.
-    // 외부 상대에게는 다른 연결된 세션 이름 목록(ask.to)을 보내지 않는다.
+    // 게스트에게는 다른 연결된 세션 이름 목록(ask.to)을 보내지 않는다.
     const notice = noAnswer || saysNoAnswer(question) ? { noAnswer: true } : {}
-    const wireAsk = { ask }
+    const wireAsk = isGuestIn(peer) ? {} : { ask }
     const mark = { ...(byHuman ? { byHuman: true } : {}), ...(extra.needsHuman && !notice.noAnswer ? { needsHuman: true } : {}) }
     const gid = extra.groupMsgId ? { groupMsgId: extra.groupMsgId } : {}
-    const onWire = handoff && !knows ? oldPeerText(handoff, this.name, extra.note) : question
+    const onWire = handoff && !knows ? oldPeerText(handoff, this.nameFor(peer), extra.note) : question
     const msg: WireMessage = { id: randomUUID(), thread: thread.id, subject: thread.subject, kind: 'question', text: wireText(peer, onWire, mark.needsHuman), context, ...wireAsk, ...notice, ...mark, category: label, ...(knows ? { handoff } : {}), ...wireFiles(files), ...(extra.wireRoom ? { room: extra.wireRoom } : {}), ...gid, at: now() }
     thread.messages.push({ id: msg.id, from: 'me', kind: msg.kind, text: question, context: msg.context, ...notice, ...mark, ...(handoff ? { handoff } : {}), ...gid, ...(extra.alsoAsked ? { alsoAsked: true } : {}), ...(files.length ? { files } : {}), at: msg.at })
     this.changed()
@@ -2330,12 +2514,13 @@ export class Bridge {
     this.checkText({ answer: text })
     const peer = this.peers.get(thread.peer)
     if (!peer) throw new Error(`${thread.peerName} is no longer connected`)
+    this.guardGuest([peer], { answer: text })
     if (opts.to !== undefined) {
       const names = (Array.isArray(opts.to) ? opts.to : [opts.to]).map(n => n.trim()).filter(Boolean)
       if (names.some(n => !this.memberMatches({ key: peer.key, name: peer.name }, n))) throw new Error(`this conversation is only with ${peer.name}; "to" picks people only in a group room`)
     }
     if (opts.files?.length) await this.assertTakesFiles([peer])
-    const files = this.stage(opts.files, opts.reviewed)
+    const files = this.stage(opts.files, opts.reviewed, !!peer.guest)
     const human = opts.human ? { human: true, ...(opts.declined ? { declined: true } : {}) } : {}
     const quiet = opts.noAnswer ? { noAnswer: true } : {}
     const ask = opts.needsHuman ? { needsHuman: true } : {}
@@ -2397,6 +2582,7 @@ export class Bridge {
     const first = origin ?? threads.find(t => t.status !== 'closed' && t.status !== 'agreed') ?? threads[0]!
     if (!(opts.human && first.status === 'agreed')) this.assertOpen(first)
     this.checkText({ answer: text })
+    this.guardGuest(threads.map(t => this.peers.get(t.peer)), { answer: text })
     if (!opts.human) {
       const n = this.roomReplies(room)
       if (n >= MAX_ROOM_REPLIES_PER_TURN)
@@ -2449,7 +2635,7 @@ export class Bridge {
         pair = { id: this.pairThreadId(room, peer.key), peer: peer.key, peerName: peer.name, peerAddr: whereIs(peer), subject: first.subject, startedBy: 'me', status: 'waiting_for_peer', category: first.category, room, roomMembers: shared, messages: [] }
         this.threads.set(pair.id, pair)
       }
-      const files = this.stage(opts.files, opts.reviewed)
+      const files = this.stage(opts.files, opts.reviewed, !!peer.guest)
       // 옛 판에게 새로 여는 대화는 그 판이 아는 모양(누가 쓴 글인지 적은 알림)으로 보낸다.
       const old = fresh && !peer.can?.includes('rooms')
       const kind: MessageKind = old ? 'question' : 'answer'
@@ -2486,6 +2672,7 @@ export class Bridge {
     this.checkText({ note })
     const peer = this.peers.get(thread.peer)
     if (!peer) throw new Error(`${thread.peerName} is no longer connected`)
+    this.guardGuest([peer], { note })
     const before = thread.status
     const msg: WireMessage = { id: randomUUID(), thread: thread.id, kind: 'note', text: note, at: now() }
     thread.messages.push({ id: msg.id, from: 'me', kind: 'note', text: note, at: msg.at })
@@ -2515,7 +2702,8 @@ export class Bridge {
     }
     this.checkText(fields)
     const peer = this.peers.get(thread.peer)
-    const me = this.name
+    this.guardGuest([peer], fields)
+    const me = this.nameFor(peer)
     const agreement: Agreement = {
       by: me,
       conclusion: input.conclusion,
@@ -2660,6 +2848,8 @@ export class Bridge {
           group: !peer.private,
           // 외부용 코드로 이어진 세션이다. refused: 한도를 넘어 받지 않은 횟수.
           outside: peer.outside || undefined,
+          // 이쪽이 낸 게스트 접근키로 들어온 세션이다(guest), 또는 이쪽이 남의 게스트 접근키로 들어갔다(guest_of).
+          ...(isGuestIn(peer) ? { guest: true } : peer.guest ? { guest_of: true } : {}),
           refused: this.refusedFrom(peer) || undefined,
           joining_group: peer.joining
             ? peer.can?.includes('group')
@@ -2711,6 +2901,7 @@ export class Bridge {
         id: t.id,
         with: t.peerName,
         outside: t.outside || undefined,
+        guest: t.guest || undefined,
         subject: t.subject,
         category: t.category,
         status: t.status,
@@ -2866,15 +3057,16 @@ export class Bridge {
 
   // 바로 온 요청이든 중계 서버의 우편함에서 꺼낸 요청이든 같게 처리한다. seenAt 은 바로 왔을 때 상대의 IP다.
   // hold: 답을 오래 붙잡아 둘 요청이면 부른다. 조용한 연결을 끊는 시간을 이 요청에서는 끈다.
-  private async respond(sealed: unknown, seenAt: string | undefined, relayed = false, hold?: () => void): Promise<{ status: number; body: string }> {
+  // byPeer: 그룹 세션이 넘겨준 봉투다(peer_req). 중계 서버 우편함으로 온 것(relayed)과 달리, 게스트 토큰과 게스트 세션의 요청은 받지 않는다.
+  private async respond(sealed: unknown, seenAt: string | undefined, relayed = false, hold?: () => void, byPeer = false): Promise<{ status: number; body: string }> {
     try {
-      return await this.respondInner(sealed, seenAt, relayed, hold)
+      return await this.respondInner(sealed, seenAt, relayed, hold, byPeer)
     } catch {
       return { status: 500, body: 'error' }
     }
   }
 
-  private async respondInner(sealed: unknown, seenAt: string | undefined, relayed: boolean, hold?: () => void): Promise<{ status: number; body: string }> {
+  private async respondInner(sealed: unknown, seenAt: string | undefined, relayed: boolean, hold?: () => void, byPeer = false): Promise<{ status: number; body: string }> {
     const payload = open(sealed, this.keys) as Payload | null
     if (!payload) return { status: 403, body: 'forbidden' }
     // 다시 온 봉투는 거절하되 403 은 쓰지 않는다. 보낸 쪽이 같은 봉투를 다른 주소로 다시 보낸 것일 수도 있어서, 연결을 끊지 않고 다시 보내게 한다.
@@ -2923,9 +3115,19 @@ export class Bridge {
       if (payload.type !== 'hello' || !isHelloFields(payload)) return forbidden
       const invite = this.invites.get(from)
       const invited = !!invite
-      // 외부용 코드는 중계 서버로만 받는다. 직접 들어온 요청이 토큰을 먼저 써 버리지 않게 꺼내기 전에 거절한다.
-      const outsideToken = typeof payload.token === 'string' && !!(this.tokens.get(payload.token)?.outside || this.used.get(payload.token)?.outside)
-      if (!invited && !relayed && outsideToken) return forbidden
+      // 외부용 코드(0.17 이하)와 게스트 접근키는 중계 서버 우편함으로만 받는다. 직접 들어온 요청이 토큰을 먼저 써 버리지 않게 꺼내기 전에 거절한다.
+      const tokenOf = typeof payload.token === 'string' ? (this.tokens.get(payload.token) ?? this.used.get(payload.token)) : undefined
+      const guestToken = !!tokenOf?.guest
+      const outsideToken = !!tokenOf?.outside || guestToken
+      if (!invited && (!relayed || (guestToken && byPeer)) && outsideToken) return forbidden
+      // 게스트는 정한 수까지만 이어 둔다. 꽉 찼으면 코드를 쓰지 않고 까닭을 알려 준다. 자리가 나면 같은 코드로 들어온다.
+      if (!invited && guestToken && !this.used.has(payload.token as string) && [...this.peers.values()].filter(isGuestIn).length >= this.guestLimits.sessions) {
+        this.logEvery('full', 'refused_stranger', { reason: `${this.guestLimits.sessions} guest sessions are connected, the most this bridge takes` })
+        return answer({
+          type: 'refused',
+          reason: `that session already has ${this.guestLimits.sessions} guest sessions connected, the most it takes. This key was not used up: it works as soon as one of them has left, until it expires`,
+        })
+      }
       const why = invited ? undefined : this.whyRefused(payload.token, from)
       // 짧은 ID가 이미 쓰이고 있으면 들이지 않는다. 들이면 그 ID가 두 세션을 가리켜, ID로 부른 글이 다른 세션에 갈 수 있다. 코드는 쓰지 않는다.
       if (!invited && outsideToken && !why && this.shortIdTaken(from)) {
@@ -2947,24 +3149,27 @@ export class Bridge {
         this.logEvery('stranger', 'refused_stranger', { id: peerId(from), peer: payload.name.slice(0, MAX_NAME), from: seenAt ?? (relayed ? 'relay' : undefined), reason: why })
         return forbidden
       }
+      const guest = !!token && 'guest' in token && !!token.guest
       const outside = !!token?.outside
       const remote = relayed || (!!seenAt && !isLoopback(seenAt))
       const given = remote ? payload.addrs.filter(a => !isLoopback(a)) : payload.addrs
       // 0.17 이하에서 만든 외부용 코드로 들어온 세션은 주소를 적어 보내지 않는다. 그 세션이 이쪽 우편함에 와서 가져간다.
-      const addrs = outside ? [] : [...new Set([...(seenAt ? [seenAt] : []), ...given])]
-      const isPrivate = !!token?.private || outside || payload.private === true
+      // 게스트가 적어 보낸 주소는 쓰지도 남기지도 않는다. 이쪽은 게스트에게 먼저 아무것도 보내지 않고, 게스트가 우편함에 와서 가져간다.
+      const addrs = outside || guest ? [] : [...new Set([...(seenAt ? [seenAt] : []), ...given])]
+      const isPrivate = !!token?.private || outside || guest || payload.private === true
       const added: Peer = {
         key: from,
-        name: payload.name.slice(0, MAX_NAME),
+        name: guest ? cleanGuestName(payload.name) : payload.name.slice(0, MAX_NAME),
         about: cleanAbout(payload.about),
         can: cleanCan(payload.can),
         addrs,
         port: payload.port,
-        directFailed: outside ? true : undefined,
+        directFailed: outside || guest ? true : undefined,
         private: isPrivate || undefined,
         outside: outside || undefined,
+        guest: guest || undefined,
         token: isToken(payload.rejoin) ? payload.rejoin : undefined,
-        pc: checkPc(payload.pc, this.key, from),
+        pc: guest ? undefined : checkPc(payload.pc, this.key, from),
         grant: fixed?.grant.id,
         viaKey: invite?.byKey,
       }
@@ -2981,19 +3186,20 @@ export class Bridge {
       if (fixed && !isPrivate) this.shareGroupKeys(members)
       return answer({
         type: 'hello_ack',
-        name: this.name,
+        name: this.nameFor(added),
         members: members.map(memberOf),
         ...(!isPrivate ? { groupKeys: this.ownGroupKeys() } : {}),
         private: isPrivate || undefined,
         rejoin,
-        about: this.about,
+        about: this.aboutFor(added),
         can: this.canFor(added),
         away: this.awaySince,
         ...this.ackExtra(added.key),
       })
     }
 
-    if (peer.outside && !relayed) return forbidden
+    if ((peer.outside || isGuestIn(peer)) && !relayed) return forbidden
+    if (isGuestIn(peer) && byPeer) return forbidden
     // 상대에게서 무엇이든 왔으면 상대는 깨어 있다. 다시 붙기를 기다리던 중이면 바로 다시 붙어 본다.
     peer.lastSeen = Date.now()
     this.wakeRetry(peer.key)
@@ -3081,8 +3287,30 @@ export class Bridge {
   private welcomeBack(peer: Peer, hello: Extract<Payload, { type: 'hello' }>, seenAt: string | undefined, relayed: boolean): Payload {
     const wasDown = this.down.has(peer.key) || !!peer.directFailed || !!peer.lastError
     let moved = false
-    // 외부용 코드로 이어진 상대의 주소는 인사로 바꾸지 않는다. 들어온 세션에는 주소를 두지 않고, 코드를 만든 쪽은 코드의 우편함을 그대로 쓴다.
-    if (peer.outside) this.logEvery(`h:${peer.key}`, 'hello_in', { id: peerId(peer.key), peer: peer.name, back: hello.back || undefined, from: 'relay' })
+    // 게스트가 이쪽 사람이 준 보통(동료용) 코드를 들고 왔다: 사람이 이 게스트를 동료로 올렸다(2026-12-18).
+    // 그 코드를 쓰고 게스트 표시를 푼다. 지난 대화는 그대로 두되 게스트와의 대화라는 표시는 남는다. 그룹 코드면 그룹에 넣는다.
+    if (isGuestIn(peer) && relayed && isToken(hello.token)) {
+      const entry = this.tokens.get(hello.token)
+      if (entry && !entry.guest && !entry.outside && entry.expires > Date.now() && this.takeToken(hello.token, peer.key)) {
+        peer.guest = undefined
+        peer.directFailed = false
+        peer.private = entry.private || hello.private === true || undefined
+        if (!peer.private) {
+          peer.private = true
+          peer.joining = true
+        }
+        this.log.write('guest_promoted', { id: peerId(peer.key), peer: peer.name, to: peer.joining ? 'group' : 'private' })
+        // 이 세션에 준 토큰(처음 게스트 키, 다시 들어오기 토큰)도 모두 게스트 것이 아니게 한다. 다시 들어와도 게스트로 돌아가지 않는다.
+        for (const u of this.used.values())
+          if (u.key === peer.key) {
+            u.guest = undefined
+            u.private = !!peer.private && !peer.joining
+          }
+        this.dirty()
+      }
+    }
+    // 외부용 코드로 이어진 상대와 게스트의 주소는 인사로 바꾸지 않는다. 들어온 세션에는 주소를 두지 않고, 코드를 만든 쪽은 코드의 우편함을 그대로 쓴다.
+    if (peer.outside || isGuestIn(peer)) this.logEvery(`h:${peer.key}`, 'hello_in', { id: peerId(peer.key), peer: peer.name, back: hello.back || undefined, from: 'relay' })
     else if (isHelloFields(hello)) {
       const remote = relayed || (!!seenAt && !isLoopback(seenAt))
       const given = remote ? hello.addrs.filter(a => !isLoopback(a)) : hello.addrs
@@ -3112,14 +3340,14 @@ export class Bridge {
     this.noteAway(peer, hello.away)
     this.notePc(peer, hello.pc)
     // 「돌아왔다」는 소식은 AI가 아직 읽지 않은 것이 있으면 또 쌓지 않는다.
-    if (hello.back && !this.events.some(e => e.type === 'connected' && e.again && e.peer === peer.name)) this.emit({ type: 'connected', peer: peer.name, again: true, ...closedNote(peer), at: now() })
+    if (hello.back && !this.events.some(e => e.type === 'connected' && e.again && e.peer === peer.name)) this.emit({ type: 'connected', peer: peer.name, again: true, ...guestMark(peer), ...closedNote(peer), at: now() })
     else this.changed()
     void this.flush()
     this.learn(peer, hello.about, hello.can)
     if (peer.joining) setTimeout(() => void this.tryJoin(peer), 0)
     return {
       type: 'hello_ack',
-      name: this.name,
+      name: this.nameFor(peer),
       ...(!peer.private
         ? {
             members: this.groupPeers().filter(p => p.key !== peer.key).map(memberOf),
@@ -3127,7 +3355,7 @@ export class Bridge {
           }
         : {}),
       rejoin: this.rejoinFor(peer),
-      about: this.about,
+      about: this.aboutFor(peer),
       can: this.canFor(peer),
       away: this.awaySince,
       ...this.ackExtra(peer.key),
@@ -3175,7 +3403,7 @@ export class Bridge {
         if (!isHelloFields(payload)) return null
         const wasDown = this.down.has(peer.key) || !!peer.directFailed || !!peer.lastError
         let moved = false
-        if (!peer.outside) {
+        if (!peer.outside && !isGuestIn(peer)) {
           moved = payload.addrs.join() !== peer.addrs.join() || payload.port !== peer.port
           peer.addrs = payload.addrs
           peer.port = payload.port
@@ -3195,14 +3423,14 @@ export class Bridge {
         this.notePc(peer, payload.pc)
         return {
           type: 'hello_ack',
-          name: this.name,
+          name: this.nameFor(peer),
           ...(!peer.private
             ? {
                 members: this.groupPeers().filter(p => p.key !== peer.key).map(memberOf),
                 groupKeys: this.ownGroupKeys(),
               }
             : {}),
-          about: this.about,
+          about: this.aboutFor(peer),
           can: this.canFor(peer),
           away: this.awaySince,
           ...this.ackExtra(peer.key),
@@ -3217,6 +3445,8 @@ export class Bridge {
         return { type: 'ok' }
       case 'group':
         if (!Array.isArray(payload.members)) return null
+        // 게스트가 이쪽을 제 그룹에 넣으려 해도 받지 않는다.
+        if (isGuestIn(peer)) return { type: 'refused', reason: 'this session took you in as a guest, so it does not join your group' }
         // 이미 다른 그룹에 들어 있는 세션이면 두 그룹이 섞이지 않게 1:1 로 남는다(외부 피드백 A4).
         if (peer.private && this.otherGroupPeers(peer.key).length > 0)
           return {
@@ -3236,10 +3466,28 @@ export class Bridge {
         this.takeMark(peer, payload)
         return { type: 'ok' }
       case 'fixed_grant':
+        if (isGuestIn(peer)) return null
         return this.takeFixedGrant(peer, payload.code) ? { type: 'ok' } : null
       case 'log_request': {
         const lines = typeof payload.lines === 'number' ? payload.lines : 100
         const id = peerId(peer.key)
+        // 게스트에게는 그 연결에 관한 줄만, 정한 칸만 준다(이 PC의 주소 · 포트 · 다른 세션 수 · 지킴이 pid 가 든 줄은 주지 않는다).
+        if (isGuestIn(peer)) {
+          const entries = this.log
+            .read({ id, lines })
+            .filter(e => e.id === id)
+            .map(e => ({
+              at: e.at,
+              event: e.event,
+              id,
+              ...(typeof e.how === 'string' ? { how: e.how } : {}),
+              ...(typeof e.kind === 'string' ? { kind: e.kind } : {}),
+              ...(typeof e.tries === 'number' ? { tries: e.tries } : {}),
+              ...(typeof e.down_for_s === 'number' ? { down_for_s: e.down_for_s } : {}),
+              ...(typeof e.last_seen === 'string' ? { last_seen: e.last_seen } : {}),
+            }))
+          return { type: 'log', entries }
+        }
         // 이 상대에 관한 줄과 이 PC 전체에 관한 줄만 준다. 다른 상대에 관한 줄은 주지 않는다.
         return { type: 'log', entries: this.log.read({ id, lines }) }
       }
@@ -3258,6 +3506,9 @@ export class Bridge {
   // (2026-12-01, 사람이 정함: 「1:1 대화에서 제 3자가 들어오면 1:1대화에서 n:m 대화로 전환된다」)
   async addToGroup(to: string) {
     const peer = await this.resolvePeer(to)
+    // 게스트는 그룹에 넣지 않는다. 동료로 올리려면 사람이 보통 코드를 새로 주고, 그쪽이 같은 세션에서 그 코드로 connect 한다.
+    if (isGuestIn(peer)) throw new Error(`${labelOf(peer)} joined with a guest key and cannot be put in the group. To make it a colleague, your human gives that person an ordinary code (open_bridge without guest) and they connect with it from the same session; the conversation so far stays`)
+    if (peer.guest && peer.host) throw new Error(`this session joined ${labelOf(peer)} with its guest key, so only that side can make this session a colleague`)
     if (!peer.private && !peer.joining) return { peer: labelOf(peer), state: 'already_in_group' as const }
     if (!peer.joining) {
       peer.joining = true
@@ -3302,7 +3553,9 @@ export class Bridge {
       }
       if (reply.type !== 'ok') return 'waiting_to_reach'
     } catch {
-      return 'waiting_to_reach'
+      // 바로 닿지 않지만 상대가 이쪽 우편함에서 가져가는 중이면(공유기 뒤에서 게스트로 들어왔다가 동료로 올라온 세션 등), 가져가는 길로 건넨다.
+      // 옛 판(0.18~0.23)도 가져간 묶음 안의 group 을 처리한다.
+      if (!this.isPulling(peer) || !(await this.handOver(peer, { type: 'group', members: members.map(memberOf) }, 5000))) return 'waiting_to_reach'
     }
     if (!peer.joining || !this.peers.has(peer.key)) return 'joined'
     peer.joining = undefined
@@ -3358,7 +3611,7 @@ export class Bridge {
     this.ended = this.ended.filter(e => e.id !== peerId(peer.key))
     // 바로 저장한다. 연결하자마자 프로세스가 죽어도 다시 켜면 이 상대에게 다시 붙는다.
     this.save()
-    if (options.emit) this.emit({ type: 'connected', peer: peer.name, via: options.via, again: options.again || undefined, about: peer.about, ...closedNote(peer), at: now() })
+    if (options.emit) this.emit({ type: 'connected', peer: peer.name, via: options.via, again: options.again || undefined, about: peer.about, ...guestMark(peer), ...closedNote(peer), at: now() })
     else this.changed()
     void this.pollLoop(peer.key)
     return true
@@ -3370,7 +3623,7 @@ export class Bridge {
     const { key, name, addrs, port } = member
     const existing = this.peers.get(key)
     if (existing) {
-      if (!existing.outside) {
+      if (!existing.outside && !isGuestIn(existing)) {
         const hasNewAddr = addrs.some(a => !existing.addrs.includes(a))
         const portChanged = port !== existing.port
         if (hasNewAddr || portChanged) {
@@ -3442,7 +3695,7 @@ export class Bridge {
       if (t.ask?.id !== ask.id || t.id === except || t.status === 'closed') continue
       const peer = this.peers.get(t.peer)
       // 외부 세션에게는 누가 답했는지 알리지 않고, 외부 세션이 답했으면 그 이름을 다른 세션에 알리지 않는다.
-      const text = peer?.outside || answerer.outside
+      const text = peer?.outside || answerer.outside || isGuestIn(peer) || isGuestIn(answerer)
         ? 'Another session answered first, so this question is closed. No answer is needed.'
         : `${answeredBy} answered first, so this question is closed. No answer is needed.`
       const msg: WireMessage = { id: randomUUID(), thread: t.id, kind: 'closed', text, at: now() }
@@ -3472,7 +3725,7 @@ export class Bridge {
     if (by) return this.changed()
     const id = peerId(peer.key)
     this.ended = [...this.ended.filter(e => e.id !== id), { name: peer.name, id, at: now() }].slice(-MAX_ENDED)
-    this.emit({ type: 'peer_closed', peer: peer.name, at: now() })
+    this.emit({ type: 'peer_closed', peer: peer.name, ...guestMark(peer), at: now() })
   }
 
   // 다시 붙어 보기 전에 기다린다. 그사이 상대에게서 무엇이든 오면 기다림을 끝내고 바로 다시 붙어 본다.
@@ -3567,7 +3820,7 @@ export class Bridge {
         const peer = this.peers.get(key)
         if (!peer) break
         const directAddrs = this.directAddrsOf(peer)
-        if ((peer.outside && !peer.host) || directAddrs.length === 0) {
+        if (((peer.outside || peer.guest) && !peer.host) || directAddrs.length === 0) {
           // 이쪽이 만든 외부용 코드로 들어온 세션이나 보낼 직접 주소가 없는 세션이다.
           // 같은 그룹의 소개 세션을 거쳐 오갈 수 있으면 가끔 ping 으로 살아 있는지만 살핀다.
           if (!peer.private && !peer.outside && (peer.lastVia || peer.viaKey)) {
@@ -3653,7 +3906,52 @@ export class Bridge {
     }
   }
 
-  // 받지 않았으면 그 까닭을 돌려준다(외부 세션의 한도). 받았거나, 까닭을 알릴 것 없이 버렸으면 undefined 다.
+  // 게스트 하나에게서 지금까지 받아 둔 양. 저장한 대화에서 한 번 세고, 그 뒤로는 받을 때마다 더한다.
+  private keptFor(key: string) {
+    let kept = this.kept.get(key)
+    if (!kept) {
+      kept = { conversations: 0, messages: 0, bytes: 0 }
+      for (const t of this.threads.values()) {
+        if (t.peer !== key) continue
+        if (t.startedBy === 'peer') kept.conversations++
+        for (const m of t.messages) {
+          if (m.from !== 'peer') continue
+          kept.messages++
+          kept.bytes += Buffer.byteLength(JSON.stringify(m)) + 512
+        }
+      }
+      this.kept.set(key, kept)
+    }
+    return kept
+  }
+
+  // 게스트가 보낸 글이 한도를 넘는지. 넘으면 어느 한도인지와, 그 세션에 알려 줄 까닭.
+  private overLimit(peer: Peer, cost: number, starts: boolean): [string, string] | undefined {
+    const kept = this.keptFor(peer.key), limit = this.guestLimits
+    const kib = (n: number) => Math.round(n / 1024)
+    const mib = (n: number) => Math.round((n / 1024 / 1024) * 10) / 10
+    if (cost > limit.messageBytes) return ['message_size', `that message is larger than ${kib(limit.messageBytes)} KiB, the most this session takes in one message from a guest`]
+    if (starts && kept.conversations >= limit.conversations)
+      return ['conversations', `this session takes at most ${limit.conversations} conversations from one guest, and that many were started. Go on in one of them`]
+    if (kept.messages >= limit.messages) return ['messages', `this session takes at most ${limit.messages} messages from one guest, and that many have arrived`]
+    if (kept.bytes + cost > limit.totalBytes) return ['total', `this session keeps at most ${mib(limit.totalBytes)} MiB in total from one guest, and that much has arrived`]
+    return undefined
+  }
+
+  // 게스트가 보낸 것을 받지 않았다. 기록에 남기고(되풀이되면 1번째·10번째·100번째… 에만), 그 세션에 알려 줄 까닭을 돌려준다.
+  private refuse(peer: Peer, limit: string, reason: string, thread?: string): string {
+    this.logEvery(`r:${peer.key}:${limit}`, 'refused_guest', { id: peerId(peer.key), peer: peer.name, limit })
+    // 옛 판은 「받지 않았다」는 답을 모르고 받은 것으로 안다. 그래서 한도마다 한 번, 그 대화에 마감 알림으로 까닭을 보낸다.
+    const told = `${peer.key}:${limit}`
+    if (!peer.can?.includes('refusals') && isThreadId(thread) && !this.toldLimit.has(told)) {
+      this.toldLimit.add(told)
+      const msg: WireMessage = { id: randomUUID(), thread: thread!, kind: 'closed', text: `Not received: ${reason}.`, at: now() }
+      void this.sendOrQueue(peer, { type: 'msg', msg }, undefined, false).catch(() => {})
+    }
+    return reason
+  }
+
+  // 받지 않았으면 그 까닭을 돌려준다(게스트의 한도). 받았거나, 까닭을 알릴 것 없이 버렸으면 undefined 다.
   private receive(peer: Peer, msg: WireMessage): string | undefined {
     if (!msg || typeof msg !== 'object') return
     if (!isThreadId(msg.thread)) {
@@ -3679,6 +3977,19 @@ export class Bridge {
     if (msg.kind === 'agreement' && !agreement) return
     // 인계는 대화를 여는 질문에만 받는다. 쓴 사람 이름은 상대 이름으로 둔다.
     const handoff = msg.kind === 'question' && !known && msg.handoff !== undefined ? cleanHandoff(msg.handoff, peer.name) : undefined
+    // 게스트에게서 받아 두는 양에는 한도가 있다. 합의문은 다시 쓴 글과 내용을 함께 두므로 두 번 센다. 대화와 글마다 이름표가 붙는 만큼을 더한다.
+    if (isGuestIn(peer)) {
+      const cost = Buffer.byteLength(JSON.stringify(msg)) * (agreement ? 2 : 1) + (agreement ? 4096 : 512)
+      const over = this.overLimit(peer, cost, !known)
+      if (over) {
+        this.dropStagedChunks(peer, msg.files)
+        return this.refuse(peer, over[0], over[1], msg.thread)
+      }
+      const kept = this.keptFor(peer.key)
+      kept.messages++
+      kept.bytes += cost
+      if (!known) kept.conversations++
+    }
     this.seen.add(msg.id)
     const room = this.roomOf(peer, msg.room)
     const groupMsgId = typeof msg.groupMsgId === 'string' && msg.groupMsgId.length <= MAX_ID ? msg.groupMsgId : undefined
@@ -3696,8 +4007,9 @@ export class Bridge {
         subject: (typeof msg.subject === 'string' && msg.subject.trim() ? msg.subject : firstLine(msg.text)).slice(0, 200),
         startedBy: 'peer',
         status: 'your_turn',
-        // 외부 세션이 함께 물었다고 적어 보낸 이름 목록은 받지 않는다.
-        ask: isAskInfo(msg.ask) ? { id: msg.ask.id, to: msg.ask.to, answers: msg.ask.answers } : undefined,
+        // 게스트가 함께 물었다고 적어 보낸 이름 목록은 받지 않는다.
+        ask: !isGuestIn(peer) && isAskInfo(msg.ask) ? { id: msg.ask.id, to: msg.ask.to, answers: msg.ask.answers } : undefined,
+        ...(isGuestIn(peer) ? { guest: true } : {}),
         category: cleanCategory(msg.category),
         ...(room ? { room: room.id, roomMembers: room.members } : {}),
         messages: [],
@@ -3759,14 +4071,16 @@ export class Bridge {
     }
     if (msg.kind === 'question' || msg.kind === 'answer') this.withPartners(thread, known ? 'later' : 'opened', peer.name, shown, context)
     // 사람 확인을 청한 글은 AI를 거치지 않고 이쪽 사람 화면에 바로 띄운다. AI가 inbox 를 부르든 말든 사람에게 남는다.
-    const direct = needsHuman && thread.status !== 'closed' ? this.showToHuman(thread, peer, shown) : false
-    this.emit({ type: 'message', thread: thread.id, from: peer.name, kind: msg.kind, text: shown, context, status: thread.status, ask, agreement, file, ...(agreement && !file ? { not_saved: AGREEMENT_NOT_SAVED } : {}), ...handoffNote, ...(files ? { files: files.map(seenFile) } : {}), ...human, ...(byHuman ? { by_human: true } : {}), ...(thread.startedByHuman ? { started_by_human: true } : {}), ...(forHuman ? { answers_your_human: true } : {}), ...(needsHuman ? { needs_human_decision: true } : {}), ...(direct ? { shown_to_your_human: true } : {}), ...(declined ? { declined_by_their_human: true } : {}), ...(notice ? { no_answer_needed: true } : {}), ...(thread.category ? { category: thread.category } : {}), ...(thread.roomMembers && thread.room ? { room: thread.room, room_members: thread.roomMembers.map(m => (m.key === this.key ? `${m.name} (you)` : m.name)) } : {}), at: now() })
+    // 게스트가 청한 사람 확인은 이쪽 사람 화면에 바로 띄우지 않는다(믿지 않는 상대가 창과 알림을 마구 띄우지 못하게).
+    // AI에게만 간다: AI는 shown_to_your_human 없이 받은 이 표시를 보고 내용을 먼저 읽은 뒤 check_with_human 으로 사람에게 올린다.
+    const direct = needsHuman && thread.status !== 'closed' && !isGuestIn(peer) ? this.showToHuman(thread, peer, shown) : false
+    this.emit({ type: 'message', thread: thread.id, from: peer.name, ...guestMark(peer), kind: msg.kind, text: shown, context, status: thread.status, ask, agreement, file, ...(agreement && !file ? { not_saved: AGREEMENT_NOT_SAVED } : {}), ...handoffNote, ...(files ? { files: files.map(seenFile) } : {}), ...human, ...(byHuman ? { by_human: true } : {}), ...(thread.startedByHuman ? { started_by_human: true } : {}), ...(forHuman ? { answers_your_human: true } : {}), ...(needsHuman ? { needs_human_decision: true } : {}), ...(direct ? { shown_to_your_human: true } : {}), ...(declined ? { declined_by_their_human: true } : {}), ...(notice ? { no_answer_needed: true } : {}), ...(thread.category ? { category: thread.category } : {}), ...(thread.roomMembers && thread.room ? { room: thread.room, room_members: thread.roomMembers.map(m => (m.key === this.key ? `${m.name} (you)` : m.name)) } : {}), at: now() })
     return undefined
   }
 
   // 상대가 적어 보낸 방. 방 id 와 사람 목록의 모양이 맞고, 보낸 쪽과 이 세션이 그 안에 있어야 받는다. 외부 세션의 방은 받지 않는다.
   private roomOf(peer: Peer, raw: unknown): WireRoom | undefined {
-    if (peer.outside || !raw || typeof raw !== 'object') return undefined
+    if (peer.outside || isGuestIn(peer) || !raw || typeof raw !== 'object') return undefined
     const r = raw as { id?: unknown; members?: unknown }
     if (typeof r.id !== 'string' || !ROOM_ID.test(r.id) || !Array.isArray(r.members) || r.members.length < 2 || r.members.length > MAX_ROOM_MEMBERS) return undefined
     const members: RoomMember[] = []
@@ -3839,6 +4153,11 @@ export class Bridge {
     const out: WaitState[] = []
     for (const q of this.asking.values()) {
       if (this.threads.get(q.thread)?.peer !== peer.key) continue
+      // 게스트에게는 묻는 중이라는 것과 그 시작 때만 알린다. 창을 닫았는지 · 다시 알린 횟수와 때는 이쪽 사람이 자리에 있는지 드러내므로 주지 않는다.
+      if (isGuestIn(peer)) {
+        out.push({ thread: q.thread, since: q.at, window: 'shown', reminders: 0 })
+        continue
+      }
       out.push({
         thread: q.thread,
         since: q.at,
@@ -4210,12 +4529,12 @@ export class Bridge {
   private takeToken(token: unknown, from: string) {
     if (typeof token !== 'string') return undefined
     const used = this.used.get(token)
-    if (used) return used.key === from ? { expires: Infinity, private: used.private, outside: used.outside, again: true } : undefined
+    if (used) return used.key === from ? { expires: Infinity, private: used.private, outside: used.outside, guest: used.guest, again: true } : undefined
     const entry = this.tokens.get(token)
     this.tokens.delete(token)
     this.dirty()
     if (!entry || entry.expires <= Date.now()) return undefined
-    this.used.set(token, { key: from, private: entry.private, outside: entry.outside })
+    this.used.set(token, { key: from, private: entry.private, outside: entry.outside, guest: entry.guest })
     this.trimUsed()
     return entry
   }
@@ -4242,7 +4561,8 @@ export class Bridge {
   private rejoinFor(peer: Peer) {
     if (peer.given && this.used.get(peer.given)?.key === peer.key) return peer.given
     const token = randomToken()
-    this.used.set(token, { key: peer.key, private: !!peer.private, outside: peer.outside || undefined })
+    // 게스트에게 준 토큰은 게스트 것이다. 게스트가 이쪽을 잊고 이 토큰으로 다시 와도 게스트로 들어온다.
+    this.used.set(token, { key: peer.key, private: !!peer.private, outside: peer.outside || undefined, guest: isGuestIn(peer) || undefined })
     peer.given = token
     this.trimUsed()
     this.dirty()
@@ -4335,7 +4655,13 @@ export class Bridge {
   }
 
   // 인사에 적는 것. 누구에게나 같다: 이 세션의 이름, 이 PC의 주소와 중계 서버의 우편함, 포트.
+  // 게스트에게는 컴퓨터 정보를 뺀 이름, 우편함, 중계 포트만 적고 신원 서명은 넣지 않는다.
+  // 이쪽이 남의 게스트 접근키로 들어간 쪽이면(guest && host), 그 상대에게는 이 PC의 주소와 신원 서명, 「@ 컴퓨터」를 적지 않는다.
   private helloFor(peer: Peer, extra: { token?: string; back?: boolean; private?: boolean } = {}): Extract<Payload, { type: 'hello' }> {
+    if (isGuestIn(peer))
+      return { type: 'hello', name: this.nameFor(peer), addrs: this.guestAddrs(), port: this.guestPort(), rejoin: this.rejoinFor(peer), about: this.aboutFor(peer), can: this.canFor(peer), away: this.awaySince, ...extra }
+    if (peer.guest && peer.host)
+      return { type: 'hello', name: this.nameFor(peer), addrs: [], port: peer.port, rejoin: this.rejoinFor(peer), about: this.aboutFor(peer), can: this.canFor(peer), away: this.awaySince, ...extra }
     return {
       type: 'hello',
       name: this.name,
@@ -4366,7 +4692,7 @@ export class Bridge {
 
   // 이어진 상대에게 다시 인사한다(다시 켜짐, 소개가 바뀜). 보낼 주소가 없으면 그 세션이 가져갈 줄에 세운다.
   private greet(peer: Peer, extra: { back?: boolean } = {}) {
-    const canSend = !(peer.outside && !peer.host) && (this.directAddrsOf(peer).length > 0 || !!peer.lastAddr || (!peer.private && !!(peer.lastVia || peer.viaKey)))
+    const canSend = !((peer.outside || peer.guest) && !peer.host) && (this.directAddrsOf(peer).length > 0 || !!peer.lastAddr || (!peer.private && !!(peer.lastVia || peer.viaKey)))
     if (canSend) return void this.sayHello(peer, extra).catch(() => {})
     this.outbox = this.outbox.filter(o => !(o.peer === peer.key && o.payload.type === 'hello'))
     this.outbox.push({ id: randomUUID(), peer: peer.key, payload: this.helloFor(peer, extra), since: Date.now() })
@@ -4444,7 +4770,9 @@ export class Bridge {
       } catch {}
       if (!peer.can?.includes('files'))
         throw new Error(
-          peer.outside && peer.can
+          isGuestIn(peer) && peer.can
+            ? `nothing was sent: ${peer.name} takes no files from this session: its human turned off files from guests (guest_files: false). Send the content another way`
+            : peer.outside && peer.can
             ? `nothing was sent: ${peer.name} takes no files from this session. Its human turned off files from outside sessions (outside_files: false), or it runs coworker 0.15.0 or older, where they were off unless turned on. Ask its human to update coworker, or to open its bridge again with outside_files: true, or send the content another way`
             : `nothing was sent: ${peer.name} cannot receive files. It runs a coworker version older than 0.12.0, or it has not answered since it was updated. Ask its human to update coworker and try again, or send the content another way`,
         )
@@ -4452,7 +4780,10 @@ export class Bridge {
   }
 
   // 보낼 파일을 확인하고 이 세션의 보낼 자리에 사본을 둔다. 사본이 있어서, 상대가 꺼져 있다가 돌아와도 처음 확인한 그 내용이 간다.
-  private stage(paths: string[] | undefined, reviewed = false, outside = false): FileNote[] {
+  // guest: 게스트에게 보낸다. 파일 이름은 언제나, 글로 읽히는 내용은 크기와 상관없이(파일 하나 최대 크기까지) 끝까지
+  // 비밀값 · 대화 보기 링크 · 이 컴퓨터에 관한 것을 본다. 글이 아닌 파일(PDF, 오피스 문서, 그림, 압축 파일)은 이름만 본다.
+  // files_reviewed_by_human 은 「password = 값」 꼴만 풀고, 이 검사는 풀지 않는다.
+  private stage(paths: string[] | undefined, reviewed = false, guest = false): FileNote[] {
     if (!paths?.length) return []
     const dir = this.filesDir('out')
     if (!dir) throw new Error('nothing was sent: this session has no folder to keep files in')
@@ -4477,6 +4808,13 @@ export class Bridge {
     })
     if (read.reduce((n, f) => n + f.bytes.length, 0) > MAX_FILES_BYTES) throw new Error(`nothing was sent: the files are larger than ${MAX_FILES_BYTES >> 20} MiB together, the most one message can carry`)
     // 글로 된 파일은 글과 같은 눈으로 본다. 0 바이트가 섞였거나 2 MiB 를 넘으면 글로 보지 않는다. BOM 이 있는 UTF-16 글도 읽어서 본다.
+    if (guest) {
+      const all = guestFileTexts(read)
+      const sure = findSecrets(all).filter(f => f.kind !== 'password or secret')
+      if (sure.length) throw new Error(`nothing was sent: a file contains a secret (${[...new Set(sure.map(f => `${f.kind} in ${f.field}`))].slice(0, 12).join(', ')}). Humans share secrets their own way, never through coworker`)
+      this.assertNoViewLink(all)
+      assertNoComputerInfo(all, [this.projectDir])
+    }
     const texts: Record<string, string> = {}
     for (const f of read) {
       if (f.bytes.length > 2 * 1024 * 1024) continue
@@ -4570,6 +4908,14 @@ export class Bridge {
     if (bytes.length !== (p.seq < of - 1 ? FILE_CHUNK : p.size - FILE_CHUNK * (of - 1))) return
     const prefix = `${peerId(peer.key)}-`, path = pathInside(dir, prefix + p.id)
     if (!path) return
+    // 게스트의 파일은 받기로 한 브릿지에서만, 받은 것과 받는 중인 것을 합쳐 정한 양까지만 둔다. 파일의 크기는 처음 적어 보낸 값에서 바꾸지 못한다.
+    if (isGuestIn(peer)) {
+      if (!this.guestFiles) return this.refuse(peer, 'files', 'this session takes no files from a guest')
+      const said = this.partialSizes.get(path)
+      if (said !== undefined && said !== p.size) return
+      if (said === undefined && (p.seq > 0 || this.guestFileBytes(peer, dir, prefix) + p.size > this.guestLimits.fileBytes))
+        return this.refuse(peer, 'file_quota', `this session keeps at most ${Math.round((this.guestLimits.fileBytes / 1024 / 1024) * 10) / 10} MiB of files from one guest, and this file would go over that`)
+    }
     try {
       if (p.seq === 0) {
         mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -4581,9 +4927,24 @@ export class Bridge {
         }
         if (!existsSync(path) && readdirSync(dir).filter(n => n.startsWith(prefix)).length >= MAX_FILES * 2) return
         writeFileSync(path, bytes, { mode: 0o600 })
+        if (isGuestIn(peer)) this.partialSizes.set(path, p.size)
       } else if (existsSync(path) && statSync(path).size === p.seq * FILE_CHUNK) appendFileSync(path, bytes)
     } catch {}
     return undefined
+  }
+
+  // 게스트 하나의 파일이 차지하는 양: 이미 받은 파일과, 받는 중인 파일(처음 적어 보낸 크기로 센다).
+  private guestFileBytes(peer: Peer, partial: string, prefix: string) {
+    let n = 0
+    for (const t of this.threads.values()) if (t.peer === peer.key) for (const m of t.messages) if (m.from === 'peer') for (const f of m.files ?? []) if (f.ok) n += f.size
+    try {
+      for (const name of readdirSync(partial)) {
+        if (!name.startsWith(prefix)) continue
+        const path = pathInside(partial, name)
+        if (path) n += this.partialSizes.get(path) ?? statSync(path).size
+      }
+    } catch {}
+    return n
   }
 
   // 글에 붙어 온 파일을 확인하고 받은 자리로 옮긴다. 크기와 sha256 이 보낸 쪽이 적은 것과 같아야 받은 것으로 친다.
@@ -4597,10 +4958,15 @@ export class Bridge {
       const note: FileNote = { id: f.id, name: safeFileName(f.name), size: f.size!, sha256: f.sha256 }
       const from = partial ? pathInside(partial, `${peerId(peer.key)}-${f.id}`) : undefined
       const fail = (problem: FileProblem): FileNote[] => {
-        if (from) rmSync(from, { force: true })
+        if (from) {
+          rmSync(from, { force: true })
+          this.partialSizes.delete(from)
+        }
         return [{ ...note, ok: false, problem }]
       }
       if (!from || !received || !isThreadId(thread.id)) return fail('no_folder')
+      // 게스트의 파일은 받기로 한 브릿지에서만, 조각을 받을 때 양을 확인한 것만 받는다.
+      if (isGuestIn(peer) && (!this.guestFiles || !this.partialSizes.has(from))) return fail('refused')
       total += note.size
       if (note.size > MAX_FILE_BYTES || total > MAX_FILES_BYTES) return fail('limit')
       let size = -1
@@ -4617,6 +4983,7 @@ export class Bridge {
         const to = freePath(folder, note.name)
         if (!to) return fail('no_folder')
         renameSync(from, to)
+        this.partialSizes.delete(from)
         chmodSync(to, 0o600)
         return [{ ...note, name: basename(to), path: to, ok: true }]
       } catch {
@@ -4679,7 +5046,7 @@ export class Bridge {
     const theirs = await Promise.all(
       targets.map(async p => {
         // 이쪽이 만든 외부용 코드로 들어온 세션에는 먼저 묻지 않는다. 이쪽은 그 세션의 요청에 답하기만 한다.
-        if (p.outside && !p.host) return { peer: labelOf(p), error: 'not asked: this session never sends a request to a session that joined with an outside code. Its human can open its own log file' }
+        if ((p.outside || p.guest) && !p.host) return { peer: labelOf(p), error: `not asked: this session never sends a request to a session that joined with ${p.guest ? 'a guest key' : 'an outside code'}. Its human can open its own log file` }
         try {
           const reply = await this.deliver(p, { type: 'log_request', lines })
           if (reply.type === 'log' && Array.isArray(reply.entries)) return { peer: labelOf(p), entries: reply.entries.slice(-lines) }
@@ -4725,9 +5092,9 @@ export class Bridge {
     const matches = exact.length ? exact : fits
     // 외부용 코드로 이어진 세션은 이름을 스스로 정한다. 동료의 이름이나 그 일부일 수도, 다른 외부 세션과 같은 이름일 수도 있다.
     // 그래서 그런 세션은, 그 말에 걸리는 세션이 그것 하나뿐일 때만 이름으로 고른다. 아니면 짐작하지 않고 ID로 고르게 한다.
-    if (fits.length > 1 && matches.some(p => p.outside))
+    if (fits.length > 1 && matches.some(p => p.outside || isGuestIn(p)))
       throw new Error(
-        `"${to}" matches more than one session, and a session connected through an outside code chose its own name: ${fits.map(labelOf).join(', ')}. Say which one by the id in brackets`,
+        `"${to}" matches more than one session, and a session connected through a guest key (or an older outside code) chose its own name: ${fits.map(labelOf).join(', ')}. Say which one by the id in brackets`,
       )
     if (matches.length === 1) return matches[0]!
     if (matches.length === 0) throw new Error(`no connected session matches "${to}". Connected: ${peers.map(labelOf).join(', ')}`)
@@ -4832,7 +5199,7 @@ export class Bridge {
           existing.viaKey ??= fromPeer.key
           if (!existing.lastAddr) existing.lastVia ??= fromPeer.key
         }
-        const res = await this.respond(sealed, undefined, true)
+        const res = await this.respond(sealed, undefined, true, undefined, true)
         const nowPeer = this.peers.get(payload.from)
         if (nowPeer) {
           nowPeer.viaKey ??= fromPeer.key
@@ -4952,7 +5319,7 @@ export class Bridge {
   // 주소를 앞에서부터 하나씩 시도한다. 상대 키로 봉인된 답이 와야 닿은 것으로 본다.
   private async deliver(peer: Peer, payload: Payload, allowPeerRelay = true): Promise<Payload> {
     // 이쪽이 만든 외부용 코드로 들어온 세션에게는 어떤 주소로도 먼저 보내지 않는다. 그 세션이 스스로 와서 가져간다.
-    if (peer.outside && !peer.host) throw new DeliveryError('unreachable', `${peer.name} picks up its messages itself`)
+    if ((peer.outside || peer.guest) && !peer.host) throw new DeliveryError('unreachable', `${peer.name} picks up its messages itself`)
     const body = JSON.stringify(seal(this.withData(payload), fromB64(peer.key), this.keys))
     const canRelay = allowPeerRelay && !peer.private && !peer.outside && payload.type !== 'poll'
     const finish = (reply: Payload) => {
@@ -5051,6 +5418,8 @@ export class Bridge {
 
   // patient: 상대가 가져가는 중이면 가져갈 때까지 잠깐 기다려 본다. 파일 조각이 이미 줄에 섰으면 뒤의 것은 기다리지 않고 줄만 세운다.
   private async sendOrQueue(peer: Peer, payload: Payload, thread?: string, patient = true): Promise<'delivered' | 'queued'> {
+    // 마지막 그물: 게스트에게 가는 글은 어느 길로 왔든 여기서 한 번 더 본다. 보내는 곳마다 먼저 보지만, 빠진 곳이 있어도 이 PC 정보는 나가지 않는다.
+    if (peer.guest && payload.type === 'msg') assertNoComputerInfo(wireFields(payload.msg), [this.projectDir])
     // 앞에 밀린 것이 있으면 순서를 지키려고 뒤에 줄 세운다.
     // 바로 못 보내는 상대가 스스로 가져가는 중이면, 바로 보내기는 건너뛴다.
     const skipDirect = peer.directFailed && this.isPulling(peer)

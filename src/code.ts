@@ -18,6 +18,9 @@ export type ConnectionCode = {
   fixed?: true
   // 개인용(1:1) 코드라는 표시(0.19.0부터). 이미 다른 그룹에 속한 세션도 이 코드로는 그룹이 섞이지 않고 1:1 로 이어진다. 옛 판은 지나친다.
   private?: true
+  // 게스트 접근키라는 표시(0.24.0부터). 이 코드를 낸 쪽이 들어온 세션을 1:1 게스트로 두고, 주소는 중계 서버의 우편함만 싣는다.
+  // 옛 판은 이 표시를 모르고 지나쳐서, 우편함 주소로 붙는 개인용 연결로 안다.
+  guest?: true
 }
 
 const PREFIX = 'cw1.'
@@ -55,7 +58,8 @@ export function decodeCode(text: string): ConnectionCode {
     typeof code.token === 'string' &&
     (code.outside === undefined || code.outside === true) &&
     (code.fixed === undefined || code.fixed === true) &&
-    (code.private === undefined || code.private === true)
+    (code.private === undefined || code.private === true) &&
+    (code.guest === undefined || code.guest === true)
   if (!valid) throw new Error('connection code is damaged; copy the whole line again')
   return code
 }

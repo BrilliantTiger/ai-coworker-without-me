@@ -268,7 +268,10 @@ export class Viewer {
   private async issue(req: Request, headers: Record<string, string>): Promise<Response> {
     const refused = this.refuse(req, headers)
     if (refused) return refused
-    const body = (await req.json().catch(() => null)) as { minutes?: unknown; drop?: unknown } | null
+    const body = (await req.json().catch(() => null)) as { minutes?: unknown; drop?: unknown; guest?: unknown; guest_files?: unknown } | null
+    // guest: 사람이 「게스트 접근키」 칸에서 만든다(2026-12-18, 사람이 정함: 「4가지 다해」). guest_files: 게스트에게서 파일을 받을지.
+    if (body?.guest !== undefined && typeof body.guest !== 'boolean') return Response.json({ error: 'guest must be true or false' }, { status: 400, headers })
+    if (body?.guest_files !== undefined && typeof body.guest_files !== 'boolean') return Response.json({ error: 'guest_files must be true or false' }, { status: 400, headers })
     const minutes = body?.minutes === undefined ? ISSUE_MINUTES : body.minutes
     if (typeof minutes !== 'number' || !Number.isInteger(minutes) || !(minutes === 0 || (minutes >= 30 && minutes <= MAX_ISSUE_MINUTES && minutes % 30 === 0)))
       return Response.json({ error: 'minutes must be 0 or a multiple of 30 from 30 to 1440' }, { status: 400, headers })
@@ -279,10 +282,11 @@ export class Viewer {
     this.issuedAt = now
     if (typeof body?.drop === 'string' && this.issuedHere.delete(body.drop)) this.bridge.dropCode(body.drop)
     try {
-      const made = this.bridge.makeCode({ ttlMs: minutes === 0 ? null : minutes * 60_000 })
+      if (body?.guest && typeof body.guest_files === 'boolean') this.bridge.setGuestFiles(body.guest_files)
+      const made = this.bridge.makeCode({ ttlMs: minutes === 0 ? null : minutes * 60_000, guest: body?.guest === true })
       this.issuedHere.add(made.token)
       if (this.issuedHere.size > 50) this.issuedHere.delete(this.issuedHere.values().next().value!)
-      return Response.json({ code: made.code, token: made.token, minutes, expires: Number.isFinite(made.expires) ? new Date(made.expires).toISOString() : null }, { headers })
+      return Response.json({ code: made.code, token: made.token, minutes, expires: Number.isFinite(made.expires) ? new Date(made.expires).toISOString() : null, ...(body?.guest ? { guest: true, guest_files: this.bridge.takesGuestFiles } : {}) }, { headers })
     } catch (e) {
       return Response.json({ error: 'failed', message: e instanceof Error ? e.message : String(e) }, { status: 503, headers })
     }
