@@ -45,6 +45,12 @@ const CLOCK_FIX =
 const isLoopback = (addr: string) => addr.startsWith('127.') || addr === '::1' || addr === 'localhost'
 // 주소 목록에서 http(s):// 로 시작하는 것은 중계 서버의 우편함이다. 나머지는 IP나 컴퓨터 이름이다.
 export const isRelayAddr = (addr: string) => /^https?:\/\//.test(addr)
+// 인사가 바로 온 IP(seenAt)를 상대의 주소로 배울지. 보통은 배운다: IPv6 만 쓰는 망의 Windows 처럼 상대가 내놓은 주소가
+// 루프백뿐이라 걸러지면, 이것으로만 직접 주소를 안다(net.ts localAddresses 는 IPv4 와 늘 127.0.0.1 을 낸다).
+// 다만 중계 우편함 주소만 내놓은 상대(중계 전용)는 직접 보내지 않는다(요구 사항 2026-12-10 A3). 그런 인사가 바로 왔으면
+// 중계 서버가 우편함의 봉투를 이쪽 포트로 넘긴 것일 수 있으니, 보낸 IP 를 주소로 넣지 않는다(Gemini 지적, 2026-12-18).
+// 루프백을 거르기 전의, 인사에 적힌 그대로의 주소로 본다: 중계 전용이 아닌 세션은 늘 127.0.0.1 을 함께 적는다.
+const takesSeenAt = (seenAt: string | undefined, addrs: string[]) => !!seenAt && !(addrs.length > 0 && addrs.every(isRelayAddr))
 // 외부용 코드인지. 표시가 있어도 중계 서버의 우편함이 아닌 주소가 섞여 있으면 외부용 코드로 보지 않는다.
 export const isOutsideCode = (code: ConnectionCode) => code.outside === true && code.addrs.every(isRelayAddr)
 // 게스트 접근키(0.24.0부터). 주소가 중계 서버 우편함뿐일 때만 게스트 코드로 본다.
@@ -1032,6 +1038,32 @@ const isToken = (t: unknown): t is string => typeof t === 'string' && t.length >
 const cleanReason = (r: unknown) => (typeof r === 'string' ? r.replace(/\s+/g, ' ').trim().slice(0, 300) : '') || 'no reason was given'
 // 받지 않아서 보내지 못했다. 줄에 세워 다시 보내지 않는다.
 class RefusedError extends Error {}
+
+// 요청마다 받을 수 있는 답의 종류(process 와 respondInner 가 돌려주는 것). 모르는 요청은 따지지 않는다.
+function fitsRequest(request: Payload['type'], reply: Payload['type']): boolean {
+  switch (request) {
+    case 'ping':
+      return reply === 'pong'
+    case 'poll':
+      return reply === 'batch'
+    case 'hello':
+      return reply === 'hello_ack' || reply === 'refused'
+    case 'log_request':
+      return reply === 'log'
+    case 'msg':
+    case 'bye':
+    case 'file':
+    case 'receipt':
+    case 'mark':
+    case 'introduce':
+    case 'group':
+    case 'group_keys':
+    case 'fixed_grant':
+      return reply === 'ok' || reply === 'refused'
+    default:
+      return true
+  }
+}
 // AI가 이 대화의 답을 사람에게 넘겼다. 화면에서는 그 결정 상자로 답한다.
 export class HumanDecisionPending extends Error {
   constructor() {
@@ -1127,6 +1159,7 @@ export class Bridge {
   private seen = new Set<string>()
   // 예전 봉투를 다시 보내 오는 것을 거른다. 받는 요청과 받은 답 모두.
   private replay: ReplayGuard
+  private readonly replayPath?: string
   // 시계가 달라 주고받지 못한 상대와 그때. 사람에게는 상대마다 한 시간에 한 번만 알린다.
   private clockOff = new Map<string, number>()
   private outbox: Outgoing[] = []
@@ -1193,7 +1226,13 @@ export class Bridge {
 
   constructor(options: BridgeOptions) {
     this.keys = options.keys ?? newKeyPair()
-    this.replay = new ReplayGuard(undefined, options.clock)
+    // 받은 봉투의 nonce 는 일지 파일에도 남긴다. 다시 켠 세션이나 지킴이가 예전 봉투를 다시 받지 않게 한다.
+    // 일지는 이 다리의 키로 이름을 붙인다(~/.coworker/replay/<route>.log). 다른 세션이 이 다리를 이어받아 상태 파일 이름이 바뀌어도 같은 일지를 읽는다.
+    const replayDir = options.home ? pathInside(options.home, 'replay') : undefined
+    const replayName = routeId(toB64(this.keys.publicKey))
+    // home 없이 상태 파일만 주어졌으면(시험) 그 옆에 둔다. 이름은 역시 키에서 만든다.
+    this.replayPath = replayDir ? pathInside(replayDir, `${replayName}.log`) : options.saveTo ? join(dirname(resolve(options.saveTo)), `${replayName}.replay`) : undefined
+    this.replay = new ReplayGuard(undefined, options.clock, this.replayPath)
     this.key = toB64(this.keys.publicKey)
     this.route = routeId(this.key)
     this.name = options.name
@@ -3001,6 +3040,8 @@ export class Bridge {
         const dir = this.filesDir(kind)
         if (dir) rmSync(dir, { recursive: true, force: true })
       }
+    // 닫은 다리의 키는 다시 쓰이지 않는다. 그 키로 받은 봉투의 기록도 필요 없다.
+    if (this.forget && this.replayPath) rmSync(this.replayPath, { force: true })
     if (this.forget) this.keptRelaySecret = undefined
     this.forget = false
     this.abort.abort()
@@ -3088,14 +3129,27 @@ export class Bridge {
   private async respondInner(sealed: unknown, seenAt: string | undefined, relayed: boolean, hold?: () => void, byPeer = false): Promise<{ status: number; body: string }> {
     const payload = open(sealed, this.keys) as Payload | null
     if (!payload) return { status: 403, body: 'forbidden' }
+    // 이 다리를 다른 프로세스에 넘겨줬다(멈추기까지 잠깐 남은 사이). 판정도 기억도 하지 않고 다시 보내게 한다.
+    // 보낸 쪽은 같은 봉투를 다음 주소로 보내 본다(deliver 는 한 번 봉인한 것을 여러 주소로 보낸다). 여기서 기억해 버리면
+    // 넘겨받은 쪽이 그 봉투를 「이미 받은 것」으로 거절한다.
+    // 멈춘 뒤(server 없음)에 끝난 요청도 같다. 마지막 저장 뒤에 바뀐 것이 생기지 않게 한다.
+    if (this.handedOver || !this.server) return { status: 503, body: 'moved' }
     // 다시 온 봉투는 거절하되 403 은 쓰지 않는다. 보낸 쪽이 같은 봉투를 다른 주소로 다시 보낸 것일 수도 있어서, 연결을 끊지 않고 다시 보내게 한다.
-    const fresh = this.replay.check(sealed as Sealed, payload)
-    if (fresh === 'stale') this.clockDiffers((sealed as Sealed).from)
-    if (fresh !== 'ok') return { status: 409, body: fresh === 'stale' ? 'stale: the two PCs clocks differ by more than two hours' : 'already received' }
+    // 판정만 먼저 한다. 받아들였다고 기억하는 것(take)은 보낸 쪽을 확인한 뒤다. 코드 없는 낯선 이의 봉투는 기억하지 않는다.
+    const fresh = this.replay.peek(sealed as Sealed, payload)
     const from = (sealed as { from: string }).from
+    if (fresh === 'stale' && this.peers.has(from)) this.clockDiffers(from)
+    if (fresh !== 'ok') return { status: 409, body: fresh === 'stale' ? 'stale: the two PCs clocks differ by more than two hours' : 'already received' }
+    const take = () => this.replay.commit(sealed as Sealed, payload)
     const answer = (p: Payload) => ({ status: 200, body: JSON.stringify(seal(p, fromB64(from), this.keys)) })
     const forbidden = { status: 403, body: 'forbidden' }
 
+    // 자기 키로 봉인한 요청(넘겨받기 handover, 지켜보기 watch)은 이 PC 안에서 루프백으로 바로 온 것만 받는다.
+    // 넘겨받는 쪽과 지킴이는 늘 127.0.0.1 로 보낸다(askToMove, watchHolder). 중계로나 바깥 주소로 올 까닭이 없다.
+    if (from === this.key) {
+      if (relayed || byPeer || !seenAt || !isLoopback(seenAt) || (payload.type !== 'handover' && payload.type !== 'watch')) return forbidden
+      take()
+    }
     // 같은 PC의 다른 세션이 이어받는다. 상태를 저장하고 멈춘다. 답을 보낸 뒤에 멈춰야 답이 간다.
     if (from === this.key && payload.type === 'handover' && this.server) {
       // 지킴이에게만 한 요청이면, 세션이 쥔 다리는 넘겨주지 않는다.
@@ -3128,6 +3182,7 @@ export class Bridge {
       const why = await new Promise<WatchEnd>(resolve => (this.watcher = resolve))
       return answer({ type: 'watch_end', why })
     }
+
 
     const peer = this.peers.get(from)
     if (!peer) {
@@ -3174,7 +3229,7 @@ export class Bridge {
       const given = remote ? payload.addrs.filter(a => !isLoopback(a)) : payload.addrs
       // 0.17 이하에서 만든 외부용 코드로 들어온 세션은 주소를 적어 보내지 않는다. 그 세션이 이쪽 우편함에 와서 가져간다.
       // 게스트가 적어 보낸 주소는 쓰지도 남기지도 않는다. 이쪽은 게스트에게 먼저 아무것도 보내지 않고, 게스트가 우편함에 와서 가져간다.
-      const addrs = outside || guest ? [] : [...new Set([...(seenAt ? [seenAt] : []), ...given])]
+      const addrs = outside || guest ? [] : [...new Set([...(takesSeenAt(seenAt, payload.addrs) ? [seenAt!] : []), ...given])]
       const isPrivate = !!token?.private || outside || guest || payload.private === true
       const added: Peer = {
         key: from,
@@ -3201,6 +3256,7 @@ export class Bridge {
       // AI 세션이 닫힌 채(지킴이가) 들어왔으면 「연결됨」 소식에 그 사실을 싣는다.
       added.away = awayOf(payload.away)
       if (added.away) this.log.write('peer_session_closed', { id: peerId(from), peer: added.name, since: added.away, what: 'their AI session is closed; their PC keeps what arrives until it starts again' })
+      take()
       this.addPeer(added, { emit: true, via: invited ? invite!.by : undefined, again, how: invited ? 'introduced' : fixed ? 'fixed key' : again ? 'came back with its token' : 'code' })
       if (fixed && !isPrivate) this.shareGroupKeys(members)
       return answer({
@@ -3219,6 +3275,7 @@ export class Bridge {
 
     if ((peer.outside || isGuestIn(peer)) && !relayed) return forbidden
     if (isGuestIn(peer) && byPeer) return forbidden
+    take()
     // 상대에게서 무엇이든 왔으면 상대는 깨어 있다. 다시 붙기를 기다리던 중이면 바로 다시 붙어 본다.
     peer.lastSeen = Date.now()
     this.wakeRetry(peer.key)
@@ -3345,7 +3402,7 @@ export class Bridge {
     else if (isHelloFields(hello)) {
       const remote = relayed || (!!seenAt && !isLoopback(seenAt))
       const given = remote ? hello.addrs.filter(a => !isLoopback(a)) : hello.addrs
-      const addrs = [...new Set([...(seenAt ? [seenAt] : []), ...given])].slice(0, MAX_ADDRS)
+      const addrs = [...new Set([...(takesSeenAt(seenAt, hello.addrs) ? [seenAt!] : []), ...given])].slice(0, MAX_ADDRS)
       const port = hello.port
       moved = addrs.join() !== peer.addrs.join() || port !== peer.port
       this.log.write('hello_in', { id: peerId(peer.key), peer: peer.name, back: hello.back || undefined, from: seenAt ?? (relayed ? 'relay' : undefined), moved: moved || undefined, addrs: moved ? addrs : undefined, port: moved ? port : undefined })
@@ -3756,10 +3813,15 @@ export class Bridge {
     this.wakeRetry(peer.key)
     if (!retiring && !this.forget && peer.grant && this.grants.has(peer.grant)) this.shareGroupKeys()
     // 이쪽 사람이 끝낸 것이면 「상대가 끝냈다」는 소식은 내지 않는다.
-    if (by) return this.changed()
+    // 끝난 연결은 바로 저장한다(addPeer 와 같다). 받은 bye 의 nonce 는 이미 일지에 있으니, 저장 전에 죽으면 끝난 상대가 목록에 남는다.
+    if (by) {
+      this.changed()
+      return this.save()
+    }
     const id = peerId(peer.key)
     this.ended = [...this.ended.filter(e => e.id !== id), { name: peer.name, id, at: now() }].slice(-MAX_ENDED)
     this.emit({ type: 'peer_closed', peer: peer.name, ...guestMark(peer), at: now() })
+    this.save()
   }
 
   // 다시 붙어 보기 전에 기다린다. 그사이 상대에게서 무엇이든 오면 기다림을 끝내고 바로 다시 붙어 본다.
@@ -3900,7 +3962,7 @@ export class Bridge {
             continue
           }
           const body = JSON.stringify(seal({ type: 'poll', wait: this.opts.pollWaitMs, ack }, fromB64(peer.key), this.keys))
-          const reply = await this.deliverTo(peer, peer.lastAddr, body, this.opts.pollWaitMs + 5000)
+          const reply = await this.deliverTo(peer, peer.lastAddr, body, this.opts.pollWaitMs + 5000, 'poll')
           if (reply === 'refused') throw new DeliveryError('rejected', 'refused')
           if (!reply) throw new DeliveryError('unreachable', 'no answer')
           backoff = this.opts.retryMs
@@ -5305,7 +5367,8 @@ export class Bridge {
     })
   }
 
-  private async deliverViaPeer(peer: Peer, mediator: Peer, body: string, timeoutMs: number): Promise<Payload | 'refused' | null> {
+  // expect: 보낸 요청의 종류. 그 요청에 맞지 않는 답이면 이 길로는 전해지지 않은 것으로 보고 다음 길을 해 본다.
+  private async deliverViaPeer(peer: Peer, mediator: Peer, body: string, timeoutMs: number, expect?: Payload['type']): Promise<Payload | 'refused' | null> {
     const failed = (kind: LinkError, detail?: string) => {
       if (!this.abort.signal.aborted) peer.lastError = { kind, at: Date.now(), detail, addr: `peer:${peerId(mediator.key)}` }
       return null
@@ -5350,6 +5413,9 @@ export class Bridge {
     const fresh = this.replay.check(sealed, reply)
     if (fresh === 'stale') this.clockDiffers(peer.key)
     if (fresh !== 'ok') return failed(fresh === 'stale' ? 'clock' : 'bad_answer')
+    // 답 봉투는 요청에 묶여 있지 않다. 중계 서버가 다른 요청의 새 답(poll 의 batch, ping 의 pong)을 이 요청의 답으로 꽂으면
+    // 보낸 글이 전해진 것으로 여겨져 줄에서 빠진다. 요청에 맞지 않는 답은 이 길로 전해지지 않은 것으로 본다(Gemini 지적, 2026-12-18).
+    if (expect && !fitsRequest(expect, reply.type)) return failed('bad_answer', 'the answer does not fit the request')
     peer.lastSeen = Date.now()
     peer.lastError = undefined
     this.noteUp(peer, `peer:${peerId(mediator.key)}`)
@@ -5375,14 +5441,14 @@ export class Bridge {
       const fast = this.peers.get(peer.lastVia)
       if (fast && !fast.private && fast.can?.includes('peer_relay')) {
         triedMediator = fast.key
-        const reply = await this.deliverViaPeer(peer, fast, body, this.opts.relayTimeoutMs)
+        const reply = await this.deliverViaPeer(peer, fast, body, this.opts.relayTimeoutMs, payload.type)
         if (reply === 'refused') refused = true
         else if (reply) return finish(reply)
       }
     }
     const addrs = this.directAddrsOf(peer)
     for (const addr of addrs) {
-      const reply = await this.deliverTo(peer, addr, body, this.opts.connectTimeoutMs)
+      const reply = await this.deliverTo(peer, addr, body, this.opts.connectTimeoutMs, payload.type)
       if (reply === 'refused') refused = true
       if (!reply || reply === 'refused') continue
       peer.lastAddr = addr
@@ -5392,7 +5458,7 @@ export class Bridge {
     if (!refused && canRelay) {
       for (const mediator of this.peerMediators(peer)) {
         if (mediator.key === triedMediator) continue
-        const reply = await this.deliverViaPeer(peer, mediator, body, this.opts.relayTimeoutMs)
+        const reply = await this.deliverViaPeer(peer, mediator, body, this.opts.relayTimeoutMs, payload.type)
         if (reply === 'refused') refused = true
         if (!reply || reply === 'refused') continue
         peer.lastAddr = undefined
@@ -5406,7 +5472,8 @@ export class Bridge {
   }
 
   // 한 주소로 보낸다. 닿지 못하면 그 까닭을 상대 기록에 남기고, 닿으면 마지막으로 본 때를 새로 적는다.
-  private async deliverTo(peer: Peer, addr: string, body: string, timeoutMs: number): Promise<Payload | 'refused' | null> {
+  // expect: 보낸 요청의 종류. 그 요청에 맞지 않는 답이면 이 주소로는 전해지지 않은 것으로 보고, 이 주소를 마지막으로 닿은 곳으로 삼지 않는다.
+  private async deliverTo(peer: Peer, addr: string, body: string, timeoutMs: number, expect?: Payload['type']): Promise<Payload | 'refused' | null> {
     const relayed = isRelayAddr(addr)
     const url = relayed ? addr : `http://${hostForUrl(addr)}:${peer.port}/v1/${routeId(peer.key)}`
     const failed = (kind: LinkError, detail?: string) => {
@@ -5439,6 +5506,9 @@ export class Bridge {
     const fresh = this.replay.check(sealed, reply)
     if (fresh === 'stale') this.clockDiffers(peer.key)
     if (fresh !== 'ok') return failed(fresh === 'stale' ? 'clock' : 'bad_answer')
+    // 답 봉투는 요청에 묶여 있지 않다. 중계 서버가 다른 요청의 새 답(poll 의 batch, ping 의 pong)을 이 요청의 답으로 꽂으면
+    // 보낸 글이 전해진 것으로 여겨져 줄에서 빠진다. 요청에 맞지 않는 답은 이 길로 전해지지 않은 것으로 본다(Gemini 지적, 2026-12-18).
+    if (expect && !fitsRequest(expect, reply.type)) return failed('bad_answer', 'the answer does not fit the request')
     peer.lastSeen = Date.now()
     peer.lastError = undefined
     this.noteUp(peer, addr)
