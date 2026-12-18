@@ -660,7 +660,7 @@ bun run release major    # 0.4.12 → 1.0.0
 - 판 번호를 직접 줄 수도 있다(`bun run release 0.5.0`).
 
 - `bun run release`는 다섯 매니페스트(`package.json`, `plugin/.claude-plugin/plugin.json`, `plugin/.codex-plugin/plugin.json`, `plugin/.antigravity-plugin/plugin.json`, `directory/.claude-plugin/plugin.json`)의 판 번호를 맞추고, 서버를 `plugin/coworker.js`로 다시 묶고, `Release v0.5.0` 커밋과 `v0.5.0` 태그를 만들어 올린다. 노트는 태그의 글에 실린다. 노트를 직접 쓰려면 `--notes-file <파일>`을 붙인다. 없으면 지난 릴리스 뒤의 커밋 제목을 적는다.
-- 게시는 CI가 한다(`.github/workflows/release.yml`). 태그가 올라가면 GitHub가 자동 검사(`ci.yml`)를 모두 돌리고, 태그가 `main`에 있는지와 다섯 매니페스트의 판이 태그와 같은지 본다. 통과하면 `coworker.js`를 붙인 GitHub 릴리스를 만들고 `release` 브랜치를 그 커밋으로 옮긴다. 하나라도 실패하면 아무것도 나가지 않는다. 고친 뒤 그 워크플로를 다시 돌리면 된다(이미 만든 릴리스는 다시 만들지 않는다).
+- 게시는 CI가 한다(`.github/workflows/release.yml`). 태그가 올라가면 GitHub가 자동 검사(`ci.yml`)를 모두 돌리고, 태그가 `main`에 있는지와 다섯 매니페스트의 판이 태그와 같은지 본다. 통과하면 `coworker.js`에 서명하고(아래 「릴리스 서명」), 앱에 박힌 공개키로 확인한 뒤 `coworker.js`와 `coworker.js.sig`를 붙인 GitHub 릴리스를 draft로 올린다. 올라간 두 파일을 다시 받아 확인하고, 공개하고, 앱이 받는 공개 주소에서 다시 받아 확인한 뒤에야 `release` 브랜치를 그 커밋으로 옮긴다. 하나라도 실패하면 브랜치는 움직이지 않는다. 고친 뒤 그 워크플로를 다시 돌리면 된다(이미 만든 릴리스는 다시 만들지 않고, 올라간 파일이 확인을 통과하면 다시 올리지 않는다).
 - 시험, 타입 검사, `claude plugin validate`, `agy plugin validate`, mod 시험은 내 PC에서 돌리지 않는다. CI가 돌린다(사람이 정함, 2026-12-10: 「릴리즈 자동화 해」, 모든 게이트는 CI로).
 - Claude Code는 `plugin.json`의 판 번호가 바뀌어야 업데이트로 본다. 릴리스마다 번호를 올린다.
 - `main`에서, 올리지 않은 변경 없이, `origin/main`과 같은 상태에서만 돈다.
@@ -674,7 +674,20 @@ bun run release major    # 0.4.12 → 1.0.0
 - Claude Code가 세션을 끝낼 때(DELETE)만 그 세션의 브릿지를 멈춘다. 조용하다고 시간으로 정리하지 않는다. 멈춘 브릿지는 상태가 남아서, 다시 붙은 세션의 AI가 `session_id`로 되살릴 수 있다.
 - 이미 켜져 있으면 두 번째 `serve`는 그대로 물러난다. 포트는 `COWORKER_APP_PORT`로 바꿀 수 있지만, 디렉터리판 플러그인은 7690에만 붙는다.
 - `bun coworker.js autostart on|off`: 로그인할 때 켜기·끄기. Mac은 LaunchAgent, Windows는 시작프로그램 폴더의 바로가기다.
-- 릴리스마다 `coworker.js`가 GitHub 릴리스 파일로 붙는다. `releases/latest/download/coworker.js`로 받는다.
+- 릴리스마다 `coworker.js`와 서명 `coworker.js.sig`가 GitHub 릴리스 파일로 붙는다. 처음 설치는 `releases/latest/download/coworker.js`로 받는다(이 한 번은 GitHub HTTPS를 믿는다).
+- 앱은 스스로 새 판을 받는다(켜지고 잠시 뒤와 6시간마다). 0.24.0부터는 서명을 확인한다(사람이 정함, 2026-12-18: 「4가지 다해」). 순서: release 브랜치의 판 번호를 읽고 → `releases/download/v<판>/coworker.js.sig`(4KB 상한)를 받아 그 판의 서명이고 앱에 박힌 공개키(`src/release-keys.ts`)로 맞는지 보고 → 맞을 때만 `coworker.js`를 서명된 크기까지 받아 → 받은 바이트로 서명을 다시 확인하고 → 그 뒤에야 파일로 써서 그 판으로 한 번 띄워 판 번호를 묻고 → 바꾼다. 서명하는 것은 `coworker-release-v1` · 파일 이름 · 판 번호 · 크기 · sha256 줄이라, 옛 판이나 다른 판의 서명은 맞지 않는다.
+- 서명이 없거나 맞지 않으면 지금 판으로 계속 돈다. `~/.coworker/update.log`에 한 줄 남기고, 붙은 세션의 AI가 사람에게 판과 까닭별로 한 번 알린다. 손으로 다시 설치하라고 하지 않는다(그 판의 파일이 위조됐을 수 있다). 닿지 않음(오프라인, GitHub 5xx)은 거절이 아니라 조용히 다음에 다시 본다.
+- 0.23.x까지의 앱은 서명을 모른다. 첫 서명판(0.24.0)으로 올라오는 그 한 번은 지금까지처럼 받은 파일 앞 500자의 안내 줄과 판 번호만 보고 받는다. 그래서 묶은 파일 머리에 `// AI Co-worker Without Me: built from src/` 줄을 남겨 둔다(0.23.1에서 이 줄이 빠져 0.23.0 이하 앱이 0.23.1로 올라오지 못했다).
+- 받은 파일을 손으로 확인하려면 저장소를 클론해 `bun scripts/verify-release.ts <coworker.js> <coworker.js.sig> <판>`을 돌린다. 받은 파일 자체를 실행해 확인하지 않는다.
+- 범위 밖: 플러그인 업데이트(Claude Code, Codex, Antigravity의 플러그인 명령)는 각 앱이 release 브랜치에서 받는다. 다른 도구(Cursor, OpenCode)가 직접 띄우는 `coworker.js`는 스스로 올리지 않는다. release 브랜치의 판 번호는 서명하지 않으므로, 그것을 바꿀 수 있는 쪽은 업데이트를 멈출 수만 있다(설치는 서명 없이 못 한다).
+
+### 릴리스 서명
+
+- 키는 Ed25519 두 쌍이다. `active`: 비밀키가 GitHub Actions 비밀 `COWORKER_RELEASE_SIGNING_KEY`에 있고 릴리스 CI가 서명에 쓴다(서명 단계에만 넘긴다). `recovery`: 비밀키를 GitHub에 올리지 않는다. 앱은 처음부터 둘 다 믿는다(`src/release-keys.ts`).
+- 비밀키 백업은 저장소 밖 `~/.config/coworker-release/`(폴더 0700, `active.key.pem` · `recovery.key.pem` · 비밀값 없는 `README.txt` 각 0600)에 있다. 비밀번호 관리자나 오프라인 매체에 한 벌 더 옮겨 두기를 권한다. 비밀은 `gh secret set COWORKER_RELEASE_SIGNING_KEY < 파일`처럼 stdin으로만 넣는다.
+- 키 바꾸기(정기 교체, active 유출·분실): ① Actions 비밀을 recovery 비밀키로 바꾼다 ② 새 recovery 쌍을 만들어 백업 폴더에 둔다 ③ `src/release-keys.ts`를 [지금 recovery, 새 recovery]로 바꾼 판을 낸다(①의 키로 서명된다) ④ 옛 active 비밀키를 지운다. 옛 판 앱은 recovery를 이미 믿으므로 올라오고, 그 판의 CI 확인도 통과한다. 서명 파일은 서명을 여럿 담을 수 있다(`signatures`, 최대 8개, 믿는 키 하나로 맞으면 통과).
+- 한계: active가 새면, 비상판으로 올라오기 전의 앱은 새 키로 서명된 가짜를 받을 수 있다. 키 교체를 두 번 연달아 건너뛴 앱(그동안 꺼져 있던 앱)과, 두 비밀키를 모두 잃은 경우의 앱은 더는 스스로 올라오지 못한다. 그때는 릴리스 노트와 README로 처음 설치 명령을 다시 실행하라고 알린다.
+- 확인은 CI가 한다: 보통 CI(`ci.yml`)는 그 자리에서 만든 시험 키로 같은 두 스크립트(`scripts/sign-release.ts`, `scripts/verify-release.ts`)를 돌리고, 박힌 키로는 시험 키 서명이 거절되는 것까지 본다. 시험(`test/release-sig.test.ts`, `test/update.test.ts`)은 서명 없음 · 틀린 서명 · 다른 판 · 옛 판 · 잘린 파일 · 바뀐 바이트 · 큰 파일을 모두 거절하고 그때 받은 파일을 실행하지 않는지, 맞으면 바꾸는지 본다.
 
 ## 플러그인 구조
 

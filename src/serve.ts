@@ -3,7 +3,7 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { platform } from 'node:os'
-import { basename, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { version } from '../package.json'
 import { LABEL } from './autostart'
@@ -11,7 +11,12 @@ import { isRelayOnly } from './bridge'
 import { keepsBridges, reviveKept, startKeeper } from './keep'
 import { pruneSaved } from './resume'
 import { createSession } from './session'
+import { LinkLog } from './linklog'
 import { appUpdate, firstCheckMs, UPDATE_EVERY_MS } from './update'
+
+// 앱판 자동 업데이트 기록. 새 판을 받았거나 서명 확인으로 거절한 때만 한 줄씩 남긴다(닿지 않음·최신임은 남기지 않는다).
+// 모든 OS 에서 같은 파일이다. Mac 의 app.log 는 launchd 가 열어 두는 앱 출력이라 따로 둔다. 1MB 를 넘으면 .1 로 넘긴다(시간으로 지우지 않는다).
+export const UPDATE_LOG = 'update.log'
 
 // coworker 앱. 이 PC에서 따로 켜 두면, Claude 플러그인 디렉터리판 플러그인이 http://127.0.0.1:7690/mcp 로 붙는다.
 // 디렉터리는 인증된 조직이 아니면 사용자 PC에서 코드를 띄우는 플러그인을 받지 않는다(2026-11-09).
@@ -59,6 +64,8 @@ export async function serve({ home }: { home: string }) {
   const updating = appUpdates(script)
   // 받아 두었지만 아직 그 판으로 다시 켜지 않은 새 판.
   let downloaded: string | undefined
+  // 서명 확인을 통과하지 못해 받지 않은 새 판. 붙은 세션이 사람에게 한 번 알린다.
+  let rejected: { version: string; reason: string; detail: string } | undefined
 
   const close = (id: string) => {
     const entry = sessions.get(id)
@@ -96,7 +103,7 @@ export async function serve({ home }: { home: string }) {
       viewerAddress: process.env.COWORKER_VIEWER_ADDRESS || undefined,
       folder: rootsFolder,
       folderPath: rootsFolderPath,
-      app: updating ? { downloaded: () => downloaded, restartCommand } : undefined,
+      app: updating ? { downloaded: () => downloaded, rejected: () => rejected, restartCommand, updateFile: join(home, UPDATE_LOG) } : undefined,
       // 세션이 닫히거나 앱이 멈춰도 다리가 이어지게 지킴이를 세운다. 새 세션이 「브릿지 이어받아」로 지킴이에게서 넘겨받는다.
       keep: keepsBridges() ? id => startKeeper(home, id) : undefined,
     })
@@ -140,11 +147,23 @@ export async function serve({ home }: { home: string }) {
   if (keepsBridges()) setTimeout(() => void reviveKept(home).catch(() => {}), 2000).unref?.()
 
   if (!updating) return
+  const updateLog = new LinkLog(join(home, UPDATE_LOG))
   const check = async () => {
     const done = await appUpdate(script, downloaded ?? version, home).catch(() => undefined)
-    if (done) {
+    if (done?.status === 'updated') {
       downloaded = done.to
+      rejected = undefined
+      updateLog.write('app_update_installed', { running: version, version: done.to })
       console.log(`coworker app ${done.to} downloaded; restarting into it when no session is connected`)
+    } else if (done?.status === 'rejected') {
+      // 서명이 없거나 틀린 판은 받지 않는다. 지금 판으로 계속 돈다.
+      rejected = { version: done.version, reason: done.reason, detail: done.detail }
+      updateLog.write('app_update_rejected', { running: downloaded ?? version, version: done.version, reason: done.reason, detail: done.detail })
+      console.error(`coworker app did not install ${done.version}: ${done.detail} (${done.reason}); staying on ${downloaded ?? version}`)
+    } else if (done?.status === 'install_failed') {
+      // 서명은 맞았지만 이 PC에서 파일을 바꾸지 못했다. 서명 문제가 아니므로 세션에 알리지 않고 기록만 남긴다. 다음에 다시 해 본다.
+      updateLog.write('app_update_install_failed', { running: downloaded ?? version, version: done.version, detail: done.detail })
+      console.error(`coworker app could not install ${done.version}: ${done.detail}; staying on ${downloaded ?? version}`)
     }
   }
   setTimeout(() => void check(), firstCheckMs())
