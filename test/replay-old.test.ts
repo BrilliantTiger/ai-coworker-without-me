@@ -38,6 +38,7 @@ async function session(clientName: string, env: Record<string, string> = {}, opt
         ...process.env,
         COWORKER_HOME: env.COWORKER_HOME ?? tempDir('home'),
         COWORKER_CHANNEL: 'off',
+        CLAUDECODE: '',
         CLAUDE_CODE_SESSION_ID: '',
         COWORKER_AUTO_UPDATE: 'off',
         COWORKER_NOTIFY: 'off',
@@ -79,7 +80,8 @@ function releasedBundle() {
 
 test('a session that restarts keeps talking with a peer on the released 0.23.1, and keeps its nonce journal', async () => {
   const home = tempDir('host')
-  const env = { COWORKER_HOME: home, CLAUDE_CODE_SESSION_ID: 'replay-host' }
+  // 세션 ID 로 되살리는 것은 Claude Code 안(CLAUDECODE=1)에서만이다(mcp.ts).
+  const env = { COWORKER_HOME: home, CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 'replay-host' }
   const host = await session('claude-code', env)
   const old = await session('codex-mcp-client', {}, { bundle: releasedBundle() })
   const made = await host.call('open_bridge', {})
@@ -97,6 +99,7 @@ test('a session that restarts keeps talking with a peer on the released 0.23.1, 
   const saved = readSaved(savedPath(home, 'replay-host'))!
   for (let i = 0; i < 50 && (await stillRunning(saved)); i++) await Bun.sleep(100)
   const again = await session('claude-code', env)
+  expect((await again.call('list_connections')).peers).toHaveLength(1)
   const second = await old.call('send_question', { question: 'After the restart?' })
   const got2 = await waitEvent(again.call, e => e.type === 'message' && e.thread === second.thread)
   expect(got2.text).toBe('After the restart?')
