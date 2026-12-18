@@ -59,3 +59,7 @@ jobs:
           exit 1
       - name: Check (${{ matrix.engine }})
         run: bun tools/check.ts ${{ matrix.engine == 'webkit' && '--webkit' || '' }}
+      # 실패했을 때 크기마다 첫 화면의 치수(무대, 창, 탭 줄)를 남긴다. 운영체제마다 글자 폭이 달라 생기는 차이를 찾는 데 쓴다.
+      - name: Measure the first screen (on failure)
+        if: failure() && matrix.engine == 'chromium'
+        run: bun tools/measure.ts
