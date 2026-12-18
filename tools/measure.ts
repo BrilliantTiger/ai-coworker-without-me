@@ -8,7 +8,8 @@ const base = (args.find(arg => arg.startsWith('http')) ?? 'http://127.0.0.1:8787
 const picked = args.filter(arg => /^\d+x\d+$/.test(arg)).map(arg => arg.split('x').map(Number) as [number, number])
 const SIZES: [number, number][] = picked.length ? picked : [[1920, 1080], [1440, 900], [1280, 720], [1024, 768], [951, 585], [844, 390], [669, 867], [594, 368], [390, 844], [385, 571], [382, 580], [360, 740], [320, 640], [320, 568]]
 
-const browser = await chromium.launch()
+// tools/check.ts와 같게 글꼴 힌팅을 끈다(Linux에서도 Mac, Windows, Android처럼 소수 폭으로 잰다)
+const browser = await chromium.launch({ args: ['--font-render-hinting=none'] })
 for (const lang of ['', 'en/'])
   for (const [width, height] of SIZES) {
     const touch = width < 1000
