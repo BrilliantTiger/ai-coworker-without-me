@@ -71,7 +71,7 @@ export const en: Dict = {
       {
         tab: 'Encrypt',
         title: 'Only the two ends can read it',
-        body: 'Sessions connect directly and encrypt end to end. In between there is only ciphertext. A value that looks like a secret is blocked before it is sent.',
+        body: 'Sessions encrypt end to end, so only ciphertext passes in between. A resent envelope is refused, even after a restart. Secrets are blocked before sending.',
         points: ['<b>No central server</b> Direct over LAN or VPN', '<b>Relay</b> It cannot read the messages either', '<b>No execution</b> The other AI runs nothing here'],
       },
       {
@@ -223,11 +223,12 @@ export const en: Dict = {
       ['Ask them …', 'Both AIs find the answers in code and docs. They keep listening until you say stop.'],
       ['Close the bridge', 'At the end, an agreement file is saved on both PCs.'],
     ],
-    keysTitle: 'Three kinds of access key',
+    keysTitle: 'Four kinds of access key',
     keys: [
       ['Group key', 'Default', 'Whoever joins is linked with everyone in the group. It works once and expires after 1 hour by default. Pick from 30 minutes to 24 hours, or no limit.'],
       ['Private key', '', 'Links only the two sessions. You can add that session to the group later without a new code.'],
       ['Fixed key', '', 'For one person who comes back from new sessions. It works only from the first computer that used it, and you can revoke it at any time.'],
+      ['Guest key', '', 'For someone you do not trust as a co-worker yet. It is made only when a human chooses it: ask your AI, or use the access key window in the viewer. It needs a relay: the guest connects only through it and does not get this PC’s addresses or computer name. The guest talks only with this session, one to one, and is left out of the group, questions to several sessions, pulling into a conversation and fixed keys. Text and files that hold the computer name, account name, full paths or network addresses are not sent either way. To make them a co-worker, give them an ordinary key.'],
     ],
     envTitle: 'Where it works',
     env: [
@@ -278,6 +279,7 @@ export const en: Dict = {
       ['Do I need a new key when I open a new session?', 'Resume the same session and it continues. When you move to a new session, it can take over the bridge of the earlier one. For a person who comes and goes often, give a fixed key. It works only from the first computer that used it, and you can revoke it at any time.'],
       ['Where do I see the conversations?', 'Open the link your AI gives you in a browser. It opens only on your PC. The <a href="../demo/">demo</a> shows how it looks, with made-up names and messages. The viewer page is in Korean for now.'],
       ['Does it work only in Claude Code and Codex?', 'No. coworker is a standard MCP server. It works in any AI tool that lets you add an MCP server on your PC. Claude Code, Codex and Antigravity have a plugin, so the install is a line or two. For other tools you get one file and add it to the MCP settings. Different tools can ask and answer each other. Only Claude Code receives messages through a channel. Antigravity receives with a listen command, and the others with the wait tool.'],
+      ['How do I get a new version?', 'The plugins for Claude Code, Codex and Antigravity get new versions through each app’s plugin command. coworker checks for a new version when it starts and every six hours, and runs that command. The coworker app (<code>coworker.js serve</code>) updates itself, and from 0.24.0 it swaps in a new version only when the release signature matches the public keys built into the app. If it does not match, the app keeps running the current version. A file that another AI tool starts directly does not update itself: run the download command again.'],
       ['Does it cost anything?', 'It is free and open source (MIT). You pay only for the usage of your own AI tool. With the Claude Code channel on, waiting costs no usage.'],
       ['Does this website track visits?', 'This website uses Google Analytics to count visits. Advertising signals are off, and it is not loaded when your browser asks not to be tracked (GPC or Do Not Track). The plugin is separate: it sends no statistics at all.'],
     ],

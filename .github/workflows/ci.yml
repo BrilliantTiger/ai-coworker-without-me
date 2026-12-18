@@ -1,0 +1,66 @@
+# 소개 사이트의 게이트. gh-pages로 향하는 PR, gh-pages push, 사이트 일감 브랜치(site-*) push마다 돈다.
+# 일감 브랜치 push에서도 도는 것은 PR을 열기 전에 그 커밋의 CI 결과가 있어야 해서다.
+# 파일 이름이 ci.yml인 것은 main의 CI와 같은 자리(워크플로 경로)여서다. PR 게이트는 그 경로의 실행을 CI로 본다.
+# README의 「고치는 법」 그대로: 소스에서 다시 만들어 커밋된 결과물과 같은지 보고, 형 검사를 하고,
+# 로컬 미리보기를 띄워 tools/check.ts를 Chromium과 WebKit으로 돌린다.
+name: site
+
+on:
+  pull_request:
+    branches: [gh-pages]
+  push:
+    branches: [gh-pages, 'site-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: check (${{ matrix.engine }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, webkit]
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      # oven-sh/setup-bun v2.2.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.4
+      - name: Install
+        run: bun install --frozen-lockfile
+      - name: Build and compare with the committed output
+        run: |
+          bun build.ts
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::error::소스에서 다시 만든 결과물이 커밋된 것과 다릅니다. bun build.ts를 돌리고 나온 파일을 함께 커밋하세요."
+            git status --porcelain
+            git --no-pager diff --stat
+            exit 1
+          fi
+      - name: Type check
+        run: bunx -p typescript@5 tsc --noEmit --strict --target es2022 --module esnext --moduleResolution bundler --lib es2022,dom,dom.iterable --skipLibCheck --noUnusedLocals src/app.ts src/page.ts src/stage/index.ts src/i18n/en.ts
+      - name: Install the browser
+        run: ./node_modules/.bin/playwright-core install --with-deps ${{ matrix.engine }}
+      - name: Start the local preview
+        run: |
+          bun tools/serve.ts > serve.log 2>&1 &
+          for i in $(seq 1 50); do curl -fsS -o /dev/null http://127.0.0.1:8787/ && exit 0; sleep 0.2; done
+          cat serve.log
+          exit 1
+      - name: Check (${{ matrix.engine }})
+        run: bun tools/check.ts ${{ matrix.engine == 'webkit' && '--webkit' || '' }}
+      # 실패했을 때 크기마다 첫 화면의 치수(무대, 창, 탭 줄)를 남긴다. 운영체제마다 글자 폭이 달라 생기는 차이를 찾는 데 쓴다.
+      - name: Measure the first screen (on failure)
+        if: failure()
+        run: bun tools/measure.ts ${{ matrix.engine == 'webkit' && '--webkit' || '' }}

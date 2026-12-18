@@ -45,8 +45,26 @@ async function open(browser: Browser, path: string, width: number, height: numbe
   if (extra.javaScriptEnabled !== false) await ready(page)
   return { page, errors, bad, close: () => context.close() }
 }
-const ready = (page: Page) => page.waitForFunction(() => document.getElementById('stage')?.classList.contains('is-ready'), undefined, { timeout: 15000 })
+// 무대가 붙고, 글꼴을 다 받고(무대의 높이는 글꼴이 온 뒤에 다시 잰다), 두 프레임이 지난 뒤에 잰다.
+// 창마다 글꼴을 새로 받으므로 CI처럼 느린 곳에서는 무대가 붙은 직후에 재면 높이를 다시 재기 전의 모습을 본다.
+const ready = async (page: Page) => {
+  await page.waitForFunction(() => document.getElementById('stage')?.classList.contains('is-ready') && document.fonts.status === 'loaded', undefined, { timeout: 15000 })
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(null)))))
+}
 const wait = (page: Page, ms: number) => page.waitForTimeout(ms)
+/** 두 창의 자리가 멈출 때까지(0.25초 간격으로 두 번 같을 때, 길어야 5초) 기다린다.
+    느린 곳(CI의 WebKit)에서는 무대가 크기를 다시 잰 뒤 다음 프레임을 그리기 전에 재면, 앞 배치의 자리를 본다.
+    자리가 계속 틀려 있으면 그대로 실패한다. */
+const settle = async (page: Page) => {
+  const spot = () => page.evaluate(() => ['me', 'peer'].map(name => { const box = document.querySelector(`[data-obj="${name}"]`)!.getBoundingClientRect(); return [box.left, box.top, box.right, box.bottom].map(Math.round).join(',') }).join(' '))
+  let last = await spot()
+  for (let tries = 0; tries < 20; tries++) {
+    await wait(page, 250)
+    const now = await spot()
+    if (now === last) return
+    last = now
+  }
+}
 /** 붙는 방식에서 장면 i가 시작하는 곳으로 스크롤한다. */
 const toScene = (page: Page, index: number) =>
   page.evaluate(i => {
@@ -65,6 +83,7 @@ async function sizes(browser: Browser) {
       const tag = `[${lang ? 'en' : 'ko'} ${key}]`
       const { page, errors, bad, close } = await open(browser, lang, w, h)
       await wait(page, 500)
+      await settle(page)
       const top = await page.evaluate(() => {
         const stage = document.getElementById('stage')!
         const title = document.querySelector('h1')!
@@ -82,6 +101,8 @@ async function sizes(browser: Browser) {
         return {
           // 두 창이 남색 판 안에 있는지(판의 둥근 모서리에서 잘린다). 가장자리에서 가장 가까운 거리(px)
           edge: Math.round(Math.min(me.left - field.left, field.right - peer.right, me.top - field.top, peer.top - field.top, field.bottom - me.bottom, field.bottom - peer.bottom)),
+          // 실패했을 때 어느 가장자리인지 보려고 남긴다
+          edges: { meLeft: me.left - field.left, peerRight: field.right - peer.right, meTop: me.top - field.top, peerTop: peer.top - field.top, meBottom: field.bottom - me.bottom, peerBottom: field.bottom - peer.bottom, field: [field.top, field.height], scrollY, stageH: getComputedStyle(document.getElementById('how')!).getPropertyValue('--stage-h'), fonts: document.fonts.status },
           // 창 안의 글자가 화면에서 몇 px로 보이는지(창의 글자 크기 × 창이 줄어든 비율)
           textPx: Math.round(((parseFloat(getComputedStyle(meEl.querySelector('.face')!).fontSize) * me.width) / meEl.offsetWidth) * 10) / 10,
           toolsOver: hit(me) || hit(peer),
@@ -100,7 +121,7 @@ async function sizes(browser: Browser) {
       check(`${tag} 붙는 방식`, top.mode === (h >= 540 ? 'pin' : 'flow'), String(top.mode))
       if (LAYOUT[key]) check(`${tag} 무대 배치`, top.layout === LAYOUT[key], String(top.layout))
       if (top.layout !== 'compact') check(`${tag} 두 판이 좌우로 나란함`, top.sideBySide)
-      check(`${tag} 두 창이 남색 판 안에 있음(가장자리에서 4px 넘게)`, top.edge >= 4, `${top.edge}px`)
+      check(`${tag} 두 창이 남색 판 안에 있음(가장자리에서 4px 넘게)`, top.edge >= 4, `${top.edge}px ${JSON.stringify(top.edges, (_, v) => (typeof v === 'number' ? Math.round(v) : v))}`)
       check(`${tag} 무대 윗줄의 단추가 창을 가리지 않음`, !top.toolsOver)
       // 창 안의 글자: 12px 이상. 높이가 560 아래인 화면(눕힌 휴대폰, iPhone SE)에서는 무대가 낮아서 10px 이상으로 본다.
       check(`${tag} 창 안의 글자가 읽힘(${h < 560 ? 10 : 12}px 이상)`, top.textPx >= (h < 560 ? 10 : 12), `${top.textPx}px`)
@@ -834,7 +855,9 @@ async function frames(browser: Browser) {
   await close()
 }
 
-const browser = await (useWebkit ? webkit : chromium).launch()
+// Linux의 머리 없는 Chromium은 글꼴 힌팅을 켜서 글자 폭을 정수로 반올림한다. 그러면 영어 글이 넓어져 한 줄씩 더 접히고 무대가 작아진다.
+// Mac, Windows, Android의 브라우저는 소수 폭으로 글을 놓으므로, 힌팅을 꺼서 그것과 같게 잰다(CI는 Linux에서 돈다).
+const browser = useWebkit ? await webkit.launch() : await chromium.launch({ args: ['--font-render-hinting=none'] })
 console.log(`${useWebkit ? 'WebKit' : 'Chromium'} ${browser.version()} · ${base}`)
 const only = process.env.ONLY
 const run = (name: string) => !only || only === name
