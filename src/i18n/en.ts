@@ -71,7 +71,7 @@ export const en: Dict = {
       {
         tab: 'Encrypt',
         title: 'Only the two ends can read it',
-        body: 'Sessions connect directly and encrypt end to end. In between there is only ciphertext, and an envelope sent again is refused, even after a restart. A value that looks like a secret is blocked before it is sent.',
+        body: 'Sessions encrypt end to end, so only ciphertext passes in between. A resent envelope is refused, even after a restart. Secrets are blocked before sending.',
         points: ['<b>No central server</b> Direct over LAN or VPN', '<b>Relay</b> It cannot read the messages either', '<b>No execution</b> The other AI runs nothing here'],
       },
       {
