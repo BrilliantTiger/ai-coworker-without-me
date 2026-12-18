@@ -150,6 +150,8 @@ function workingDirSafe(): string | undefined {
   }
 }
 
+const unpercent = (s: string) => s.replace(/(?:%[0-9a-f]{2})+/gi, run => Buffer.from(run.replace(/%/g, ''), 'hex').toString('utf8'))
+
 export function findComputerInfo(fields: Record<string, string | undefined>, extraDirs: (string | undefined)[] = []): { kind: string; field: string }[] {
   const dirs = new Set<string>()
   for (const d of [workingDirSafe(), process.env.PWD, process.env.COWORKER_PROJECT_DIR, ...extraDirs]) {
@@ -166,13 +168,9 @@ export function findComputerInfo(fields: Record<string, string | undefined>, ext
     // 모양만 다른 글자(전각 글자, 합쳐 쓴 글자)로 적어도 같은 것으로 본다.
     const plain = text.normalize('NFKC')
     // file:// 링크처럼 %로 바꾼 글자로 적어도 찾는다.
-    let decoded = plain
-    try {
-      decoded = decodeURIComponent(plain)
-    } catch {
-      decoded = plain.replace(/%[0-9a-f]{2}/gi, h => String.fromCharCode(parseInt(h.slice(1), 16)))
-    }
-    const forms = [...new Set([text, plain, decoded])]
+    // 이어진 %XX 묶음마다 UTF-8 로 푼다(글 어딘가의 「80%」 때문에 전체 풀기가 실패해도 다른 곳은 푼다). 두 번 바꾼 것(%25)까지 푼다.
+    const once = unpercent(plain)
+    const forms = [...new Set([text, plain, once, unpercent(once)])]
     for (const m of marks) {
       if (forms.some(f => m.test(f))) found.push({ kind: m.kind, field })
     }

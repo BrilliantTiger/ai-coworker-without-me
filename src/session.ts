@@ -159,6 +159,7 @@ export function createSession(opts: SessionOptions) {
 
   Groups and codes
   - A connection code from open_bridge is a group code by default: whoever joins with it is also connected, automatically, with every session already in this session's group. You get a "connected" event for each, with "via" naming who introduced them. A private code (open_bridge with private: true) links only the two sessions. There is one kind of code for everyone: a peer that cannot reach this computer directly connects through the relay, and it is treated like any other session. Set relay_only: true (or COWORKER_RELAY_ONLY=on) only when your human wants codes and greetings to carry only the relay mailbox (no LAN/VPN/.local/127.0.0.1 addresses and no "@ <computer>" in the default session name). open_bridge with outside: true (from older habits) makes the same code. A code from an older version that is an outside code (외부용 코드) still connects, through its relay mailbox.
+  - A guest access key (게스트 접근키, open_bridge with guest: true) is for someone your human does not trust as a colleague yet; make one only when your human asks for it, never because the other side is outside the office network. It needs a working relay. The guest is linked only with this session, through the relay mailbox: it is never put in the group, a group room, a question to several sessions or another conversation. Results and events mark it with guest: true and its name with "(guest)". What you send it must hold nothing about this computer (computer name, account name, full paths, network addresses): coworker refuses such text and files, so write paths relative to the project. Its requests for your human's decision come to you without shown_to_your_human: read them first and call check_with_human only if your human really must decide. If you joined with someone's guest key, the same check applies to what you send them. To make a guest a colleague, your human gives them an ordinary code and they connect with it from the same session.
   - One bridge belongs to at most one group: if this session is already in a group, connect refuses a group code from another group so the two groups do not mix. Open a new session for that code, or call connect with private: true to link only this session and that one (1-on-1).
   - A fixed access key (고정 접근키) lets one person back into this group from new sessions without a new code. Make one with open_bridge fixed_for (the person's name), or give one to a connected session with fixed_key allow (「고정 허용」); take one back with fixed_key revoke. It has no time limit and works only from the computer that used it first. Only when your human asks. Fixed keys issued by other sessions in this group appear read-only under group_fixed_keys in list_connections, and a group_fixed_key event arrives when one is added, bound or revoked (tell your human in one line; do not send a reply to the group).
   - This computer may keep fixed access keys that other bridges gave it (list_connections shows them under saved_fixed_keys). Never connect with one by yourself: other work in this session must not end up in that group. When a result tells you about one, ask your human once; if they say so, call connect with saved. A fixed_key event means a connected session gave this computer such a key: tell your human in one line.
@@ -870,6 +871,8 @@ export function createSession(opts: SessionOptions) {
       }) => {
         if (resume) {
           const b = await resumeBridge(resume.trim())
+          await resolveFolder()
+          if (folderDir) b.projectDir ??= folderDir
           introduce(b, model, effort)
           reopenWindows(b)
           const { relay: relayInfo, warn = '' } = await relayStatus(b)
@@ -903,7 +906,8 @@ export function createSession(opts: SessionOptions) {
           throw new Error('relay_only requires a relay server: set COWORKER_RELAY (or Relay server in the plugin settings) first, so connection codes carry a relay mailbox instead of this computer\'s network addresses')
         const wasOpen = b.isOpen
         b.setRelayOnly(wantRelayOnly)
-        if (name) {
+        // 게스트 키를 만들 때 준 이름은 쓰지 않는다: 게스트에게는 늘 컴퓨터 정보를 뺀 이름이 가고, 동료에게 보이는 이 세션 이름은 그대로 둔다.
+        if (name && !guest) {
           b.name = name
           customName = true
         } else if (!customName) b.name = defaultName(wantRelayOnly)
@@ -1006,6 +1010,7 @@ export function createSession(opts: SessionOptions) {
     tool(async ({ code: given, saved, name, private: only, relay_only: relayOnly, model, effort }: { code?: string; saved?: string; name?: string; private?: boolean; relay_only?: boolean; model?: string; effort?: string }) => {
       await resolveFolder()
       freshIfMoved()
+      if (folderDir) getBridge().projectDir ??= folderDir
       const kept = saved ? pickSaved(saved) : undefined
       const code = kept?.code ?? given
       if (!code) throw new Error('give the connection code, or saved with the name of a fixed access key this computer keeps')

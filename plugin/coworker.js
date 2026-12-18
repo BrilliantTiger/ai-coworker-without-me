@@ -16413,8 +16413,8 @@ class StdioServerTransport {
 
 // src/mcp.ts
 import { readFileSync as readFileSync8 } from "fs";
-import { homedir as homedir4 } from "os";
-import { basename as basename4, isAbsolute as isAbsolute3, join as join11, relative as relative2, resolve as resolve6 } from "path";
+import { homedir as homedir5 } from "os";
+import { basename as basename5, isAbsolute as isAbsolute3, join as join11, relative as relative2, resolve as resolve6 } from "path";
 
 // src/autostart.ts
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "fs";
@@ -16505,7 +16505,7 @@ async function autostart(mode, home) {
 // src/bridge.ts
 import { createHash as createHash4, randomUUID } from "crypto";
 import { appendFileSync as appendFileSync2, chmodSync as chmodSync2, closeSync, existsSync as existsSync4, mkdirSync as mkdirSync6, openSync, readdirSync, readFileSync as readFileSync4, readSync, renameSync as renameSync5, rmSync as rmSync3, statSync as statSync2, writeFileSync as writeFileSync5 } from "fs";
-import { basename, dirname as dirname3, extname, isAbsolute, join as join4, relative, resolve as resolve2 } from "path";
+import { basename as basename2, dirname as dirname3, extname, isAbsolute, join as join4, relative, resolve as resolve2 } from "path";
 
 // src/agreement.ts
 import { createHash } from "crypto";
@@ -16660,7 +16660,7 @@ function decodeCode(text) {
   } catch {
     throw new Error("connection code is damaged; copy the whole line again");
   }
-  const valid = code?.v === 1 && typeof code.name === "string" && Array.isArray(code.addrs) && code.addrs.length > 0 && code.addrs.every((a) => typeof a === "string" && a.length > 0) && Number.isInteger(code.port) && code.port > 0 && code.port < 65536 && typeof code.key === "string" && typeof code.token === "string" && (code.outside === undefined || code.outside === true) && (code.fixed === undefined || code.fixed === true) && (code.private === undefined || code.private === true);
+  const valid = code?.v === 1 && typeof code.name === "string" && Array.isArray(code.addrs) && code.addrs.length > 0 && code.addrs.every((a) => typeof a === "string" && a.length > 0) && Number.isInteger(code.port) && code.port > 0 && code.port < 65536 && typeof code.key === "string" && typeof code.token === "string" && (code.outside === undefined || code.outside === true) && (code.fixed === undefined || code.fixed === true) && (code.private === undefined || code.private === true) && (code.guest === undefined || code.guest === true);
   if (!valid)
     throw new Error("connection code is damaged; copy the whole line again");
   return code;
@@ -16930,6 +16930,227 @@ function fileText(bytes) {
   return utf8Text(bytes);
 }
 
+// src/guest.ts
+import { realpathSync } from "fs";
+import { homedir as homedir2, hostname as hostname2, networkInterfaces as networkInterfaces2, platform as platform3, userInfo } from "os";
+import { basename } from "path";
+var PRIVATE_OR_VPN_IPV4 = /(?<![\d.])(?:10(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}|192\.168(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){2}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){2})(?![\d.])/;
+var PRIVATE_IPV6 = /(?<![0-9a-f:])(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):[0-9a-f:]*:[0-9a-f:]*(?![0-9a-f:])/i;
+var COMMON_SHORT_WORDS = new Set(["user", "root", "test", "main", "code", "node", "work", "home", "info", "admin", "dev"]);
+var escapeRegex2 = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function scutilGet(key) {
+  if (platform3() !== "darwin")
+    return;
+  try {
+    const out = Bun.spawnSync(["scutil", "--get", key]);
+    if (out.exitCode !== 0)
+      return;
+    return out.stdout.toString().trim() || undefined;
+  } catch {
+    return;
+  }
+}
+function pathVariants(dir) {
+  const raw = dir?.trim();
+  if (!raw || raw.includes("${"))
+    return [];
+  const candidates = new Set([raw]);
+  try {
+    candidates.add(realpathSync(raw));
+  } catch {}
+  const out = [];
+  for (const c of candidates) {
+    const clean = c.replace(/[\\/]+$/, "");
+    if (clean.length < 4 || clean === "/" || /^[A-Za-z]:$/.test(clean))
+      continue;
+    out.push(clean);
+    if (clean.includes("\\"))
+      out.push(clean.replace(/\\/g, "/"));
+  }
+  return [...new Set(out)];
+}
+var cachedHostMarks;
+function baseMarks() {
+  if (cachedHostMarks)
+    return cachedHostMarks;
+  const marks = [];
+  const seen = new Set;
+  const addSubstring = (kind, value) => {
+    const v = value?.trim();
+    if (!v || v.length < 2)
+      return;
+    const lower = v.toLowerCase();
+    const key = `${kind}:${lower}`;
+    if (seen.has(key))
+      return;
+    seen.add(key);
+    marks.push({ kind, test: (text) => text.toLowerCase().includes(lower) });
+  };
+  const names = new Set;
+  const addName = (n) => {
+    const v = n?.trim();
+    if (!v || v.toLowerCase() === "localhost")
+      return;
+    names.add(v);
+    if (v.includes("\u2019"))
+      names.add(v.replace(/\u2019/g, "'"));
+  };
+  const host = hostname2();
+  const short = shortHostname();
+  addName(host);
+  addName(short);
+  if (short && short.toLowerCase() !== "localhost")
+    names.add(`${short}.local`);
+  for (const key of ["LocalHostName", "ComputerName", "HostName"]) {
+    const v = scutilGet(key);
+    addName(v);
+    if (v && key === "LocalHostName")
+      names.add(`${v}.local`);
+  }
+  if (platform3() === "linux" && host && host.toLowerCase() !== "localhost")
+    names.add(`${host}.local`);
+  if (platform3() === "win32")
+    addName(process.env.COMPUTERNAME);
+  for (const n of names) {
+    if (n.length <= 3) {
+      const re = new RegExp(`(?<![A-Za-z0-9])${escapeRegex2(n)}(?![A-Za-z0-9])`, "i");
+      marks.push({ kind: "computer name", test: (text) => re.test(text) });
+    } else {
+      addSubstring("computer name", n);
+    }
+  }
+  for (const p of pathVariants(homedir2()))
+    addSubstring("home folder path", p);
+  const accounts = new Set;
+  try {
+    if (userInfo().username)
+      accounts.add(userInfo().username.trim());
+  } catch {}
+  for (const envUser of [process.env.USER, process.env.USERNAME, basename(homedir2())]) {
+    if (envUser?.trim())
+      accounts.add(envUser.trim());
+  }
+  for (const u of accounts) {
+    if (!u || u.length < 2)
+      continue;
+    const lower = u.toLowerCase();
+    const pathRe = new RegExp(`(?:[/\\\\](?:Users|home)[/\\\\]|~)${escapeRegex2(u)}(?=$|[/\\\\\\s"'\`:,;)])`, "i");
+    marks.push({ kind: "account name", test: (text) => pathRe.test(text) });
+    if (COMMON_SHORT_WORDS.has(lower))
+      continue;
+    if (u.length >= 5) {
+      addSubstring("account name", u);
+    } else {
+      const tokenRe = new RegExp(`(?<![A-Za-z0-9])${escapeRegex2(u)}(?![A-Za-z0-9])`, "i");
+      marks.push({ kind: "account name", test: (text) => tokenRe.test(text) });
+    }
+  }
+  for (const list of Object.values(networkInterfaces2())) {
+    for (const nic of list ?? []) {
+      if (nic.internal)
+        continue;
+      const addr = nic.address.trim();
+      if (!addr)
+        continue;
+      const bare = addr.split("%")[0];
+      if (bare.includes(":")) {
+        addSubstring("internal or VPN address", addr);
+        addSubstring("internal or VPN address", bare);
+      } else {
+        const re = new RegExp(`(?<![\\d.])${escapeRegex2(bare)}(?![\\d.])`);
+        marks.push({ kind: "internal or VPN address", test: (text) => re.test(text) });
+      }
+    }
+  }
+  marks.push({ kind: "internal or VPN address", test: (text) => PRIVATE_OR_VPN_IPV4.test(text) });
+  marks.push({ kind: "internal or VPN address", test: (text) => PRIVATE_IPV6.test(text) });
+  cachedHostMarks = marks;
+  return marks;
+}
+function workingDirSafe() {
+  try {
+    return process.cwd();
+  } catch {
+    return;
+  }
+}
+var unpercent = (s) => s.replace(/(?:%[0-9a-f]{2})+/gi, (run) => Buffer.from(run.replace(/%/g, ""), "hex").toString("utf8"));
+function findComputerInfo(fields, extraDirs = []) {
+  const dirs = new Set;
+  for (const d of [workingDirSafe(), process.env.PWD, process.env.COWORKER_PROJECT_DIR, ...extraDirs]) {
+    for (const v of pathVariants(d))
+      dirs.add(v.toLowerCase());
+  }
+  const dirList = [...dirs];
+  const marks = [
+    ...baseMarks(),
+    ...dirList.map((d) => ({ kind: "project folder path", test: (text) => text.toLowerCase().includes(d) }))
+  ];
+  const found = [];
+  for (const [field, text] of Object.entries(fields)) {
+    if (!text)
+      continue;
+    const plain = text.normalize("NFKC");
+    const once = unpercent(plain);
+    const forms = [...new Set([text, plain, once, unpercent(once)])];
+    for (const m of marks) {
+      if (forms.some((f) => m.test(f)))
+        found.push({ kind: m.kind, field });
+    }
+  }
+  return found;
+}
+function utf16Guess(bytes) {
+  const n = Math.min(bytes.length, 4096) & ~1;
+  if (n < 8)
+    return;
+  let even = 0, odd = 0;
+  for (let i = 0;i < n; i += 2) {
+    if (bytes[i] === 0)
+      even++;
+    if (bytes[i + 1] === 0)
+      odd++;
+  }
+  const half = n / 2;
+  const enc = odd > half * 0.4 && even < half * 0.05 ? "utf-16le" : even > half * 0.4 && odd < half * 0.05 ? "utf-16be" : undefined;
+  return enc ? new TextDecoder(enc).decode(bytes.subarray(0, bytes.length & ~1)) : undefined;
+}
+function assertNoComputerInfo(fields, extraDirs = []) {
+  const found = findComputerInfo(fields, extraDirs);
+  if (!found.length)
+    return;
+  const what = [...new Set(found.map((f) => `${f.kind} in ${f.field}`))].slice(0, 8).join(", ");
+  throw new Error(`nothing was sent: that session joined with a guest key, and the content holds information about this computer (${what}). Remove it, and write file references as paths relative to the project instead of full paths on this PC.`);
+}
+function guestFileTexts(files) {
+  const out = {};
+  for (const f of files) {
+    out[`the file name "${f.name}"`] = f.name;
+    const body = fileText(f.bytes) ?? utf16Guess(f.bytes) ?? (f.bytes.includes(0) ? undefined : Buffer.from(f.bytes).toString("latin1"));
+    if (body !== undefined)
+      out[`the file ${f.name}`] = body;
+  }
+  return out;
+}
+var MAX_GUEST_NAME = 80;
+var cleanGuestName = (name) => Array.from((typeof name === "string" ? name : "").normalize("NFKC").replace(/[\p{Cf}\p{Co}\p{Cs}\p{Cn}\u115f\u1160\u2800\u3164\uffa0]/gu, "").replace(/\[/g, "(").replace(/\]/g, ")").replace(/[\p{Cc}\s]+/gu, " ").trim()).slice(0, MAX_GUEST_NAME).join("").trim() || "guest session";
+function relayPortOf(relayUrl) {
+  try {
+    const u = new URL(relayUrl);
+    const port = Number(u.port) || (u.protocol === "https:" ? 443 : 80);
+    return Number.isInteger(port) && port > 0 && port < 65536 ? port : 443;
+  } catch {
+    return 443;
+  }
+}
+function guestRelayError(relay, state) {
+  const why = "a guest key carries only the relay mailbox, so that nothing about this computer goes out with it";
+  if (!relay)
+    return `cannot make a guest key without a relay: ${why}. Set a relay server URL first (in Claude Code: /plugin configure coworker@ai-coworker-without-me -> Relay server, or COWORKER_RELAY=https://relay.example.com, and Relay key / COWORKER_RELAY_KEY if the relay uses a key), then restart this session. Or give an ordinary code instead, if your human trusts that person as a colleague`;
+  const detail = typeof state === "object" ? state.error : state === "connecting" ? "the relay did not answer yet" : "the relay is not answering";
+  return `cannot make a guest key now: ${why}, and the relay ${relay} is not working (${detail}). Check that ${relay}/healthz answers "coworker relay" and that COWORKER_RELAY_KEY is right, then try again`;
+}
+
 // src/identity.ts
 var import_tweetnacl2 = __toESM(require_nacl_fast(), 1);
 import { chmodSync, existsSync as existsSync3, mkdirSync as mkdirSync4, readFileSync as readFileSync2, renameSync as renameSync3, writeFileSync as writeFileSync3 } from "fs";
@@ -17036,11 +17257,44 @@ function parsePorts(text) {
 }
 var routeId = (key) => Buffer.from(key, "base64").toString("base64url").slice(0, 16);
 var peerId = (key) => routeId(key).slice(0, 6);
-var labelOf = (p) => `${p.name} [${peerId(p.key)}]`;
+var guestMark = (p) => isGuestIn(p) ? { guest: true } : {};
+var labelOf = (p) => `${p.name}${isGuestIn(p) ? " (guest)" : ""} [${peerId(p.key)}]`;
 var CLOCK_FIX = "Messages are kept and sent once the clocks agree. Turn on automatic date and time on this PC and ask the coworker to do the same (macOS: System Settings > General > Date & Time; Windows: Settings > Time & language > Date & time > Set time automatically).";
 var isLoopback = (addr) => addr.startsWith("127.") || addr === "::1" || addr === "localhost";
 var isRelayAddr = (addr) => /^https?:\/\//.test(addr);
 var isOutsideCode = (code) => code.outside === true && code.addrs.every(isRelayAddr);
+var isGuestCode = (code) => code.guest === true && code.addrs.every(isRelayAddr);
+var isGuestIn = (p) => !!p?.guest && !p.host;
+var GUEST_LIMITS = {
+  sessions: 5,
+  conversations: 20,
+  messages: 200,
+  messageBytes: 64 * 1024,
+  totalBytes: 2 * 1024 * 1024,
+  fileBytes: 20 * 1024 * 1024
+};
+function guestLimitsFrom(env) {
+  const read = (name, unit = 1) => {
+    for (const key of [`COWORKER_GUEST_${name}`, `COWORKER_OUTSIDE_${name}`]) {
+      const n = Number(env[key]);
+      if (env[key]?.trim() && Number.isFinite(n) && n >= 0)
+        return Math.floor(n * unit);
+    }
+    return;
+  };
+  const out = {
+    sessions: read("MAX_SESSIONS"),
+    conversations: read("MAX_CONVERSATIONS"),
+    messages: read("MAX_MESSAGES"),
+    messageBytes: read("MAX_MESSAGE_KB", 1024),
+    totalBytes: read("MAX_TOTAL_MB", 1024 * 1024),
+    fileBytes: read("MAX_FILES_MB", 1024 * 1024)
+  };
+  for (const k of Object.keys(out))
+    if (out[k] === undefined)
+      delete out[k];
+  return out;
+}
 var isRelayOnly = (value) => /^(on|true|1|yes)$/i.test((value ?? "").trim());
 var LINK_ERRORS = {
   no_route: "no route to it: it is asleep, turned off, or on another network",
@@ -17103,7 +17357,7 @@ function pathInside(folder, name) {
     return;
   if (name.includes("/") || name.includes("\\") || name.includes("\x00") || name.includes(":"))
     return;
-  if (basename(name) !== name)
+  if (basename2(name) !== name)
     return;
   const base = resolve2(folder);
   const full = resolve2(base, name);
@@ -17165,6 +17419,19 @@ var NEEDS_HUMAN_NOTE_KO = "[\uC0AC\uB78C \uACB0\uC815 \uC694\uCCAD] AI\uAC00 \uC
 var NEEDS_HUMAN_NOTE_EN = "[Human decision requested] Do not decide this yourself: ask your human (check_with_human) and answer with their decision." + String.fromCharCode(10, 10);
 var HANDOFF_NOT_SAVED = "this handoff was shown but could not be saved as a file on this PC. Tell your human, and keep its text another way if it is needed later";
 var HANDOFF_AS_TEXT = "it runs a coworker older than 0.22.0, which does not know handoffs: it went as a plain message, with the same content attached as HANDOFF.md when that session takes files. Its AI reads it as a normal message";
+function wireFields(msg) {
+  const a = msg.agreement;
+  return {
+    text: msg.text,
+    context: typeof msg.context === "string" ? msg.context : undefined,
+    category: typeof msg.category === "string" ? msg.category : undefined,
+    subject: typeof msg.subject === "string" ? msg.subject : undefined,
+    agreement: a ? JSON.stringify(a) : undefined,
+    handoff: msg.handoff ? JSON.stringify(msg.handoff) : undefined,
+    "file names": Array.isArray(msg.files) ? msg.files.map((f) => f.name ?? "").join(`
+`) : undefined
+  };
+}
 function wireText(peer, text, needsHuman, kind = "question") {
   if (!needsHuman || peer.can?.includes(kind === "question" ? "needs_human" : "deliver"))
     return text;
@@ -17202,7 +17469,7 @@ class DeliveryError extends Error {
 }
 function isSavedBridge(v) {
   const s = v;
-  return !!s && s.v === 1 && typeof s.name === "string" && (s.outsideName === undefined || typeof s.outsideName === "string") && (s.outsideOnly === undefined || typeof s.outsideOnly === "boolean") && (s.outsideFiles === undefined || typeof s.outsideFiles === "boolean") && (s.relayOnly === undefined || typeof s.relayOnly === "boolean") && (s.invites === undefined || Array.isArray(s.invites)) && typeof s.publicKey === "string" && typeof s.secretKey === "string" && Number.isInteger(s.port) && Array.isArray(s.peers) && s.peers.every(isMember) && Array.isArray(s.threads) && Array.isArray(s.outbox) && Array.isArray(s.tokens) && (s.used === undefined || Array.isArray(s.used)) && (s.ended === undefined || Array.isArray(s.ended)) && Array.isArray(s.seen) && Array.isArray(s.closedAsks) && (s.events === undefined || Array.isArray(s.events)) && (s.viewer === undefined || !!s.viewer && Number.isInteger(s.viewer.port) && typeof s.viewer.token === "string") && (s.asking === undefined || Array.isArray(s.asking) && s.asking.every(isHumanQuestion)) && typeof s.savedAt === "string";
+  return !!s && s.v === 1 && typeof s.name === "string" && (s.outsideName === undefined || typeof s.outsideName === "string") && (s.outsideOnly === undefined || typeof s.outsideOnly === "boolean") && (s.outsideFiles === undefined || typeof s.outsideFiles === "boolean") && (s.guestFiles === undefined || typeof s.guestFiles === "boolean") && (s.projectDir === undefined || typeof s.projectDir === "string") && (s.relayOnly === undefined || typeof s.relayOnly === "boolean") && (s.invites === undefined || Array.isArray(s.invites)) && typeof s.publicKey === "string" && typeof s.secretKey === "string" && Number.isInteger(s.port) && Array.isArray(s.peers) && s.peers.every(isMember) && Array.isArray(s.threads) && Array.isArray(s.outbox) && Array.isArray(s.tokens) && (s.used === undefined || Array.isArray(s.used)) && (s.ended === undefined || Array.isArray(s.ended)) && Array.isArray(s.seen) && Array.isArray(s.closedAsks) && (s.events === undefined || Array.isArray(s.events)) && (s.viewer === undefined || !!s.viewer && Number.isInteger(s.viewer.port) && typeof s.viewer.token === "string") && (s.asking === undefined || Array.isArray(s.asking) && s.asking.every(isHumanQuestion)) && typeof s.savedAt === "string";
 }
 function isHumanQuestion(v) {
   const q = v;
@@ -17318,6 +17585,7 @@ var savedPeer = (p) => ({
   port: p.port,
   private: p.private || undefined,
   outside: p.outside || undefined,
+  guest: p.guest || undefined,
   host: p.host || undefined,
   joining: p.joining || undefined,
   pc: p.pc,
@@ -17347,6 +17615,13 @@ class Bridge {
   tokens = new Map;
   grants = new Map;
   used = new Map;
+  kept = new Map;
+  renameNext = new Set;
+  partialSizes = new Map;
+  toldLimit = new Set;
+  guestFiles = true;
+  projectDir;
+  guestLimits;
   ended = [];
   retryWakers = new Map;
   log;
@@ -17404,6 +17679,8 @@ class Bridge {
     this.route = routeId(this.key);
     this.name = options.name;
     this.relayOnly = !!options.relayOnly;
+    this.projectDir = options.projectDir;
+    this.guestLimits = { ...GUEST_LIMITS, ...options.guestLimits };
     this.opts = {
       ports: DEFAULT_PORTS,
       addrs: localAddresses,
@@ -17426,23 +17703,28 @@ class Bridge {
       ...options,
       name: saved.name,
       relayOnly: !!saved.relayOnly || !!options.relayOnly,
+      projectDir: options.projectDir ?? (typeof saved.projectDir === "string" ? saved.projectDir : undefined),
       keys: { publicKey: fromB64(saved.publicKey), secretKey: fromB64(saved.secretKey) }
     });
     b.about = cleanAbout(saved.about);
+    if (saved.guestFiles === false)
+      b.guestFiles = false;
     for (const p of saved.peers) {
-      const isPrivate = p.private || p.outside || undefined;
+      const guestIn = !!p.guest && !p.host;
+      const isPrivate = p.private || p.outside || p.guest || undefined;
       const groupKeys = isPrivate ? undefined : cleanGroupKeys(p.groupKeys);
       b.peers.set(p.key, {
         key: p.key,
         name: p.name,
         about: cleanAbout(p.about),
         can: cleanCan(p.can),
-        addrs: p.outside && !p.host ? [] : p.addrs,
+        addrs: p.outside && !p.host || guestIn ? [] : p.addrs,
         port: p.port,
         private: isPrivate,
         outside: p.outside || undefined,
-        host: p.outside && p.host || undefined,
-        directFailed: p.outside && !p.host ? true : undefined,
+        guest: p.guest || undefined,
+        host: (p.outside || p.guest) && p.host || undefined,
+        directFailed: p.outside && !p.host || guestIn ? true : undefined,
         joining: p.private && p.joining || undefined,
         lastSeen: typeof p.lastSeen === "number" ? p.lastSeen : undefined,
         token: isToken(p.token) ? p.token : undefined,
@@ -17462,10 +17744,10 @@ class Bridge {
           m.noAnswer = true;
     b.outbox = saved.outbox.filter((o) => b.peers.has(o.peer));
     for (const t of saved.tokens)
-      b.tokens.set(t.token, { expires: t.expires ?? Infinity, private: !!t.private || !!t.outside, outside: t.outside || undefined });
+      b.tokens.set(t.token, { expires: t.expires ?? Infinity, private: !!t.private || !!t.outside || !!t.guest, outside: t.outside || undefined, guest: t.guest || undefined });
     for (const u of saved.used ?? [])
       if (typeof u?.token === "string" && typeof u.key === "string")
-        b.used.set(u.token, { key: u.key, private: !!u.private || !!u.outside, outside: u.outside || undefined });
+        b.used.set(u.token, { key: u.key, private: !!u.private || !!u.outside || !!u.guest, outside: u.outside || undefined, guest: u.guest || undefined });
     for (const g of saved.grants ?? [])
       if (isGrant(g))
         b.grants.set(g.id, g);
@@ -17569,8 +17851,10 @@ class Bridge {
       peers: [...this.peers.values()].map(savedPeer),
       threads: [...this.threads.values()],
       outbox: this.outbox.filter((o) => o.payload.type !== "peer_req" && o.payload.type !== "peer_res"),
-      tokens: [...this.tokens].filter(([, t]) => t.expires > Date.now()).map(([token, t]) => ({ token, expires: Number.isFinite(t.expires) ? t.expires : null, private: t.private, outside: t.outside || undefined })),
-      used: [...this.used].map(([token, u]) => ({ token, key: u.key, private: u.private, outside: u.outside || undefined })),
+      tokens: [...this.tokens].filter(([, t]) => t.expires > Date.now()).map(([token, t]) => ({ token, expires: Number.isFinite(t.expires) ? t.expires : null, private: t.private, outside: t.outside || undefined, guest: t.guest || undefined })),
+      used: [...this.used].map(([token, u]) => ({ token, key: u.key, private: u.private, outside: u.outside || undefined, guest: u.guest || undefined })),
+      guestFiles: this.guestFiles ? undefined : false,
+      projectDir: this.projectDir,
       grants: this.grants.size ? [...this.grants.values()] : undefined,
       partners: this.partners.size ? [...this.partners] : undefined,
       relayOnly: this.relayOnly || undefined,
@@ -17598,8 +17882,53 @@ class Bridge {
   relayAddr() {
     return this.opts.relay && this.relayBox ? `${this.opts.relay}/v1/box/${this.relayBox}` : undefined;
   }
-  canFor(_peer) {
-    return CAN;
+  canFor(peer) {
+    if (!isGuestIn(peer))
+      return CAN;
+    return CAN.filter((c) => !["group", "fixed", "peer_relay", "group_keys", "rooms"].includes(c) && (c !== "files" || this.guestFiles));
+  }
+  nameFor(peer) {
+    const guest = typeof peer === "boolean" ? peer : !!peer?.guest;
+    if (!guest)
+      return this.name;
+    const name = this.about?.app || this.name.replace(/\s*@\s*.*$/, "").replace(/^.*\u00B7\s*/, "").trim() || "coworker";
+    return findComputerInfo({ name }, [this.projectDir]).length ? "coworker" : name;
+  }
+  aboutFor(peer) {
+    if (!peer?.guest || !this.about)
+      return this.about;
+    const out = {};
+    for (const k of ["app", "model", "effort"])
+      if (this.about[k] && !findComputerInfo({ [k]: this.about[k] }, [this.projectDir]).length)
+        out[k] = this.about[k];
+    return Object.keys(out).length ? out : undefined;
+  }
+  guestAddrs() {
+    const box = this.relayAddr();
+    return box ? [box] : [];
+  }
+  guestPort() {
+    return this.opts.relay ? relayPortOf(this.opts.relay) : 443;
+  }
+  guardGuest(peers, fields) {
+    if (peers.some((p) => p?.guest))
+      assertNoComputerInfo(fields, [this.projectDir]);
+  }
+  assertGuestAlone(peers) {
+    if (peers.length > 1 && peers.some(isGuestIn))
+      throw new Error("nothing was sent: a guest session is asked on its own, not together with other sessions. Ask it in a separate message");
+  }
+  setGuestFiles(allow) {
+    if (this.guestFiles === allow)
+      return;
+    this.guestFiles = allow;
+    this.dirty();
+    for (const peer of this.peers.values())
+      if (isGuestIn(peer))
+        this.greet(peer);
+  }
+  get takesGuestFiles() {
+    return this.guestFiles;
   }
   shortIdTaken(key) {
     const id = peerId(key);
@@ -17658,11 +17987,16 @@ class Bridge {
   }
   makeCode(options = {}) {
     this.open();
+    if (options.guest) {
+      const box = this.relayAddr();
+      if (!this.opts.relay || this.relayState !== "ok" || !box)
+        throw new Error(guestRelayError(this.opts.relay, this.relayState));
+    }
     const token = randomToken();
     const ttlMs = options.ttlMs === undefined ? this.opts.tokenTtlMs : options.ttlMs;
     const expires = ttlMs === null ? Infinity : Date.now() + ttlMs;
-    this.tokens.set(token, { expires, private: !!options.private });
-    this.lastCode = encodeCode({ v: 1, name: this.name, addrs: this.addrs(), port: this.port, key: this.key, token, ...options.private ? { private: true } : {} });
+    this.tokens.set(token, { expires, private: !!options.private || !!options.guest, ...options.guest ? { guest: true } : {} });
+    this.lastCode = options.guest ? encodeCode({ v: 1, name: this.nameFor(true), addrs: this.guestAddrs(), port: this.guestPort(), key: this.key, token, private: true, guest: true }) : encodeCode({ v: 1, name: this.name, addrs: this.addrs(), port: this.port, key: this.key, token, ...options.private ? { private: true } : {} });
     this.writeState();
     this.dirty();
     return { code: this.lastCode, token, expires };
@@ -17685,6 +18019,8 @@ class Bridge {
   }
   async allowFixed(to) {
     const peer = await this.resolvePeer(to);
+    if (isGuestIn(peer))
+      throw new Error(`${labelOf(peer)} joined with a guest key; a fixed access key is for colleagues in the group, not for guests`);
     if (!peer.pc)
       throw new Error(`${labelOf(peer)} runs a version older than 0.18.0, so its computer cannot be told apart; make a fixed key for that person instead (open_bridge with fixed_for), and they connect with it once after updating`);
     let grant = [...this.grants.values()].find((g) => g.pc === peer.pc);
@@ -17884,6 +18220,8 @@ class Bridge {
     } catch {}
   }
   ackExtra(to) {
+    if (isGuestIn(this.peers.get(to)))
+      return { addrs: this.guestAddrs(), port: this.guestPort() };
     return { pc: this.pcProof(to), addrs: this.addrs(), port: this.port };
   }
   dropCode(token) {
@@ -17902,6 +18240,7 @@ class Bridge {
     if (code.key === this.key)
       throw new Error("that is this session's own code; give it to your coworker instead");
     const outside = isOutsideCode(code);
+    const guest = !outside && isGuestCode(code);
     const wantPrivate = options.private === true;
     if (this.relayOnly && !code.addrs.some(isRelayAddr))
       throw new Error("cannot connect with relay_only: that connection code has no relay mailbox (only direct network addresses), so connecting would expose this computer's network address");
@@ -17909,12 +18248,37 @@ class Bridge {
     const others = this.otherGroupPeers(code.key);
     if ((!existing || existing.private) && others.length > 0 && !wantPrivate && !code.private && !outside)
       throw new Error(`cannot connect to another group while this session is already in a group (with ${others.join(", ")}): the two groups would mix. Open a new session for that code, or call connect with private: true to link only this session and that one`);
-    if (outside && !this.peers.has(code.key) && this.shortIdTaken(code.key))
+    if ((outside || guest) && !this.peers.has(code.key) && this.shortIdTaken(code.key))
       throw new Error(`cannot connect: the short id made from the key in that code ([${peerId(code.key)}]) is already the id of a session connected here, so the two could not be told apart. Nothing was sent. Ask whoever gave you the code for a code from a new session`);
     if (!this.server)
       this.open();
     const known = this.peers.get(code.key);
     if (known) {
+      if (known.guest && known.host && !guest) {
+        if (code.fixed)
+          throw new Error("this session is linked to that one as a guest. To become a colleague, connect with an ordinary code from that session first; a fixed access key can be given after that (fixed_key allow), or used from a new session");
+        if (!code.token)
+          throw new Error("that code carries no token, so it cannot make this guest link a colleague link. Ask for a new ordinary code");
+        const reply = await this.sayHello(known, { token: code.token, ...wantPrivate ? { private: true } : {} });
+        if (reply.type === "refused")
+          throw new Error(`not made a colleague: ${reply.reason}`);
+        if (reply.type !== "hello_ack" || !reply.promoted)
+          throw new Error("not made a colleague: that session did not take the code (it may be from an older coworker, or the code was already used). Nothing about this computer was sent");
+        known.guest = undefined;
+        known.host = undefined;
+        known.private = reply.private === true || undefined;
+        known.directFailed = false;
+        known.addrs = [...new Set([...known.addrs, ...code.addrs])].slice(0, MAX_ADDRS);
+        this.log.write("guest_promoted", { id: peerId(known.key), peer: known.name });
+        const again = await this.sayHello(known, {}).catch(() => {
+          return;
+        });
+        if (again?.type === "hello_ack" && typeof again.name === "string" && again.name)
+          known.name = again.name.slice(0, MAX_NAME);
+        this.wakeRetry(known.key);
+        this.dirty();
+        return known;
+      }
       known.addrs = [...new Set([...known.addrs, ...code.addrs])].slice(0, MAX_ADDRS);
       known.token ??= code.token;
       this.wakeRetry(known.key);
@@ -17929,8 +18293,9 @@ class Bridge {
       addrs: code.addrs,
       port: code.port,
       outside: outside || undefined,
-      host: outside || undefined,
-      private: outside || wantPrivate || !!code.private || undefined,
+      guest: guest || undefined,
+      host: outside || guest || undefined,
+      private: outside || guest || wantPrivate || !!code.private || undefined,
       token: code.token
     };
     let reply;
@@ -17954,7 +18319,7 @@ class Bridge {
       throw new Error("unexpected answer from the other session");
     }
     peer.name = String(reply.name).slice(0, MAX_NAME);
-    peer.private = !!reply.private || outside || wantPrivate;
+    peer.private = !!reply.private || outside || guest || wantPrivate;
     peer.token ??= code.token;
     if (peer.given)
       this.used.set(peer.given, { key: peer.key, private: peer.private, outside: outside || undefined });
@@ -17984,10 +18349,11 @@ class Bridge {
         state: down ? "reconnecting" : peer.away ? "ai_closed" : "connected",
         since: isoOf(down?.since),
         ...peer.away ? { away: peer.away } : {},
-        ...peer.private ? { private: true } : {},
+        ...peer.private && !isGuestIn(peer) ? { private: true } : {},
+        ...isGuestIn(peer) ? { guest: true } : {},
         ...peer.joining ? { joining: true } : {},
         ...peer.grant || this.fixedFor(peer).grant ? { fixed: true } : {},
-        ...this.fixedFor(peer).can ? { canFix: true } : {},
+        ...this.fixedFor(peer).can && !peer.guest ? { canFix: true } : {},
         via: peer.lastAddr ? isRelayAddr(peer.lastAddr) ? "relay" : "direct" : peer.lastVia ? "relay" : pulling ? "pickup" : "direct"
       };
     });
@@ -17996,7 +18362,7 @@ class Bridge {
     const peer = await this.resolvePeer(to);
     if (files?.length)
       await this.assertTakesFiles([peer]);
-    return this.sendQuestion(peer, question, context, undefined, false, undefined, this.stage(files, reviewed));
+    return this.sendQuestion(peer, question, context, undefined, false, undefined, this.stage(files, reviewed, !!peer.guest));
   }
   async askMany(to, question, context, answers = "all", noAnswer = false, category, files, reviewed = false, needsHuman = false) {
     if (needsHuman && (noAnswer || saysNoAnswer(question)))
@@ -18004,8 +18370,9 @@ class Bridge {
     return this.askPeers(await this.resolvePeers(to), question, context, answers, noAnswer, category, files, reviewed, needsHuman ? { needsHuman: true } : {});
   }
   async handoff(to, input, opts = {}) {
+    const peers = await this.resolvePeers(to);
     const handoff = {
-      by: this.name,
+      by: this.nameFor(peers.length === 1 ? peers[0] : undefined),
       goal: input.goal,
       done: input.done ?? [],
       doing: input.doing ?? [],
@@ -18021,7 +18388,8 @@ class Bridge {
 
 `);
     this.checkText({ handoff: text });
-    const peers = await this.resolvePeers(to);
+    this.assertGuestAlone(peers);
+    this.guardGuest(peers, { handoff: text });
     await Promise.all(peers.filter((p) => !p.can?.includes("handoff") && !this.down.has(p.key)).map((p) => this.refreshCan(p)));
     const old = peers.some((p) => !p.can?.includes("handoff") && p.can?.includes("files")) && (opts.attach?.length ?? 0) < MAX_FILES;
     const root = this.opts.home ? pathInside(this.opts.home, "handoffs") : undefined;
@@ -18181,6 +18549,10 @@ class Bridge {
       });
       if (guests.some((p) => roomThreads.some((t) => t.peer === p.key)))
         throw new Error("a chosen session is already in this conversation");
+      if (guests.some(isGuestIn))
+        throw new Error("a guest session is not brought into a conversation");
+      if (roomThreads.some((t) => t.guest || isGuestIn(this.peers.get(t.peer))))
+        throw new Error("a conversation with a guest session is not shared with other sessions");
       if (invite.share === "history") {
         history = this.transcript(roomThreads);
         this.checkText({ context: history });
@@ -18315,8 +18687,12 @@ class Bridge {
         throw new Error(loose.length ? `more than one session matches "${n}"; use its id` : `no connected session matches "${n}"`);
       return loose[0];
     };
-    for (const n of add)
-      this.partners.add(pick(n).key);
+    for (const n of add) {
+      const p = pick(n);
+      if (isGuestIn(p))
+        throw new Error(`${labelOf(p)} joined with a guest key; a guest session cannot be a partner`);
+      this.partners.add(p.key);
+    }
     for (const n of remove) {
       const p = [...this.partners].map((k) => this.peers.get(k)).find((p) => p && (p.name === n || peerId(p.key) === n || p.name.includes(n)));
       if (p)
@@ -18338,12 +18714,14 @@ class Bridge {
   withPartners(thread, what, who, text, context) {
     if (!this.partners.size || this.partners.has(thread.peer))
       return;
+    if (thread.guest || isGuestIn(this.peers.get(thread.peer)))
+      return;
     const room = this.roomKey(thread);
     const inRoom = this.roomThreads(room);
     const ko = KOREAN.test(text + thread.subject);
     for (const key of this.partners) {
       const p = this.peers.get(key);
-      if (!p || p.key === thread.peer || p.outside)
+      if (!p || p.key === thread.peer || p.outside || isGuestIn(p))
         continue;
       if (thread.roomMembers?.some((m) => m.key === key))
         continue;
@@ -18423,10 +18801,11 @@ class Bridge {
     this.dirty();
   }
   async askPeers(peers, question, context, answers = "all", noAnswer = false, category, files, reviewed = false, extra = {}) {
+    this.assertGuestAlone(peers);
     if (files?.length)
       await this.assertTakesFiles(peers);
     const extraFile = (p) => extra.handoffFile && !p.can?.includes("handoff") && p.can?.includes("files") ? [...files ?? [], extra.handoffFile] : files;
-    const staged = peers.map((p) => this.stage(extraFile(p), reviewed));
+    const staged = peers.map((p) => this.stage(extraFile(p), reviewed, !!p.guest));
     if (peers.length === 1)
       return this.sendQuestion(peers[0], question, context, undefined, noAnswer, category, staged[0], extra);
     const ask = { id: randomUUID().slice(0, 8), to: peers.map((p) => p.name), answers };
@@ -18444,6 +18823,7 @@ class Bridge {
   async sendQuestion(peer, question, context, ask, noAnswer = false, category, files = [], extra = {}) {
     const byHuman = extra.byHuman === true;
     this.checkText({ question, context, category });
+    this.guardGuest([peer], { question, context, category, note: extra.note, ...extra.handoff ? { handoff: renderHandoff(extra.handoff) } : {} });
     const label = cleanCategory(category);
     const handoff = extra.handoff;
     const knows = !!handoff && !!peer.can?.includes("handoff");
@@ -18460,14 +18840,15 @@ class Bridge {
       ...byHuman ? { startedByHuman: true } : {},
       ...extra.room ? { room: extra.room } : {},
       ...extra.wireRoom ? { roomMembers: extra.wireRoom.members } : {},
+      ...isGuestIn(peer) ? { guest: true } : {},
       messages: []
     };
     this.threads.set(thread.id, thread);
     const notice = noAnswer || saysNoAnswer(question) ? { noAnswer: true } : {};
-    const wireAsk = { ask };
+    const wireAsk = isGuestIn(peer) ? {} : { ask };
     const mark = { ...byHuman ? { byHuman: true } : {}, ...extra.needsHuman && !notice.noAnswer ? { needsHuman: true } : {} };
     const gid = extra.groupMsgId ? { groupMsgId: extra.groupMsgId } : {};
-    const onWire = handoff && !knows ? oldPeerText(handoff, this.name, extra.note) : question;
+    const onWire = handoff && !knows ? oldPeerText(handoff, this.nameFor(peer), extra.note) : question;
     const msg = { id: randomUUID(), thread: thread.id, subject: thread.subject, kind: "question", text: wireText(peer, onWire, mark.needsHuman), context, ...wireAsk, ...notice, ...mark, category: label, ...knows ? { handoff } : {}, ...wireFiles(files), ...extra.wireRoom ? { room: extra.wireRoom } : {}, ...gid, at: now() };
     thread.messages.push({ id: msg.id, from: "me", kind: msg.kind, text: question, context: msg.context, ...notice, ...mark, ...handoff ? { handoff } : {}, ...gid, ...extra.alsoAsked ? { alsoAsked: true } : {}, ...files.length ? { files } : {}, at: msg.at });
     this.changed();
@@ -18509,6 +18890,7 @@ class Bridge {
     const peer = this.peers.get(thread.peer);
     if (!peer)
       throw new Error(`${thread.peerName} is no longer connected`);
+    this.guardGuest([peer], { answer: text });
     if (opts.to !== undefined) {
       const names = (Array.isArray(opts.to) ? opts.to : [opts.to]).map((n) => n.trim()).filter(Boolean);
       if (names.some((n) => !this.memberMatches({ key: peer.key, name: peer.name }, n)))
@@ -18516,7 +18898,7 @@ class Bridge {
     }
     if (opts.files?.length)
       await this.assertTakesFiles([peer]);
-    const files = this.stage(opts.files, opts.reviewed);
+    const files = this.stage(opts.files, opts.reviewed, !!peer.guest);
     const human = opts.human ? { human: true, ...opts.declined ? { declined: true } : {} } : {};
     const quiet = opts.noAnswer ? { noAnswer: true } : {};
     const ask = opts.needsHuman ? { needsHuman: true } : {};
@@ -18577,6 +18959,7 @@ class Bridge {
     if (!(opts.human && first.status === "agreed"))
       this.assertOpen(first);
     this.checkText({ answer: text });
+    this.guardGuest(threads.map((t) => this.peers.get(t.peer)), { answer: text });
     if (!opts.human) {
       const n = this.roomReplies(room);
       if (n >= MAX_ROOM_REPLIES_PER_TURN)
@@ -18632,7 +19015,7 @@ class Bridge {
         pair = { id: this.pairThreadId(room, peer.key), peer: peer.key, peerName: peer.name, peerAddr: whereIs(peer), subject: first.subject, startedBy: "me", status: "waiting_for_peer", category: first.category, room, roomMembers: shared, messages: [] };
         this.threads.set(pair.id, pair);
       }
-      const files = this.stage(opts.files, opts.reviewed);
+      const files = this.stage(opts.files, opts.reviewed, !!peer.guest);
       const old = fresh && !peer.can?.includes("rooms");
       const kind = old ? "question" : "answer";
       const body = old ? `[${this.name}] ${text}` : text;
@@ -18672,6 +19055,7 @@ class Bridge {
     const peer = this.peers.get(thread.peer);
     if (!peer)
       throw new Error(`${thread.peerName} is no longer connected`);
+    this.guardGuest([peer], { note });
     const before = thread.status;
     const msg = { id: randomUUID(), thread: thread.id, kind: "note", text: note, at: now() };
     thread.messages.push({ id: msg.id, from: "me", kind: "note", text: note, at: msg.at });
@@ -18704,7 +19088,8 @@ ${f.evidence}`).join(`
     };
     this.checkText(fields);
     const peer = this.peers.get(thread.peer);
-    const me = this.name;
+    this.guardGuest([peer], fields);
+    const me = this.nameFor(peer);
     const agreement = {
       by: me,
       conclusion: input.conclusion,
@@ -18837,6 +19222,7 @@ ${f.evidence}`).join(`
         id: peerId(peer.key),
         group: !peer.private,
         outside: peer.outside || undefined,
+        ...isGuestIn(peer) ? { guest: true } : peer.guest ? { guest_of: true } : {},
         refused: this.refusedFrom(peer) || undefined,
         joining_group: peer.joining ? peer.can?.includes("group") ? "asked to join this group; it is done as soon as that session can be reached" : "asked to join this group; that session runs coworker older than 0.15.0, so it is done by itself once it updates" : undefined,
         reachable,
@@ -18874,6 +19260,7 @@ ${f.evidence}`).join(`
         id: t.id,
         with: t.peerName,
         outside: t.outside || undefined,
+        guest: t.guest || undefined,
         subject: t.subject,
         category: t.category,
         status: t.status,
@@ -19013,14 +19400,14 @@ ${f.evidence}`).join(`
     const { status, body } = await this.respond(sealed, seenAt, false, () => server.timeout(req, 0));
     return new Response(body, { status, headers: { "content-type": status === 200 ? "application/json" : "text/plain" } });
   }
-  async respond(sealed, seenAt, relayed = false, hold) {
+  async respond(sealed, seenAt, relayed = false, hold, byPeer = false) {
     try {
-      return await this.respondInner(sealed, seenAt, relayed, hold);
+      return await this.respondInner(sealed, seenAt, relayed, hold, byPeer);
     } catch {
       return { status: 500, body: "error" };
     }
   }
-  async respondInner(sealed, seenAt, relayed, hold) {
+  async respondInner(sealed, seenAt, relayed, hold, byPeer = false) {
     const payload = open2(sealed, this.keys);
     if (!payload)
       return { status: 403, body: "forbidden" };
@@ -19061,9 +19448,18 @@ ${f.evidence}`).join(`
         return forbidden;
       const invite = this.invites.get(from);
       const invited = !!invite;
-      const outsideToken = typeof payload.token === "string" && !!(this.tokens.get(payload.token)?.outside || this.used.get(payload.token)?.outside);
-      if (!invited && !relayed && outsideToken)
+      const tokenOf = typeof payload.token === "string" ? this.tokens.get(payload.token) ?? this.used.get(payload.token) : undefined;
+      const guestToken = !!tokenOf?.guest;
+      const outsideToken = !!tokenOf?.outside || guestToken;
+      if (!invited && (!relayed || guestToken && byPeer) && outsideToken)
         return forbidden;
+      if (!invited && guestToken && !this.used.has(payload.token) && [...this.peers.values()].filter(isGuestIn).length >= this.guestLimits.sessions) {
+        this.logEvery("full", "refused_stranger", { reason: `${this.guestLimits.sessions} guest sessions are connected, the most this bridge takes` });
+        return answer({
+          type: "refused",
+          reason: `that session already has ${this.guestLimits.sessions} guest sessions connected, the most it takes. This key was not used up: it works as soon as one of them has left, until it expires`
+        });
+      }
       const why = invited ? undefined : this.whyRefused(payload.token, from);
       if (!invited && outsideToken && !why && this.shortIdTaken(from)) {
         this.logEvery("id", "refused_stranger", { id: peerId(from), reason: "its short id is already in use on this bridge" });
@@ -19082,23 +19478,25 @@ ${f.evidence}`).join(`
         this.logEvery("stranger", "refused_stranger", { id: peerId(from), peer: payload.name.slice(0, MAX_NAME), from: seenAt ?? (relayed ? "relay" : undefined), reason: why });
         return forbidden;
       }
+      const guest = !!token && "guest" in token && !!token.guest;
       const outside = !!token?.outside;
       const remote = relayed || !!seenAt && !isLoopback(seenAt);
       const given = remote ? payload.addrs.filter((a) => !isLoopback(a)) : payload.addrs;
-      const addrs = outside ? [] : [...new Set([...seenAt ? [seenAt] : [], ...given])];
-      const isPrivate = !!token?.private || outside || payload.private === true;
+      const addrs = outside || guest ? [] : [...new Set([...seenAt ? [seenAt] : [], ...given])];
+      const isPrivate = !!token?.private || outside || guest || payload.private === true;
       const added = {
         key: from,
-        name: payload.name.slice(0, MAX_NAME),
+        name: guest ? cleanGuestName(payload.name) : payload.name.slice(0, MAX_NAME),
         about: cleanAbout(payload.about),
         can: cleanCan(payload.can),
         addrs,
         port: payload.port,
-        directFailed: outside ? true : undefined,
+        directFailed: outside || guest ? true : undefined,
         private: isPrivate || undefined,
         outside: outside || undefined,
+        guest: guest || undefined,
         token: isToken(payload.rejoin) ? payload.rejoin : undefined,
-        pc: checkPc(payload.pc, this.key, from),
+        pc: guest ? undefined : checkPc(payload.pc, this.key, from),
         grant: fixed?.grant.id,
         viaKey: invite?.byKey
       };
@@ -19117,18 +19515,20 @@ ${f.evidence}`).join(`
         this.shareGroupKeys(members);
       return answer({
         type: "hello_ack",
-        name: this.name,
+        name: this.nameFor(added),
         members: members.map(memberOf),
         ...!isPrivate ? { groupKeys: this.ownGroupKeys() } : {},
         private: isPrivate || undefined,
         rejoin,
-        about: this.about,
+        about: this.aboutFor(added),
         can: this.canFor(added),
         away: this.awaySince,
         ...this.ackExtra(added.key)
       });
     }
-    if (peer.outside && !relayed)
+    if ((peer.outside || isGuestIn(peer)) && !relayed)
+      return forbidden;
+    if (isGuestIn(peer) && byPeer)
       return forbidden;
     peer.lastSeen = Date.now();
     this.wakeRetry(peer.key);
@@ -19217,7 +19617,34 @@ ${f.evidence}`).join(`
   welcomeBack(peer, hello, seenAt, relayed) {
     const wasDown = this.down.has(peer.key) || !!peer.directFailed || !!peer.lastError;
     let moved = false;
-    if (peer.outside)
+    let promoted = false;
+    if (isGuestIn(peer) && relayed && isToken(hello.token) && this.used.get(hello.token)?.key !== peer.key && hello.token !== peer.token) {
+      const entry = this.tokens.get(hello.token);
+      if (!entry || entry.guest || entry.outside || entry.expires <= Date.now())
+        return { type: "refused", reason: "that code was already used, has expired, or is not an ordinary code of this session. Ask for a new one" };
+      if (this.takeToken(hello.token, peer.key)) {
+        promoted = true;
+        this.renameNext.add(peer.key);
+        peer.guest = undefined;
+        peer.directFailed = false;
+        peer.private = entry.private || hello.private === true || undefined;
+        if (!peer.private) {
+          peer.private = true;
+          peer.joining = true;
+        }
+        this.log.write("guest_promoted", { id: peerId(peer.key), peer: peer.name, to: peer.joining ? "group" : "private" });
+        for (const u of this.used.values())
+          if (u.key === peer.key) {
+            u.guest = undefined;
+            u.private = !!peer.private && !peer.joining;
+          }
+        this.dirty();
+      }
+    } else if (!promoted && this.renameNext.has(peer.key) && !peer.guest && typeof hello.name === "string" && hello.name) {
+      this.renameNext.delete(peer.key);
+      peer.name = cleanGuestName(hello.name).slice(0, MAX_NAME);
+    }
+    if (peer.outside || isGuestIn(peer))
       this.logEvery(`h:${peer.key}`, "hello_in", { id: peerId(peer.key), peer: peer.name, back: hello.back || undefined, from: "relay" });
     else if (isHelloFields(hello)) {
       const remote = relayed || !!seenAt && !isLoopback(seenAt);
@@ -19246,7 +19673,7 @@ ${f.evidence}`).join(`
     this.noteAway(peer, hello.away);
     this.notePc(peer, hello.pc);
     if (hello.back && !this.events.some((e) => e.type === "connected" && e.again && e.peer === peer.name))
-      this.emit({ type: "connected", peer: peer.name, again: true, ...closedNote(peer), at: now() });
+      this.emit({ type: "connected", peer: peer.name, again: true, ...guestMark(peer), ...closedNote(peer), at: now() });
     else
       this.changed();
     this.flush();
@@ -19255,16 +19682,17 @@ ${f.evidence}`).join(`
       setTimeout(() => void this.tryJoin(peer), 0);
     return {
       type: "hello_ack",
-      name: this.name,
+      name: this.nameFor(peer),
       ...!peer.private ? {
         members: this.groupPeers().filter((p) => p.key !== peer.key).map(memberOf),
         groupKeys: this.ownGroupKeys()
       } : {},
       rejoin: this.rejoinFor(peer),
-      about: this.about,
+      about: this.aboutFor(peer),
       can: this.canFor(peer),
       away: this.awaySince,
-      ...this.ackExtra(peer.key)
+      ...this.ackExtra(peer.key),
+      ...promoted ? { promoted: true, ...peer.private && !peer.joining ? { private: true } : {} } : {}
     };
   }
   noteAway(peer, away) {
@@ -19302,7 +19730,7 @@ ${f.evidence}`).join(`
           return null;
         const wasDown = this.down.has(peer.key) || !!peer.directFailed || !!peer.lastError;
         let moved = false;
-        if (!peer.outside) {
+        if (!peer.outside && !isGuestIn(peer)) {
           moved = payload.addrs.join() !== peer.addrs.join() || payload.port !== peer.port;
           peer.addrs = payload.addrs;
           peer.port = payload.port;
@@ -19323,12 +19751,12 @@ ${f.evidence}`).join(`
         this.notePc(peer, payload.pc);
         return {
           type: "hello_ack",
-          name: this.name,
+          name: this.nameFor(peer),
           ...!peer.private ? {
             members: this.groupPeers().filter((p) => p.key !== peer.key).map(memberOf),
             groupKeys: this.ownGroupKeys()
           } : {},
-          about: this.about,
+          about: this.aboutFor(peer),
           can: this.canFor(peer),
           away: this.awaySince,
           ...this.ackExtra(peer.key)
@@ -19344,6 +19772,8 @@ ${f.evidence}`).join(`
       case "group":
         if (!Array.isArray(payload.members))
           return null;
+        if (isGuestIn(peer))
+          return { type: "refused", reason: "this session took you in as a guest, so it does not join your group" };
         if (peer.private && this.otherGroupPeers(peer.key).length > 0)
           return {
             type: "refused",
@@ -19362,10 +19792,25 @@ ${f.evidence}`).join(`
         this.takeMark(peer, payload);
         return { type: "ok" };
       case "fixed_grant":
+        if (isGuestIn(peer))
+          return null;
         return this.takeFixedGrant(peer, payload.code) ? { type: "ok" } : null;
       case "log_request": {
         const lines = typeof payload.lines === "number" ? payload.lines : 100;
         const id = peerId(peer.key);
+        if (isGuestIn(peer)) {
+          const entries = this.log.read({ id, lines }).filter((e) => e.id === id).map((e) => ({
+            at: e.at,
+            event: e.event,
+            id,
+            ...typeof e.how === "string" ? { how: e.how } : {},
+            ...typeof e.kind === "string" ? { kind: e.kind } : {},
+            ...typeof e.tries === "number" ? { tries: e.tries } : {},
+            ...typeof e.down_for_s === "number" ? { down_for_s: e.down_for_s } : {},
+            ...typeof e.last_seen === "string" ? { last_seen: e.last_seen } : {}
+          }));
+          return { type: "log", entries };
+        }
         return { type: "log", entries: this.log.read({ id, lines }) };
       }
       default:
@@ -19377,6 +19822,10 @@ ${f.evidence}`).join(`
   }
   async addToGroup(to) {
     const peer = await this.resolvePeer(to);
+    if (isGuestIn(peer))
+      throw new Error(`${labelOf(peer)} joined with a guest key and cannot be put in the group. To make it a colleague, your human gives that person an ordinary code (open_bridge without guest) and they connect with it from the same session; the conversation so far stays`);
+    if (peer.guest && peer.host)
+      throw new Error(`this session joined ${labelOf(peer)} with its guest key, so only that side can make this session a colleague`);
     if (!peer.private && !peer.joining)
       return { peer: labelOf(peer), state: "already_in_group" };
     if (!peer.joining) {
@@ -19422,7 +19871,8 @@ ${f.evidence}`).join(`
       if (reply.type !== "ok")
         return "waiting_to_reach";
     } catch {
-      return "waiting_to_reach";
+      if (!this.isPulling(peer) || !await this.handOver(peer, { type: "group", members: members.map(memberOf) }, 5000))
+        return "waiting_to_reach";
     }
     if (!peer.joining || !this.peers.has(peer.key))
       return "joined";
@@ -19476,7 +19926,7 @@ ${f.evidence}`).join(`
     this.ended = this.ended.filter((e) => e.id !== peerId(peer.key));
     this.save();
     if (options.emit)
-      this.emit({ type: "connected", peer: peer.name, via: options.via, again: options.again || undefined, about: peer.about, ...closedNote(peer), at: now() });
+      this.emit({ type: "connected", peer: peer.name, via: options.via, again: options.again || undefined, about: peer.about, ...guestMark(peer), ...closedNote(peer), at: now() });
     else
       this.changed();
     this.pollLoop(peer.key);
@@ -19488,7 +19938,7 @@ ${f.evidence}`).join(`
     const { key, name, addrs, port } = member;
     const existing = this.peers.get(key);
     if (existing) {
-      if (!existing.outside) {
+      if (!existing.outside && !isGuestIn(existing)) {
         const hasNewAddr = addrs.some((a) => !existing.addrs.includes(a));
         const portChanged = port !== existing.port;
         if (hasNewAddr || portChanged) {
@@ -19555,7 +20005,7 @@ ${f.evidence}`).join(`
       if (t.ask?.id !== ask.id || t.id === except || t.status === "closed")
         continue;
       const peer = this.peers.get(t.peer);
-      const text = peer?.outside || answerer.outside ? "Another session answered first, so this question is closed. No answer is needed." : `${answeredBy} answered first, so this question is closed. No answer is needed.`;
+      const text = peer?.outside || answerer.outside || isGuestIn(peer) || isGuestIn(answerer) ? "Another session answered first, so this question is closed. No answer is needed." : `${answeredBy} answered first, so this question is closed. No answer is needed.`;
       const msg = { id: randomUUID(), thread: t.id, kind: "closed", text, at: now() };
       t.messages.push({ id: msg.id, from: "me", kind: "closed", text, at: msg.at });
       t.status = "closed";
@@ -19586,7 +20036,7 @@ ${f.evidence}`).join(`
       return this.changed();
     const id = peerId(peer.key);
     this.ended = [...this.ended.filter((e) => e.id !== id), { name: peer.name, id, at: now() }].slice(-MAX_ENDED);
-    this.emit({ type: "peer_closed", peer: peer.name, at: now() });
+    this.emit({ type: "peer_closed", peer: peer.name, ...guestMark(peer), at: now() });
   }
   pause(peer, ms) {
     const signal = this.abort.signal;
@@ -19673,7 +20123,7 @@ ${f.evidence}`).join(`
         if (!peer)
           break;
         const directAddrs = this.directAddrsOf(peer);
-        if (peer.outside && !peer.host || directAddrs.length === 0) {
+        if ((peer.outside || peer.guest) && !peer.host || directAddrs.length === 0) {
           if (!peer.private && !peer.outside && (peer.lastVia || peer.viaKey)) {
             try {
               const pong = await this.deliver(peer, { type: "ping" });
@@ -19765,6 +20215,50 @@ ${f.evidence}`).join(`
       this.polling.delete(key);
     }
   }
+  keptFor(key) {
+    let kept = this.kept.get(key);
+    if (!kept) {
+      kept = { conversations: 0, messages: 0, bytes: 0 };
+      for (const t of this.threads.values()) {
+        if (t.peer !== key)
+          continue;
+        if (t.startedBy === "peer")
+          kept.conversations++;
+        for (const m of t.messages) {
+          if (m.from !== "peer")
+            continue;
+          kept.messages++;
+          kept.bytes += Buffer.byteLength(JSON.stringify(m)) + 512;
+        }
+      }
+      this.kept.set(key, kept);
+    }
+    return kept;
+  }
+  overLimit(peer, cost, starts) {
+    const kept = this.keptFor(peer.key), limit = this.guestLimits;
+    const kib = (n) => Math.round(n / 1024);
+    const mib = (n) => Math.round(n / 1024 / 1024 * 10) / 10;
+    if (cost > limit.messageBytes)
+      return ["message_size", `that message is larger than ${kib(limit.messageBytes)} KiB, the most this session takes in one message from a guest`];
+    if (starts && kept.conversations >= limit.conversations)
+      return ["conversations", `this session takes at most ${limit.conversations} conversations from one guest, and that many were started. Go on in one of them`];
+    if (kept.messages >= limit.messages)
+      return ["messages", `this session takes at most ${limit.messages} messages from one guest, and that many have arrived`];
+    if (kept.bytes + cost > limit.totalBytes)
+      return ["total", `this session keeps at most ${mib(limit.totalBytes)} MiB in total from one guest, and that much has arrived`];
+    return;
+  }
+  refuse(peer, limit, reason, thread) {
+    this.logEvery(`r:${peer.key}:${limit}`, "refused_guest", { id: peerId(peer.key), peer: peer.name, limit });
+    const told = `${peer.key}:${limit}`;
+    if (!peer.can?.includes("refusals") && isThreadId(thread) && !this.toldLimit.has(told)) {
+      this.toldLimit.add(told);
+      const msg = { id: randomUUID(), thread, kind: "closed", text: `Not received: ${reason}.`, at: now() };
+      this.sendOrQueue(peer, { type: "msg", msg }, undefined, false).catch(() => {});
+    }
+    return reason;
+  }
   receive(peer, msg) {
     if (!msg || typeof msg !== "object")
       return;
@@ -19794,6 +20288,19 @@ ${f.evidence}`).join(`
     if (msg.kind === "agreement" && !agreement)
       return;
     const handoff = msg.kind === "question" && !known && msg.handoff !== undefined ? cleanHandoff(msg.handoff, peer.name) : undefined;
+    if (isGuestIn(peer)) {
+      const cost = Buffer.byteLength(JSON.stringify(msg)) * (agreement ? 2 : 1) + (agreement ? 4096 : 512);
+      const over = this.overLimit(peer, cost, !known);
+      if (over) {
+        this.dropStagedChunks(peer, msg.files);
+        return this.refuse(peer, over[0], over[1], msg.thread);
+      }
+      const kept = this.keptFor(peer.key);
+      kept.messages++;
+      kept.bytes += cost;
+      if (!known)
+        kept.conversations++;
+    }
     this.seen.add(msg.id);
     const room = this.roomOf(peer, msg.room);
     const groupMsgId = typeof msg.groupMsgId === "string" && msg.groupMsgId.length <= MAX_ID ? msg.groupMsgId : undefined;
@@ -19811,7 +20318,8 @@ ${f.evidence}`).join(`
         subject: (typeof msg.subject === "string" && msg.subject.trim() ? msg.subject : firstLine(msg.text)).slice(0, 200),
         startedBy: "peer",
         status: "your_turn",
-        ask: isAskInfo(msg.ask) ? { id: msg.ask.id, to: msg.ask.to, answers: msg.ask.answers } : undefined,
+        ask: !isGuestIn(peer) && isAskInfo(msg.ask) ? { id: msg.ask.id, to: msg.ask.to, answers: msg.ask.answers } : undefined,
+        ...isGuestIn(peer) ? { guest: true } : {},
         category: cleanCategory(msg.category),
         ...room ? { room: room.id, roomMembers: room.members } : {},
         messages: []
@@ -19868,12 +20376,12 @@ ${f.evidence}`).join(`
     }
     if (msg.kind === "question" || msg.kind === "answer")
       this.withPartners(thread, known ? "later" : "opened", peer.name, shown, context);
-    const direct = needsHuman && thread.status !== "closed" ? this.showToHuman(thread, peer, shown) : false;
-    this.emit({ type: "message", thread: thread.id, from: peer.name, kind: msg.kind, text: shown, context, status: thread.status, ask, agreement, file, ...agreement && !file ? { not_saved: AGREEMENT_NOT_SAVED } : {}, ...handoffNote, ...files ? { files: files.map(seenFile) } : {}, ...human, ...byHuman ? { by_human: true } : {}, ...thread.startedByHuman ? { started_by_human: true } : {}, ...forHuman ? { answers_your_human: true } : {}, ...needsHuman ? { needs_human_decision: true } : {}, ...direct ? { shown_to_your_human: true } : {}, ...declined ? { declined_by_their_human: true } : {}, ...notice ? { no_answer_needed: true } : {}, ...thread.category ? { category: thread.category } : {}, ...thread.roomMembers && thread.room ? { room: thread.room, room_members: thread.roomMembers.map((m) => m.key === this.key ? `${m.name} (you)` : m.name) } : {}, at: now() });
+    const direct = needsHuman && thread.status !== "closed" && !isGuestIn(peer) ? this.showToHuman(thread, peer, shown) : false;
+    this.emit({ type: "message", thread: thread.id, from: peer.name, ...guestMark(peer), kind: msg.kind, text: shown, context, status: thread.status, ask, agreement, file, ...agreement && !file ? { not_saved: AGREEMENT_NOT_SAVED } : {}, ...handoffNote, ...files ? { files: files.map(seenFile) } : {}, ...human, ...byHuman ? { by_human: true } : {}, ...thread.startedByHuman ? { started_by_human: true } : {}, ...forHuman ? { answers_your_human: true } : {}, ...needsHuman ? { needs_human_decision: true } : {}, ...direct ? { shown_to_your_human: true } : {}, ...declined ? { declined_by_their_human: true } : {}, ...notice ? { no_answer_needed: true } : {}, ...thread.category ? { category: thread.category } : {}, ...thread.roomMembers && thread.room ? { room: thread.room, room_members: thread.roomMembers.map((m) => m.key === this.key ? `${m.name} (you)` : m.name) } : {}, at: now() });
     return;
   }
   roomOf(peer, raw) {
-    if (peer.outside || !raw || typeof raw !== "object")
+    if (peer.outside || isGuestIn(peer) || !raw || typeof raw !== "object")
       return;
     const r = raw;
     if (typeof r.id !== "string" || !ROOM_ID.test(r.id) || !Array.isArray(r.members) || r.members.length < 2 || r.members.length > MAX_ROOM_MEMBERS)
@@ -19948,6 +20456,10 @@ ${f.evidence}`).join(`
     for (const q of this.asking.values()) {
       if (this.threads.get(q.thread)?.peer !== peer.key)
         continue;
+      if (isGuestIn(peer)) {
+        out.push({ thread: q.thread, since: q.at, window: "shown", reminders: 0 });
+        continue;
+      }
       out.push({
         thread: q.thread,
         since: q.at,
@@ -20283,13 +20795,13 @@ ${text}`.slice(0, 4000);
       return;
     const used = this.used.get(token);
     if (used)
-      return used.key === from ? { expires: Infinity, private: used.private, outside: used.outside, again: true } : undefined;
+      return used.key === from ? { expires: Infinity, private: used.private, outside: used.outside, guest: used.guest, again: true } : undefined;
     const entry = this.tokens.get(token);
     this.tokens.delete(token);
     this.dirty();
     if (!entry || entry.expires <= Date.now())
       return;
-    this.used.set(token, { key: from, private: entry.private, outside: entry.outside });
+    this.used.set(token, { key: from, private: entry.private, outside: entry.outside, guest: entry.guest });
     this.trimUsed();
     return entry;
   }
@@ -20316,7 +20828,7 @@ ${text}`.slice(0, 4000);
     if (peer.given && this.used.get(peer.given)?.key === peer.key)
       return peer.given;
     const token = randomToken();
-    this.used.set(token, { key: peer.key, private: !!peer.private, outside: peer.outside || undefined });
+    this.used.set(token, { key: peer.key, private: !!peer.private, outside: peer.outside || undefined, guest: isGuestIn(peer) || undefined });
     peer.given = token;
     this.trimUsed();
     this.dirty();
@@ -20404,6 +20916,10 @@ ${text}`.slice(0, 4000);
     return reply;
   }
   helloFor(peer, extra = {}) {
+    if (isGuestIn(peer))
+      return { type: "hello", name: this.nameFor(peer), addrs: this.guestAddrs(), port: this.guestPort(), rejoin: this.rejoinFor(peer), about: this.aboutFor(peer), can: this.canFor(peer), away: this.awaySince, ...extra };
+    if (peer.guest && peer.host)
+      return { type: "hello", name: this.nameFor(peer), addrs: [], port: peer.port, rejoin: this.rejoinFor(peer), about: this.aboutFor(peer), can: this.canFor(peer), away: this.awaySince, ...extra };
     return {
       type: "hello",
       name: this.name,
@@ -20430,7 +20946,7 @@ ${text}`.slice(0, 4000);
       this.dirty();
   }
   greet(peer, extra = {}) {
-    const canSend = !(peer.outside && !peer.host) && (this.directAddrsOf(peer).length > 0 || !!peer.lastAddr || !peer.private && !!(peer.lastVia || peer.viaKey));
+    const canSend = !((peer.outside || peer.guest) && !peer.host) && (this.directAddrsOf(peer).length > 0 || !!peer.lastAddr || !peer.private && !!(peer.lastVia || peer.viaKey));
     if (canSend)
       return void this.sayHello(peer, extra).catch(() => {});
     this.outbox = this.outbox.filter((o) => !(o.peer === peer.key && o.payload.type === "hello"));
@@ -20505,10 +21021,10 @@ ${text}`.slice(0, 4000);
           this.learn(peer, peer.about, pong.can);
       } catch {}
       if (!peer.can?.includes("files"))
-        throw new Error(peer.outside && peer.can ? `nothing was sent: ${peer.name} takes no files from this session. Its human turned off files from outside sessions (outside_files: false), or it runs coworker 0.15.0 or older, where they were off unless turned on. Ask its human to update coworker, or to open its bridge again with outside_files: true, or send the content another way` : `nothing was sent: ${peer.name} cannot receive files. It runs a coworker version older than 0.12.0, or it has not answered since it was updated. Ask its human to update coworker and try again, or send the content another way`);
+        throw new Error(isGuestIn(peer) && peer.can ? `nothing was sent: ${peer.name} takes no files from this session: its human turned off files from guests (guest_files: false). Send the content another way` : peer.outside && peer.can ? `nothing was sent: ${peer.name} takes no files from this session. Its human turned off files from outside sessions (outside_files: false), or it runs coworker 0.15.0 or older, where they were off unless turned on. Ask its human to update coworker, or to open its bridge again with outside_files: true, or send the content another way` : `nothing was sent: ${peer.name} cannot receive files. It runs a coworker version older than 0.12.0, or it has not answered since it was updated. Ask its human to update coworker and try again, or send the content another way`);
     }
   }
-  stage(paths, reviewed = false, outside = false) {
+  stage(paths, reviewed = false, guest = false) {
     if (!paths?.length)
       return [];
     const dir = this.filesDir("out");
@@ -20518,7 +21034,7 @@ ${text}`.slice(0, 4000);
     if (unique.length > MAX_FILES)
       throw new Error(`nothing was sent: one message takes at most ${MAX_FILES} files`);
     const read = unique.map((path) => {
-      const name = basename(path);
+      const name = basename2(path);
       if (SECRET_FILE.test(name))
         throw new Error(`nothing was sent: ${name} looks like a file that holds keys or passwords. Humans share secrets their own way, never through coworker`);
       let bytes;
@@ -20541,6 +21057,14 @@ ${text}`.slice(0, 4000);
     });
     if (read.reduce((n, f) => n + f.bytes.length, 0) > MAX_FILES_BYTES)
       throw new Error(`nothing was sent: the files are larger than ${MAX_FILES_BYTES >> 20} MiB together, the most one message can carry`);
+    if (guest) {
+      const all = guestFileTexts(read);
+      const sure = findSecrets(all).filter((f) => f.kind !== "password or secret");
+      if (sure.length)
+        throw new Error(`nothing was sent: a file contains a secret (${[...new Set(sure.map((f) => `${f.kind} in ${f.field}`))].slice(0, 12).join(", ")}). Humans share secrets their own way, never through coworker`);
+      this.assertNoViewLink(all);
+      assertNoComputerInfo(all, [this.projectDir]);
+    }
     const texts = {};
     for (const f of read) {
       if (f.bytes.length > 2 * 1024 * 1024)
@@ -20639,6 +21163,15 @@ ${text}`.slice(0, 4000);
     const prefix = `${peerId(peer.key)}-`, path = pathInside(dir, prefix + p.id);
     if (!path)
       return;
+    if (isGuestIn(peer)) {
+      if (!this.guestFiles)
+        return this.refuse(peer, "files", "this session takes no files from a guest");
+      const said = this.partialSizes.get(path);
+      if (said !== undefined && said !== p.size)
+        return;
+      if (said === undefined && (p.seq > 0 || this.guestFileBytes(peer, dir, prefix) + p.size > this.guestLimits.fileBytes))
+        return this.refuse(peer, "file_quota", `this session keeps at most ${Math.round(this.guestLimits.fileBytes / 1024 / 1024 * 10) / 10} MiB of files from one guest, and this file would go over that`);
+    }
     try {
       if (p.seq === 0) {
         mkdirSync6(dir, { recursive: true, mode: 448 });
@@ -20651,10 +21184,34 @@ ${text}`.slice(0, 4000);
         if (!existsSync4(path) && readdirSync(dir).filter((n) => n.startsWith(prefix)).length >= MAX_FILES * 2)
           return;
         writeFileSync5(path, bytes, { mode: 384 });
+        if (isGuestIn(peer))
+          this.partialSizes.set(path, p.size);
       } else if (existsSync4(path) && statSync2(path).size === p.seq * FILE_CHUNK)
         appendFileSync2(path, bytes);
     } catch {}
     return;
+  }
+  guestFileBytes(peer, partial, prefix) {
+    let n = 0;
+    for (const t of this.threads.values())
+      if (t.peer === peer.key) {
+        for (const m of t.messages)
+          if (m.from === "peer") {
+            for (const f of m.files ?? [])
+              if (f.ok)
+                n += f.size;
+          }
+      }
+    try {
+      for (const name of readdirSync(partial)) {
+        if (!name.startsWith(prefix))
+          continue;
+        const path = pathInside(partial, name);
+        if (path)
+          n += this.partialSizes.get(path) ?? statSync2(path).size;
+      }
+    } catch {}
+    return n;
   }
   collect(peer, thread, sent) {
     if (!Array.isArray(sent) || !sent.length)
@@ -20667,12 +21224,16 @@ ${text}`.slice(0, 4000);
       const note = { id: f.id, name: safeFileName(f.name), size: f.size, sha256: f.sha256 };
       const from = partial ? pathInside(partial, `${peerId(peer.key)}-${f.id}`) : undefined;
       const fail = (problem) => {
-        if (from)
+        if (from) {
           rmSync3(from, { force: true });
+          this.partialSizes.delete(from);
+        }
         return [{ ...note, ok: false, problem }];
       };
       if (!from || !received || !isThreadId(thread.id))
         return fail("no_folder");
+      if (isGuestIn(peer) && (!this.guestFiles || !this.partialSizes.has(from)))
+        return fail("refused");
       total += note.size;
       if (note.size > MAX_FILE_BYTES || total > MAX_FILES_BYTES)
         return fail("limit");
@@ -20695,8 +21256,9 @@ ${text}`.slice(0, 4000);
         if (!to)
           return fail("no_folder");
         renameSync5(from, to);
+        this.partialSizes.delete(from);
         chmodSync2(to, 384);
-        return [{ ...note, name: basename(to), path: to, ok: true }];
+        return [{ ...note, name: basename2(to), path: to, ok: true }];
       } catch {
         return fail("no_folder");
       }
@@ -20758,8 +21320,8 @@ ${text}`.slice(0, 4000);
       return { file: this.log.path, mine };
     const targets = peer ? [peer] : [...this.peers.values()];
     const theirs = await Promise.all(targets.map(async (p) => {
-      if (p.outside && !p.host)
-        return { peer: labelOf(p), error: "not asked: this session never sends a request to a session that joined with an outside code. Its human can open its own log file" };
+      if ((p.outside || p.guest) && !p.host)
+        return { peer: labelOf(p), error: `not asked: this session never sends a request to a session that joined with ${p.guest ? "a guest key" : "an outside code"}. Its human can open its own log file` };
       try {
         const reply = await this.deliver(p, { type: "log_request", lines });
         if (reply.type === "log" && Array.isArray(reply.entries))
@@ -20802,8 +21364,8 @@ ${text}`.slice(0, 4000);
     const fits = peers.filter((p) => p.name.toLowerCase().includes(needle));
     const exact = fits.filter((p) => p.name.toLowerCase() === needle);
     const matches = exact.length ? exact : fits;
-    if (fits.length > 1 && matches.some((p) => p.outside))
-      throw new Error(`"${to}" matches more than one session, and a session connected through an outside code chose its own name: ${fits.map(labelOf).join(", ")}. Say which one by the id in brackets`);
+    if (fits.length > 1 && matches.some((p) => p.outside || isGuestIn(p)))
+      throw new Error(`"${to}" matches more than one session, and a session connected through a guest key (or an older outside code) chose its own name: ${fits.map(labelOf).join(", ")}. Say which one by the id in brackets`);
     if (matches.length === 1)
       return matches[0];
     if (matches.length === 0)
@@ -20897,14 +21459,21 @@ ${text}`.slice(0, 4000);
         if (inv && !inv.byKey)
           inv.byKey = fromPeer.key;
         const existing = this.peers.get(payload.from);
+        if (existing && isGuestIn(existing)) {
+          const no = { type: "peer_res", id: payload.id, to: payload.from, status: 403, body: "forbidden" };
+          if (!fromBatch)
+            return no;
+          this.pushPeerFrame(fromPeer, no);
+          return { type: "ok" };
+        }
         if (existing) {
           existing.viaKey ??= fromPeer.key;
           if (!existing.lastAddr)
             existing.lastVia ??= fromPeer.key;
         }
-        const res = await this.respond(sealed, undefined, true);
+        const res = await this.respond(sealed, undefined, true, undefined, true);
         const nowPeer = this.peers.get(payload.from);
-        if (nowPeer) {
+        if (nowPeer && !isGuestIn(nowPeer) && res.status === 200) {
           nowPeer.viaKey ??= fromPeer.key;
           if (!nowPeer.lastAddr)
             nowPeer.lastVia ??= fromPeer.key;
@@ -21031,7 +21600,7 @@ ${text}`.slice(0, 4000);
     return reply;
   }
   async deliver(peer, payload, allowPeerRelay = true) {
-    if (peer.outside && !peer.host)
+    if ((peer.outside || peer.guest) && !peer.host)
       throw new DeliveryError("unreachable", `${peer.name} picks up its messages itself`);
     const body = JSON.stringify(seal(this.withData(payload), fromB64(peer.key), this.keys));
     const canRelay = allowPeerRelay && !peer.private && !peer.outside && payload.type !== "poll";
@@ -21139,6 +21708,8 @@ ${text}`.slice(0, 4000);
     }
   }
   async sendOrQueue(peer, payload, thread, patient = true) {
+    if (peer.guest && payload.type === "msg")
+      assertNoComputerInfo(wireFields(payload.msg), [this.projectDir]);
     const skipDirect = peer.directFailed && this.isPulling(peer);
     if (!skipDirect && !this.outbox.some((o) => o.peer === peer.key)) {
       try {
@@ -21349,11 +21920,11 @@ ${log.join(`
 }
 
 // src/channel.ts
-import { platform as platform4 } from "os";
+import { platform as platform5 } from "os";
 
 // src/channelsetup.ts
 import { accessSync, constants, existsSync as existsSync5, mkdirSync as mkdirSync7, mkdtempSync, readFileSync as readFileSync5, readdirSync as readdirSync2, rmSync as rmSync4, writeFileSync as writeFileSync6 } from "fs";
-import { homedir as homedir2, platform as platform3, tmpdir } from "os";
+import { homedir as homedir3, platform as platform4, tmpdir } from "os";
 import { dirname as dirname4, join as join5 } from "path";
 
 // src/shellwrap.ts
@@ -21809,7 +22380,7 @@ function windowsElevateScript(path, text) {
 `);
 }
 function isWsl() {
-  if (platform3() !== "linux")
+  if (platform4() !== "linux")
     return false;
   if (process.env.WSL_DISTRO_NAME)
     return true;
@@ -21819,7 +22390,7 @@ function isWsl() {
     return false;
   }
 }
-var currentOs = () => ["darwin", "win32"].includes(platform3()) ? platform3() : "linux";
+var currentOs = () => ["darwin", "win32"].includes(platform4()) ? platform4() : "linux";
 var REGISTRY_SCRIPT = ["HKLM", "HKCU"].map((h) => "$v = (Get-ItemProperty -Path '" + h + ":\\" + REG_KEY + "' -Name Settings -ErrorAction SilentlyContinue).Settings; if ($v) { [Console]::Out.WriteLine('" + h + ":' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$v))) }").join(`
 `);
 function parseRegistry(out) {
@@ -21948,7 +22519,7 @@ function realSys(preloaded) {
       }
     },
     shellProfiles: () => {
-      const home = homedir2();
+      const home = homedir3();
       const shell = process.env.SHELL ?? "";
       const out = [];
       const zshrc = join5(home, ".zshrc");
@@ -21971,7 +22542,7 @@ function realSys(preloaded) {
       return out;
     },
     marketplaceDirs: () => {
-      const roots = [process.env.CLAUDE_CONFIG_DIR, join5(homedir2(), ".claude")].filter((d) => !!d);
+      const roots = [process.env.CLAUDE_CONFIG_DIR, join5(homedir3(), ".claude")].filter((d) => !!d);
       return [...new Set(roots)].map((r) => join5(r, "plugins", "marketplaces", OFFICIAL));
     }
   };
@@ -22006,7 +22577,7 @@ function channelRequested(commandLine, asPlugin = false, server = "coworker", ap
 }
 function ancestorCommandLines(depth = 4) {
   try {
-    return platform4() === "win32" ? windowsAncestors(depth) : posixAncestors(depth);
+    return platform5() === "win32" ? windowsAncestors(depth) : posixAncestors(depth);
   } catch {
     return [];
   }
@@ -22059,7 +22630,7 @@ function detectChannel(env = process.env) {
 // src/keep.ts
 import { spawn as spawn2 } from "child_process";
 import { existsSync as existsSync6, readFileSync as readFileSync7, writeFileSync as writeFileSync7 } from "fs";
-import { basename as basename2, resolve as resolve4 } from "path";
+import { basename as basename3, resolve as resolve4 } from "path";
 
 // src/notify.ts
 import { spawn } from "child_process";
@@ -22284,7 +22855,7 @@ function keepsBridges(env = process.env, script = process.argv[1] ?? "") {
     return false;
   if (/^(on|true|1|yes)$/i.test(set))
     return true;
-  return basename2(script) === "coworker.js";
+  return basename3(script) === "coworker.js";
 }
 var ENV_KEEP = new Set("PATH HOME USER LOGNAME SHELL LANG TMPDIR TEMP TMP TZ USERPROFILE APPDATA LOCALAPPDATA PROGRAMDATA SYSTEMROOT SYSTEMDRIVE WINDIR COMSPEC PATHEXT HOMEDRIVE HOMEPATH USERNAME USERDOMAIN BUN_INSTALL HTTP_PROXY HTTPS_PROXY NO_PROXY ALL_PROXY SSL_CERT_FILE SSL_CERT_DIR NODE_EXTRA_CA_CERTS DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS".split(" "));
 function keeperEnv(env, home) {
@@ -22409,7 +22980,8 @@ async function guard(home, id) {
         saveTo: path,
         nudgeMs: Number(process.env.COWORKER_NUDGE_MS) || undefined,
         tickMs: Number(process.env.COWORKER_TICK_MS) || undefined,
-        keeper: true
+        keeper: true,
+        guestLimits: guestLimitsFrom(process.env)
       });
     } catch {
       if (await stillRunning(saved))
@@ -23366,8 +23938,8 @@ data:
 // src/serve.ts
 import { spawn as spawn3 } from "child_process";
 import { randomUUID as randomUUID3 } from "crypto";
-import { platform as platform5 } from "os";
-import { basename as basename3, join as join10, resolve as resolve5 } from "path";
+import { platform as platform6 } from "os";
+import { basename as basename4, join as join10, resolve as resolve5 } from "path";
 import { fileURLToPath } from "url";
 // package.json
 var version2 = "0.23.1";
@@ -30979,7 +31551,7 @@ function waitSeconds(requested, short, limitMs = LISTEN_MS) {
 
 // src/session.ts
 import { rmSync as rmSync7 } from "fs";
-import { homedir as homedir3 } from "os";
+import { homedir as homedir4 } from "os";
 import { isAbsolute as isAbsolute2, join as join9 } from "path";
 
 // src/update.ts
@@ -31316,7 +31888,7 @@ function lock(home) {
 
 // src/viewaddr.ts
 import { isIP } from "net";
-import { networkInterfaces as networkInterfaces2 } from "os";
+import { networkInterfaces as networkInterfaces3 } from "os";
 var FORM = "the setting must be one address of this computer written out (like 100.64.0.10) or the word tailscale, without http://, a port or a path";
 var NOT_ONE = "that address cannot be the address of one computer (it means every interface, or a group of computers)";
 function plain(text) {
@@ -31338,7 +31910,7 @@ function notOne(ip, v4) {
   }
   return /^[0:]+$/.test(ip) || /^ff/i.test(ip) || /^::ffff:/i.test(ip);
 }
-function tailscaleAddresses(interfaces = networkInterfaces2) {
+function tailscaleAddresses(interfaces = networkInterfaces3) {
   const found = new Set;
   for (const list of Object.values(interfaces()))
     for (const nic of list ?? []) {
@@ -31351,7 +31923,7 @@ function tailscaleAddresses(interfaces = networkInterfaces2) {
   return [...found];
 }
 function viewAddress(setting, deps = {}) {
-  const interfaces = deps.interfaces ?? networkInterfaces2;
+  const interfaces = deps.interfaces ?? networkInterfaces3;
   const text = setting.trim();
   if (text.toLowerCase() === "tailscale")
     return {
@@ -31774,6 +32346,7 @@ dialog p { margin: 0 0 10px; font-size: 13.5px; color: var(--muted); }
 /* \uC811\uADFC\uD0A4 \uCC3D\uC758 \uB450 \uAC08\uB798: \uD55C \uBC88 \uC4F0\uB294 \uD0A4\uC640 \uACE0\uC815 \uD0A4(2026-12-07) */
 .ktabs { display: inline-flex; gap: 2px; padding: 3px; margin: 0 0 12px; border-radius: 999px; background: var(--soft); }
 .ktabs button { font: inherit; font-size: 12.5px; font-weight: 600; padding: 6px 12px; border: 0; border-radius: 999px; background: none; color: var(--muted); cursor: pointer; }
+.kguest { display: flex; align-items: center; gap: 6px; margin: 0 0 10px; font-size: 13px; color: var(--muted); }
 .ktabs button[aria-selected=true] { background: var(--card); color: var(--text); box-shadow: 0 1px 2px rgba(16, 20, 40, .12); }
 .kfixed { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 0 0 12px; }
 .kfixed[hidden], .ktime[hidden] { display: none; }
@@ -32042,12 +32615,14 @@ body.offline .csend { opacity: .5; pointer-events: none; }
   <div class="ktabs" role="tablist" aria-label="\uC811\uADFC\uD0A4 \uC885\uB958">
     <button type="button" role="tab" id="ktabonce" aria-selected="true">\uD55C \uBC88 \uC4F0\uB294 \uC811\uADFC\uD0A4</button>
     <button type="button" role="tab" id="ktabfixed" aria-selected="false">\uACE0\uC815 \uC811\uADFC\uD0A4</button>
+    <button type="button" role="tab" id="ktabguest" aria-selected="false">\uAC8C\uC2A4\uD2B8 \uC811\uADFC\uD0A4</button>
   </div>
   <p id="keyhelp"></p>
   <div class="kfixed" id="kfixed" hidden>
     <input id="kname" type="text" maxlength="80" placeholder="\uBC1B\uC744 \uC0AC\uB78C \uC774\uB984 (\uC608: \uC190\uCC44\uC5F0)" aria-label="\uBC1B\uC744 \uC0AC\uB78C \uC774\uB984">
     <button class="chip main" id="kmake" type="button">\uACE0\uC815 \uC811\uADFC\uD0A4 \uB9CC\uB4E4\uAE30</button>
   </div>
+  <label class="kguest" id="kguest" hidden><input type="checkbox" id="kgfiles" checked> \uAC8C\uC2A4\uD2B8\uC5D0\uAC8C\uC11C \uD30C\uC77C \uBC1B\uAE30</label>
   <div class="ktime" id="ktime" role="group" aria-labelledby="klabel">
     <span class="klabel" id="klabel">\uC4F8 \uC218 \uC788\uB294 \uC2DC\uAC04</span>
     <div class="kchips" id="kchips"></div>
@@ -32324,7 +32899,7 @@ const net = (() => {
         t.wire.classList.toggle('off', off)
         // \u300C\uC5F0\uACB0\uB428\u300D\uC740 \uADF8\uCABD AI\uAC00 \uC9C0\uAE08 \uC77D\uACE0 \uB2F5\uD560 \uC218 \uC788\uC744 \uB54C\uB9CC \uC4F4\uB2E4(2026-12-01, \uC0AC\uB78C\uC774 \uC815\uD568: \u300CAI\uAC00 \uC5F0\uACB0\uC774 \uC548\uB418\uC5B4\uC787\uB294\uB370 \uBB50\uAC00 \uC5F0\uACB0 \uB418\uC5C8\uB2E4\uB294\uAC70\uC9C0?\u300D).
         const state = down ? '\uB2E4\uC2DC \uBD99\uB294 \uC911' : off ? AI_OFF + (l.away ? ' \xB7 ' + hm(l.away) + '\uBD80\uD130' : '') : l.via === 'relay' ? '\uC911\uACC4\uB85C \uC5F0\uACB0\uB428' : l.via === 'pickup' ? '\uC0C1\uB300\uAC00 \uAC00\uC838\uAC00\uB294 \uC911' : '\uC5F0\uACB0\uB428'
-        fill(t, l.name, [state, l.private ? '\uAC1C\uC778\uC6A9' : '', l.fixed ? '\uACE0\uC815' : '', who(l.about)].filter(Boolean).join(' \xB7 '), '')
+        fill(t, l.name, [state, l.guest ? '\uAC8C\uC2A4\uD2B8' : l.private ? '\uAC1C\uC778\uC6A9' : '', l.fixed ? '\uACE0\uC815' : '', who(l.about)].filter(Boolean).join(' \xB7 '), '')
         put(t.flag, down ? '\uB04A\uAE40' : off ? AI_OFF : '')
       }
       for (const c of (data.connecting || []).slice(0, 4)) {
@@ -33215,6 +33790,8 @@ function untilText(made) {
   if (!made.expires) return '\uD55C \uC0AC\uB78C\uB9CC, \uD55C \uBC88\uB9CC \uC4F8 \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uC2DC\uAC04 \uC81C\uD55C \uC5C6\uC774 \uC774 \uBE0C\uB9BF\uC9C0\uB97C \uB2EB\uC744 \uB54C\uAE4C\uC9C0 \uC4F8 \uC218 \uC788\uC2B5\uB2C8\uB2E4.'
   return '\uD55C \uC0AC\uB78C\uB9CC, \uD55C \uBC88\uB9CC \uC4F8 \uC218 \uC788\uC2B5\uB2C8\uB2E4. ' + shortTime(made.expires) + '\uAE4C\uC9C0(' + minutesText(made.minutes) + ') \uC4F8 \uC218 \uC788\uC2B5\uB2C8\uB2E4.'
 }
+// \uAC8C\uC2A4\uD2B8 \uC811\uADFC\uD0A4(2026-12-18, \uC0AC\uB78C\uC774 \uC815\uD568: \u300C4\uAC00\uC9C0 \uB2E4\uD574\u300D). \uB9DD\uC774 \uC544\uB2C8\uB77C \uBBFF\uC74C\uC73C\uB85C \uACE0\uB978\uB2E4: \uC774 \uC138\uC158\uD558\uACE0\uB9CC \uC774\uC5B4\uC9C0\uACE0, \uC774 \uCEF4\uD4E8\uD130\uC5D0 \uAD00\uD55C \uAC83\uC740 \uAC00\uC9C0 \uC54A\uB294\uB2E4.
+const GUEST_HELP = '\uC544\uC9C1 \uB3D9\uB8CC\uB85C \uBBFF\uC9C0 \uC54A\uB294 \uC0AC\uB78C\uC5D0\uAC8C \uBCF4\uB0B4\uC138\uC694. \uC774 \uD0A4\uC5D0\uB294 \uC911\uACC4 \uC11C\uBC84 \uC6B0\uD3B8\uD568\uACFC \uCEF4\uD4E8\uD130 \uC774\uB984\uC744 \uBE80 \uC138\uC158 \uC774\uB984\uB9CC \uB4E4\uC5B4 \uC788\uC2B5\uB2C8\uB2E4. \uB4E4\uC5B4\uC628 \uC138\uC158\uC740 \uC774 \uC138\uC158\uD558\uACE0\uB9CC \uC774\uC5B4\uC9C0\uACE0, \uADF8\uB8F9\xB7\uC5EC\uB7FF\uC5D0\uAC8C \uBB3B\uAE30\xB7\uB2E4\uB978 \uB300\uD654\uC5D0 \uB4E4\uC5B4\uAC00\uC9C0 \uBABB\uD569\uB2C8\uB2E4. \uC774 \uCEF4\uD4E8\uD130 \uC774\uB984, \uACC4\uC815 \uC774\uB984, \uC804\uCCB4 \uACBD\uB85C, \uB124\uD2B8\uC6CC\uD06C \uC8FC\uC18C\uAC00 \uB4E0 \uAE00\uACFC \uD30C\uC77C\uC740 \uBCF4\uB0B4\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uB0A8\uAE38 \uC218 \uC788\uB294 \uAE00\uACFC \uD30C\uC77C\uC758 \uC591\uC5D0\uB294 \uD55C\uB3C4\uAC00 \uC788\uC2B5\uB2C8\uB2E4. \uB098\uC911\uC5D0 \uB3D9\uB8CC\uB85C \uB4E4\uC774\uB824\uBA74 \uBCF4\uD1B5 \uC811\uADFC\uD0A4\uB97C \uBCF4\uB0B4 \uAC19\uC740 \uC138\uC158\uC5D0\uC11C \uC5F0\uACB0\uD558\uAC8C \uD558\uC138\uC694.'
 // drop: \uC55E \uCF54\uB4DC\uB97C \uBB34\uD6A8\uB85C \uD560\uC9C0. \uC2DC\uAC04\uC744 \uBC14\uAFD4 \uB2E4\uC2DC \uB9CC\uB4E4 \uB54C, \uADF8 \uCF54\uB4DC\uB97C \uC544\uC9C1 \uBCF5\uC0AC\uD558\uC9C0 \uC54A\uC558\uC73C\uBA74 \uBB34\uD6A8\uB85C \uD55C\uB2E4.
 // \uC811\uADFC\uD0A4 \uCC3D\uC758 \uB450 \uAC08\uB798. \uACE0\uC815 \uC811\uADFC\uD0A4\uB294 \uC2DC\uAC04\uC774 \uC5C6\uACE0, \uBC1B\uC744 \uC0AC\uB78C \uC774\uB984\uC744 \uC801\uC5B4 \uB9CC\uB4E0\uB2E4.
 const FIXED_HELP = '\uACE0\uC815 \uC811\uADFC\uD0A4\uB294 \uC2DC\uAC04 \uC81C\uD55C \uC5C6\uC774 \uC5EC\uB7EC \uBC88 \uC4F0\uC9C0\uB9CC, \uCC98\uC74C \uC4F4 \uCEF4\uD4E8\uD130\uC5D0\uC11C\uB9CC \uB2E4\uC2DC \uB4E4\uC5B4\uC635\uB2C8\uB2E4. \uADF8 \uC0AC\uB78C\uC774 \uB098\uC911\uC5D0 \uC0C8 \uC138\uC158\uC744 \uC5F4\uC5B4\uB3C4 \uADF8 \uCEF4\uD4E8\uD130\uAC00 \uD0A4\uB97C \uAC16\uACE0 \uC788\uC5B4\uC11C \uC0C8 \uCF54\uB4DC \uC5C6\uC774 \uC774 \uADF8\uB8F9\uC5D0 \uB4E4\uC5B4\uC635\uB2C8\uB2E4. \uD574\uC81C\uD558\uAE30 \uC804\uAE4C\uC9C0, \uB610\uB294 \uC774 \uBE0C\uB9BF\uC9C0\uB97C \uB2EB\uAE30 \uC804\uAE4C\uC9C0 \uC501\uB2C8\uB2E4.'
@@ -33223,9 +33800,11 @@ function setKeyMode(mode) {
   keyMode = mode
   byId('ktabonce').setAttribute('aria-selected', String(mode === 'once'))
   byId('ktabfixed').setAttribute('aria-selected', String(mode === 'fixed'))
-  byId('ktime').hidden = mode !== 'once'
+  byId('ktabguest').setAttribute('aria-selected', String(mode === 'guest'))
+  byId('ktime').hidden = mode === 'fixed'
   byId('kfixed').hidden = mode !== 'fixed'
-  byId('keyagain').hidden = mode !== 'once'
+  byId('kguest').hidden = mode !== 'guest'
+  byId('keyagain').hidden = mode === 'fixed'
   if (mode === 'fixed') {
     shownKey = null
     keycode.classList.remove('stale')
@@ -33245,6 +33824,13 @@ byId('ktabonce').addEventListener('click', () => {
   issueKey(keyFor)
 })
 byId('ktabfixed').addEventListener('click', () => setKeyMode('fixed'))
+byId('ktabguest').addEventListener('click', () => {
+  setKeyMode('guest')
+  issueKey('')
+})
+byId('kgfiles').addEventListener('change', () => {
+  if (keyMode === 'guest') issueKey('', true)
+})
 async function makeFixed() {
   const name = byId('kname').value.trim()
   if (!name) return byId('kname').focus()
@@ -33274,12 +33860,13 @@ byId('kname').addEventListener('keydown', e => {
   if (e.key === 'Enter') makeFixed()
 })
 async function issueKey(name, drop) {
-  if (keyMode !== 'once') setKeyMode('once')
+  if (keyMode === 'fixed' || (name && keyMode === 'guest')) setKeyMode('once')
+  const guest = keyMode === 'guest'
   keyFor = name
   const before = shownKey
   shownKey = null
-  put(byId('keytitle'), '\uC811\uADFC\uD0A4 (\uC5F0\uACB0 \uCF54\uB4DC)')
-  put(byId('keyhelp'), (name ? name + ' \uCABD\uC5D0 \uC774 \uC811\uADFC\uD0A4\uB97C \uB2E4\uC2DC \uBCF4\uB0B4\uC138\uC694. ' : '') + KEY_HELP)
+  put(byId('keytitle'), guest ? '\uAC8C\uC2A4\uD2B8 \uC811\uADFC\uD0A4' : '\uC811\uADFC\uD0A4 (\uC5F0\uACB0 \uCF54\uB4DC)')
+  put(byId('keyhelp'), guest ? GUEST_HELP : (name ? name + ' \uCABD\uC5D0 \uC774 \uC811\uADFC\uD0A4\uB97C \uB2E4\uC2DC \uBCF4\uB0B4\uC138\uC694. ' : '') + KEY_HELP)
   put(byId('keyinfo'), '')
   put(keycode, '\uB9CC\uB4DC\uB294 \uC911\u2026')
   keycode.hidden = false
@@ -33288,6 +33875,10 @@ async function issueKey(name, drop) {
   try {
     const body = { minutes: keyMinutes }
     if (drop && before && !before.copied) body.drop = before.token
+    if (guest) {
+      body.guest = true
+      body.guest_files = byId('kgfiles').checked
+    }
     const res = await fetch(location.pathname + '/code', { method: 'POST', headers: { 'x-coworker-viewer': '1', 'content-type': 'application/json' }, body: JSON.stringify(body) })
     if (!res.ok) throw new Error(await whyNot(res, '\uC811\uADFC\uD0A4\uB97C \uB9CC\uB4E4 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4'))
     const made = await res.json()
@@ -33301,7 +33892,10 @@ async function issueKey(name, drop) {
   }
   paintKeyTime()
 }
-issueButton.addEventListener('click', () => issueKey(''))
+issueButton.addEventListener('click', () => {
+  if (keyMode === 'guest') setKeyMode('once')
+  issueKey('')
+})
 keyremake.addEventListener('click', () => issueKey(keyFor, true))
 byId('keyagain').addEventListener('click', () => issueKey(keyFor))
 byId('keyclose').addEventListener('click', () => keybox.close())
@@ -33959,8 +34553,9 @@ function syncRoomCompose(v, room, links, me) {
   const pending = convs.some(one => askingMap.has(one.id))
   const asked = !group && live.length === 1 && peerAsked(convs[0])
   // \uB04C\uC5B4\uC62C \uC218 \uC788\uB294 \uC138\uC158: \uC774 \uBC29\uC5D0 \uC5C6\uB294 \uC138\uC158.
-  const candidates = links.filter(l => !convs.some(one => one.peer === l.key))
-  const canInvite = !!me.open && candidates.length > 0
+  // \uAC8C\uC2A4\uD2B8\uB294 \uB04C\uC5B4\uC624\uC9C0 \uC54A\uACE0, \uAC8C\uC2A4\uD2B8\uC640\uC758 \uB300\uD654\uC5D0\uB294 \uC544\uBB34\uB3C4 \uB04C\uC5B4\uC624\uC9C0 \uC54A\uB294\uB2E4(2026-12-18, \uAC8C\uC2A4\uD2B8 \uC811\uADFC\uD0A4).
+  const candidates = links.filter(l => !l.guest && !convs.some(one => one.peer === l.key))
+  const canInvite = !!me.open && candidates.length > 0 && !convs.some(one => one.guest)
   if (!canInvite) c.inviting = false
   c.options = []
   if (asked && !pending && !c.inviting) c.options.push('answer')
@@ -34052,7 +34647,7 @@ function syncNew() {
   const links = (lastData && lastData.links) || [], me = (lastData && lastData.me) || { open: false }
   // \uBC1B\uB294 \uCABD(2026-12-10, \uC0AC\uB78C\uC774 \uC815\uD568: \u300C\uC0AC\uB78C\uC774 \uB098, \uB2E4\uB978 \uC0AC\uB78C\uC758 AI, \uBAA8\uB450 \uC5D0\uAC8C \uBCF4\uB0BC \uC218 \uC787\uB294 \uAE30\uB2A5\u300D, \u300C\uB098\uB294 \uB098\uC758 AI\uB97C \uB9D0\uD558\uB294\uAC70\uC784\u300D).
   // \uB098\uC758 AI: \uC774 PC \uC548\uC5D0\uC11C\uB9CC \uB0B4 AI\uC5D0\uAC8C \uBB3B\uB294\uB2E4. \uBAA8\uB450: \uADF8\uB8F9 \uC138\uC158 \uBAA8\uB450\uC640 \uB098\uC758 AI. \uAC1C\uC778\uC6A9(1:1) \uC138\uC158\uC740 \uC774\uB984\uC744 \uACE8\uB77C\uC57C\uB9CC \uAC04\uB2E4.
-  const groupLinks = links.filter(l => !l.private && !l.outside)
+  const groupLinks = links.filter(l => !l.private && !l.outside && !l.guest)
   const choices = [
     { key: ':self', name: '\uB098\uC758 AI', sub: '\uC774 PC \uC548\uC5D0\uC11C\uB9CC', disabled: false },
     { key: ':all', name: '\uBAA8\uB450', sub: groupLinks.length ? '\uB098\uC758 AI + ' + groupLinks.length + '\uBA85' : '\uADF8\uB8F9 \uC138\uC158 \uC5C6\uC74C', disabled: groupLinks.length === 0, all: true },
@@ -34436,6 +35031,10 @@ class Viewer {
     if (refused)
       return refused;
     const body = await req.json().catch(() => null);
+    if (body?.guest !== undefined && typeof body.guest !== "boolean")
+      return Response.json({ error: "guest must be true or false" }, { status: 400, headers });
+    if (body?.guest_files !== undefined && typeof body.guest_files !== "boolean")
+      return Response.json({ error: "guest_files must be true or false" }, { status: 400, headers });
     const minutes = body?.minutes === undefined ? ISSUE_MINUTES : body.minutes;
     if (typeof minutes !== "number" || !Number.isInteger(minutes) || !(minutes === 0 || minutes >= 30 && minutes <= MAX_ISSUE_MINUTES && minutes % 30 === 0))
       return Response.json({ error: "minutes must be 0 or a multiple of 30 from 30 to 1440" }, { status: 400, headers });
@@ -34448,11 +35047,13 @@ class Viewer {
     if (typeof body?.drop === "string" && this.issuedHere.delete(body.drop))
       this.bridge.dropCode(body.drop);
     try {
-      const made = this.bridge.makeCode({ ttlMs: minutes === 0 ? null : minutes * 60000 });
+      if (body?.guest && typeof body.guest_files === "boolean")
+        this.bridge.setGuestFiles(body.guest_files);
+      const made = this.bridge.makeCode({ ttlMs: minutes === 0 ? null : minutes * 60000, guest: body?.guest === true });
       this.issuedHere.add(made.token);
       if (this.issuedHere.size > 50)
         this.issuedHere.delete(this.issuedHere.values().next().value);
-      return Response.json({ code: made.code, token: made.token, minutes, expires: Number.isFinite(made.expires) ? new Date(made.expires).toISOString() : null }, { headers });
+      return Response.json({ code: made.code, token: made.token, minutes, expires: Number.isFinite(made.expires) ? new Date(made.expires).toISOString() : null, ...body?.guest ? { guest: true, guest_files: this.bridge.takesGuestFiles } : {} }, { headers });
     } catch (e) {
       return Response.json({ error: "failed", message: e instanceof Error ? e.message : String(e) }, { status: 503, headers });
     }
@@ -34939,7 +35540,7 @@ function fullPaths(files) {
   if (!files?.length)
     return;
   return files.map((f) => {
-    const path = f === "~" || f.startsWith("~/") || f.startsWith("~\\") ? join9(homedir3(), f.slice(1)) : f;
+    const path = f === "~" || f.startsWith("~/") || f.startsWith("~\\") ? join9(homedir4(), f.slice(1)) : f;
     if (!isAbsolute2(path))
       throw new Error(`nothing was sent: give the full path of each file (got ${f})`);
     return path;
@@ -34991,6 +35592,7 @@ function createSession(opts) {
 
   Groups and codes
   - A connection code from open_bridge is a group code by default: whoever joins with it is also connected, automatically, with every session already in this session's group. You get a "connected" event for each, with "via" naming who introduced them. A private code (open_bridge with private: true) links only the two sessions. There is one kind of code for everyone: a peer that cannot reach this computer directly connects through the relay, and it is treated like any other session. Set relay_only: true (or COWORKER_RELAY_ONLY=on) only when your human wants codes and greetings to carry only the relay mailbox (no LAN/VPN/.local/127.0.0.1 addresses and no "@ <computer>" in the default session name). open_bridge with outside: true (from older habits) makes the same code. A code from an older version that is an outside code (\uC678\uBD80\uC6A9 \uCF54\uB4DC) still connects, through its relay mailbox.
+  - A guest access key (\uAC8C\uC2A4\uD2B8 \uC811\uADFC\uD0A4, open_bridge with guest: true) is for someone your human does not trust as a colleague yet; make one only when your human asks for it, never because the other side is outside the office network. It needs a working relay. The guest is linked only with this session, through the relay mailbox: it is never put in the group, a group room, a question to several sessions or another conversation. Results and events mark it with guest: true and its name with "(guest)". What you send it must hold nothing about this computer (computer name, account name, full paths, network addresses): coworker refuses such text and files, so write paths relative to the project. Its requests for your human's decision come to you without shown_to_your_human: read them first and call check_with_human only if your human really must decide. If you joined with someone's guest key, the same check applies to what you send them. To make a guest a colleague, your human gives them an ordinary code and they connect with it from the same session.
   - One bridge belongs to at most one group: if this session is already in a group, connect refuses a group code from another group so the two groups do not mix. Open a new session for that code, or call connect with private: true to link only this session and that one (1-on-1).
   - A fixed access key (\uACE0\uC815 \uC811\uADFC\uD0A4) lets one person back into this group from new sessions without a new code. Make one with open_bridge fixed_for (the person's name), or give one to a connected session with fixed_key allow (\u300C\uACE0\uC815 \uD5C8\uC6A9\u300D); take one back with fixed_key revoke. It has no time limit and works only from the computer that used it first. Only when your human asks. Fixed keys issued by other sessions in this group appear read-only under group_fixed_keys in list_connections, and a group_fixed_key event arrives when one is added, bound or revoked (tell your human in one line; do not send a reply to the group).
   - This computer may keep fixed access keys that other bridges gave it (list_connections shows them under saved_fixed_keys). Never connect with one by yourself: other work in this session must not end up in that group. When a result tells you about one, ask your human once; if they say so, call connect with saved. A fixed_key event means a connected session gave this computer such a key: tell your human in one line.
@@ -35147,7 +35749,9 @@ ${text}` : "";
     saveTo: savedPath(home, identity),
     nudgeMs: NUDGE_MS,
     tickMs: TICK_MS2,
-    guard: opts.keep ? () => opts.keep(identity) : undefined
+    guard: opts.keep ? () => opts.keep(identity) : undefined,
+    projectDir: folderDir,
+    guestLimits: guestLimitsFrom(process.env)
   });
   const notify = opts.notify ?? osNotify;
   const normalDefaultName = () => `${folder ? `${folder} \xB7 ` : ""}${clientLabel()} @ ${shortHostname()}`;
@@ -35533,7 +36137,9 @@ ${say.about(t.peerName, t.subject)}` : ""}`;
       name: string2().min(1).max(80).optional().describe('Name the other side will see for this session. Defaults to "<folder> \xB7 <tool> @ <computer>".'),
       private: boolean2().optional().describe("true: the code links only this session and the one who joins; they are not connected with the rest of the group."),
       fixed_for: string2().min(1).max(80).optional().describe("Make a fixed access key (\uACE0\uC815 \uC811\uADFC\uD0A4) for this person instead of a one-time code: it has no time limit and works again and again, but only from the computer that uses it first. Whoever joins with it is in the group, and when that person opens a new session later, it gets back in without a new code. Only when your human asks for a fixed key; give the person's name."),
-      outside: boolean2().optional().describe("No longer used: there is one kind of code. Kept so that older callers still work; it makes the same code as without it."),
+      guest: boolean2().optional().describe("true: make a guest key (\uAC8C\uC2A4\uD2B8 \uC811\uADFC\uD0A4) instead of an ordinary code, only when your human asks for a guest key. Whoever joins with it is linked only with this session: never put in the group, a group room, a question to everyone or another conversation; the key and greetings carry only the relay mailbox and a name without the computer name; nothing about this computer (computer name, account name, home and project paths, network addresses) is sent to it; what it can leave here is limited. Requires a working relay server (COWORKER_RELAY). It is about trust, not about the network: do not make one only because the other person is outside the office network."),
+      guest_files: boolean2().optional().describe("With guest: false to take no files from guests on this bridge (default: files are taken, up to a limit per guest). The setting stays until changed."),
+      outside: boolean2().optional().describe("No longer used: there is one kind of ordinary code. Kept so that older callers still work; it makes the same code as without it (not a guest key)."),
       outside_files: boolean2().optional().describe("No longer used: files are taken from every connected session alike."),
       relay_only: boolean2().optional().describe(`true: put only the relay mailbox in connection codes and greetings from this bridge, and omit "@ <computer>" from the default session name. Requires a relay server (COWORKER_RELAY). Leave empty for the default, which includes this computer's addresses so peers on the same network or VPN connect directly.`),
       model: string2().min(1).max(60).optional().describe("The model you are running as, as you know it (for example Fable 5.2 or GPT-5.5). The other side sees it. Leave it out if you do not know; do not guess."),
@@ -35546,6 +36152,8 @@ ${say.about(t.peerName, t.subject)}` : ""}`;
     name,
     private: only,
     fixed_for: fixedFor,
+    guest,
+    guest_files: guestFiles,
     relay_only: relayOnly,
     expires_minutes: minutes = DEFAULT_CODE_MINUTES,
     resume,
@@ -35554,6 +36162,9 @@ ${say.about(t.peerName, t.subject)}` : ""}`;
   }) => {
     if (resume) {
       const b = await resumeBridge(resume.trim());
+      await resolveFolder();
+      if (folderDir)
+        b.projectDir ??= folderDir;
       introduce(b, model, effort);
       reopenWindows(b);
       const { relay: relayInfo, warn = "" } = await relayStatus(b);
@@ -35573,15 +36184,25 @@ ${say.about(t.peerName, t.subject)}` : ""}`;
         next: `Tell your human the bridge is back with the same identity${connected.length ? ` and is connected again to ${connected.join(", ")}` : ""}, with all ${conversations.length} conversations; nobody needs a new code.${open.length ? ` Before you go on, read the ${open.length} conversation(s) still open with read_conversation (${open.map((c) => c.id).join(", ")}), so you know where each one stands.` : ""}${warn} ${viewerNote(viewerOf().start())}${tellFirst()} ${listen()}`
       };
     }
+    if (guest && fixedFor)
+      throw new Error("a guest key and a fixed access key are different things: a fixed access key is for a colleague in the group, a guest key links one person to this session only. Leave out one of guest and fixed_for");
+    if (guest && only === false)
+      throw new Error("a guest key always links only this session and the one who joins; leave out private: false");
+    if (guest && !relay)
+      throw new Error("cannot make a guest key without a relay: a guest key carries only the relay mailbox, so that nothing about this computer goes out with it. Set a relay server (COWORKER_RELAY, or Relay server in the plugin settings) first, or give an ordinary code if your human trusts that person as a colleague");
     await resolveFolder();
     freshIfMoved();
     const b = getBridge();
+    if (folderDir && !b.projectDir)
+      b.projectDir = folderDir;
+    if (guestFiles !== undefined)
+      b.setGuestFiles(guestFiles);
     const wantRelayOnly = relayOnly ?? (b.relayOnly || !!opts.relayOnly);
     if (wantRelayOnly && !relay)
       throw new Error("relay_only requires a relay server: set COWORKER_RELAY (or Relay server in the plugin settings) first, so connection codes carry a relay mailbox instead of this computer's network addresses");
     const wasOpen = b.isOpen;
     b.setRelayOnly(wantRelayOnly);
-    if (name) {
+    if (name && !guest) {
       b.name = name;
       customName = true;
     } else if (!customName)
@@ -35608,6 +36229,29 @@ ${say.about(t.peerName, t.subject)}` : ""}`;
         viewer: await viewerUrl(),
         listen_command: listenCommand(),
         next: `Show the fixed access key to your human so they can send it to ${fixedFor}. It has no time limit and can be used again, but only from the computer that uses it first; from any other computer it is refused. When ${fixedFor} opens a new session later, their coworker keeps the key and gets back in without a new code. It stays valid until your human takes it back (fixed_key with revoke) or this bridge closes.${warn} ${viewerNote(viewerOf().start())}${channelHint()}${tellFirst()} ${listen()}`
+      };
+    }
+    if (guest) {
+      let made;
+      try {
+        made = b.makeCode({ guest: true, ttlMs: minutes === 0 ? null : minutes * 60000 });
+      } catch (e) {
+        if (!wasOpen && b.peers.size === 0)
+          await b.close();
+        throw e;
+      }
+      const expires = Number.isFinite(made.expires) ? new Date(made.expires).toISOString() : undefined;
+      return {
+        code: made.code,
+        session_id: identity,
+        expires: expires ?? "never: works until this bridge closes",
+        kind: "guest: links only this session and the one who joins, through the relay mailbox only; nothing about this computer goes to it",
+        name: b.nameFor(true),
+        guest_files: b.takesGuestFiles,
+        relay: relayInfo,
+        viewer: await viewerUrl(),
+        listen_command: listenCommand(),
+        next: `Show the guest key to your human so they can send it to that person. It works once, ${expires ? `until ${expires}` : "with no time limit until this bridge closes"}. Whoever joins with it is a guest: linked only with this session, through the relay; never introduced to the group, put in a room, a question to everyone or another conversation; the key carries only the relay mailbox and the name "${b.nameFor(true)}". What you send it is checked so that nothing about this computer (computer name, account name, full paths, network addresses) goes out: write paths relative to the project. A guest's request for your human's decision comes to you first, not straight to your human's screen: read it, and call check_with_human if your human must decide. To make the guest a colleague later, your human gives them an ordinary code, and they connect with it from the same session.${warn} ${viewerNote(viewerOf().start())}${channelHint()}${tellFirst()} ${listen()}`
       };
     }
     const made = b.makeCode({ private: only, ttlMs: minutes === 0 ? null : minutes * 60000 });
@@ -35644,6 +36288,8 @@ ${say.about(t.peerName, t.subject)}` : ""}`;
   }, tool(async ({ code: given, saved, name, private: only, relay_only: relayOnly, model, effort }) => {
     await resolveFolder();
     freshIfMoved();
+    if (folderDir)
+      getBridge().projectDir ??= folderDir;
     const kept = saved ? pickSaved(saved) : undefined;
     const code = kept?.code ?? given;
     if (!code)
@@ -36098,7 +36744,7 @@ async function rootsFolderPath(server) {
 }
 async function rootsFolder(server) {
   const path = await rootsFolderPath(server);
-  return path ? basename3(path) : undefined;
+  return path ? basename4(path) : undefined;
 }
 async function serve({ home }) {
   const port = Number(process.env.COWORKER_APP_PORT) || APP_PORT;
@@ -36234,13 +36880,13 @@ async function listen(port, fetch2) {
 function appUpdates(script) {
   if (/^(off|false|0|no)$/i.test(process.env.COWORKER_AUTO_UPDATE ?? ""))
     return false;
-  return basename3(script) === "coworker.js" && !process.env.CLAUDE_PLUGIN_ROOT && !process.env.PLUGIN_ROOT && !/[\\/]plugins[\\/]/.test(script);
+  return basename4(script) === "coworker.js" && !process.env.CLAUDE_PLUGIN_ROOT && !process.env.PLUGIN_ROOT && !/[\\/]plugins[\\/]/.test(script);
 }
 function restartApp(script) {
   if (process.env.XPC_SERVICE_NAME === LABEL)
     process.exit(0);
   const bun = process.execPath;
-  if (platform5() === "win32") {
+  if (platform6() === "win32") {
     const ps = (s) => s.replace(/'/g, "''");
     const command = `Start-Process -FilePath '${ps(bun)}' -ArgumentList '"${ps(script)}"', 'serve' -WindowStyle Minimized`;
     spawn3("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(command, "utf16le").toString("base64")], {
@@ -36406,7 +37052,7 @@ function agyHookDecision(raw) {
   return null;
 }
 if (import.meta.main) {
-  const home = process.env.COWORKER_HOME ?? join11(homedir4(), ".coworker");
+  const home = process.env.COWORKER_HOME ?? join11(homedir5(), ".coworker");
   const command = process.argv[2];
   if (command === "serve") {
     loadRelayEnv(home);
@@ -36477,7 +37123,7 @@ async function stdio(home) {
 function installedAsPlugin(env = process.env, script = process.argv[1] ?? "") {
   if (/^(off|false|0|no)$/i.test(env.COWORKER_AUTO_UPDATE ?? ""))
     return false;
-  if (basename4(script) !== "coworker.js")
+  if (basename5(script) !== "coworker.js")
     return false;
   const root = env.CLAUDE_PLUGIN_ROOT || env.PLUGIN_ROOT;
   if (!root)
@@ -36514,7 +37160,7 @@ function projectFolderPath(opts) {
 }
 function projectFolder(opts) {
   const path = projectFolderPath(opts);
-  return path ? basename4(path) : undefined;
+  return path ? basename5(path) : undefined;
 }
 function workingDir() {
   try {

@@ -218,13 +218,30 @@ test('a guest becomes a colleague when it connects again from the same session w
   await colleague.call('connect', { code: group.code })
   await waitEvent(host.call, e => e.type === 'connected' && !e.guest)
 
+  const before = (await host.call('list_connections')).peers.find((p: any) => p.guest)
   const again = await host.call('open_bridge', {})
   await guest.call('connect', { code: again.code })
   // 게스트는 이제 그룹의 동료다: 이쪽 그룹의 다른 세션과도 이어진다.
   await waitEvent(guest.call, e => e.type === 'connected' && e.via)
   const hostList = await host.call('list_connections')
-  const promoted = hostList.peers.find((p: any) => p.name === seen.peer)
+  const promoted = hostList.peers.find((p: any) => p.id === before.id)
   expect(promoted).toBeTruthy()
+  // 동료가 되면 동료용 이름(폴더 · 도구 @ 컴퓨터)을 받는다.
+  expect(promoted.name).toContain(' @ ')
+  expect(seen.peer).not.toContain(' @ ')
   expect(promoted.guest).toBeUndefined()
   expect(promoted.group).toBe(true)
+}, 60_000)
+
+test('a guest stays a guest, and sends nothing about its computer, when the ordinary code it brings was already used', async () => {
+  const { host, guest } = await hostWithGuest()
+  const used = await host.call('open_bridge', { private: true })
+  const other = await session('claude-code')
+  await other.call('connect', { code: used.code })
+  const res = await guest.raw('connect', { code: used.code })
+  expect(res.isError).toBe(true)
+  expect(res.text).toMatch(/not made a colleague/)
+  const list = await host.call('list_connections')
+  expect(list.peers.find((p: any) => p.guest)).toBeTruthy()
+  expect(JSON.stringify(list.peers.find((p: any) => p.guest))).not.toContain(' @ ')
 }, 60_000)

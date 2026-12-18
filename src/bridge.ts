@@ -724,7 +724,7 @@ type Payload =
   // pc: 보내는 쪽 PC의 신원 키와 서명(0.18.0 이상). 받는 쪽 키와 보내는 쪽 브릿지 키를 함께 서명한다.
   // private: 연결하는 쪽이 1:1(개인용) 연결을 청한다(0.19.0 이상). 그룹 코드나 고정 키여도 그룹에 넣지 않고 둘만 잇는다.
   | { type: 'hello'; token?: string; name: string; addrs: string[]; port: number; back?: boolean; rejoin?: string; about?: About; can?: string[]; away?: string; pc?: PcProof; private?: boolean }
-  | { type: 'hello_ack'; name: string; members?: Member[]; groupKeys?: GroupKeyNote[]; private?: boolean; rejoin?: string; about?: About; can?: string[]; away?: string; pc?: PcProof; addrs?: string[]; port?: number }
+  | { type: 'hello_ack'; name: string; members?: Member[]; groupKeys?: GroupKeyNote[]; private?: boolean; rejoin?: string; about?: About; can?: string[]; away?: string; pc?: PcProof; addrs?: string[]; port?: number; promoted?: boolean }
   // 같은 그룹의 두 세션이 바로 닿지 못할 때(둘 다 공유기 뒤이고 자기 중계 우편함도 없을 때), 둘을 아는 그룹 세션이 봉인된 봉투를 그대로 건네준다.
   | { type: 'peer_req'; id: string; from: string; to: string; body: string }
   | { type: 'peer_res'; id: string; to: string; status: number; body: string }
@@ -1097,6 +1097,8 @@ export class Bridge {
   private used = new Map<string, { key: string; private: boolean; outside?: boolean; guest?: boolean }>()
   // 게스트 세션마다 지금까지 받아 둔 양. 저장한 대화에서 다시 센다.
   private kept = new Map<string, { conversations: number; messages: number; bytes: number }>()
+  // 게스트에서 동료로 막 올라와, 다음 인사에 실려 올 동료용 이름을 기다리는 세션.
+  private renameNext = new Set<string>()
   // 게스트가 보내는 중인 파일마다 처음 적은 크기.
   private partialSizes = new Map<string, number>()
   // 옛 판 게스트에게 한도를 알린 것. 한도마다 한 번만 알린다.
@@ -1828,7 +1830,7 @@ export class Bridge {
         `cannot connect to another group while this session is already in a group (with ${others.join(', ')}): the two groups would mix. Open a new session for that code, or call connect with private: true to link only this session and that one`,
       )
     // 코드를 만든 세션의 짧은 ID가 이미 이어진 세션의 것과 같으면 잇지 않는다. 이으면 그 ID가 두 세션을 가리킨다.
-    if (outside && !this.peers.has(code.key) && this.shortIdTaken(code.key))
+    if ((outside || guest) && !this.peers.has(code.key) && this.shortIdTaken(code.key))
       throw new Error(
         `cannot connect: the short id made from the key in that code ([${peerId(code.key)}]) is already the id of a session connected here, so the two could not be told apart. Nothing was sent. Ask whoever gave you the code for a code from a new session`,
       )
@@ -1838,13 +1840,26 @@ export class Bridge {
       // 이미 이어진 상대의 코드를 다시 넣었다. 코드에 적힌 주소를 더해 두고 바로 다시 붙어 본다.
       // 닿지 않아도 끊긴 것으로 보지 않는다. 사람이 닫기 전까지 스스로 다시 붙는다.
       // 게스트로 들어가 있던 상대가 이번에 보통(동료용) 코드를 주었다: 그 상대가 이쪽을 동료로 올린다. 게스트 표시를 풀고 코드의 주소를 쓴다.
+      // 그쪽이 받아들였다고 답하기 전까지는 게스트 그대로 우편함으로만, 이 컴퓨터에 관한 것 없이 인사한다(코드가 이미 쓰였거나 지났으면 그쪽이 거절한다).
       if (known.guest && known.host && !guest) {
+        if (code.fixed)
+          throw new Error('this session is linked to that one as a guest. To become a colleague, connect with an ordinary code from that session first; a fixed access key can be given after that (fixed_key allow), or used from a new session')
+        if (!code.token) throw new Error('that code carries no token, so it cannot make this guest link a colleague link. Ask for a new ordinary code')
+        const reply = await this.sayHello(known, { token: code.token, ...(wantPrivate ? { private: true } : {}) })
+        if (reply.type === 'refused') throw new Error(`not made a colleague: ${reply.reason}`)
+        if (reply.type !== 'hello_ack' || !reply.promoted) throw new Error('not made a colleague: that session did not take the code (it may be from an older coworker, or the code was already used). Nothing about this computer was sent')
         known.guest = undefined
         known.host = undefined
+        known.private = reply.private === true || undefined
         known.directFailed = false
-        known.addrs = code.addrs.slice(0, MAX_ADDRS)
-        known.port = code.port
+        known.addrs = [...new Set([...known.addrs, ...code.addrs])].slice(0, MAX_ADDRS)
         this.log.write('guest_promoted', { id: peerId(known.key), peer: known.name })
+        // 이제 동료로 다시 인사한다: 이 세션의 이름·주소·신원 서명이 그쪽에 가고, 그쪽의 이름을 받는다.
+        const again = await this.sayHello(known, {}).catch(() => undefined)
+        if (again?.type === 'hello_ack' && typeof again.name === 'string' && again.name) known.name = again.name.slice(0, MAX_NAME)
+        this.wakeRetry(known.key)
+        this.dirty()
+        return known
       }
       known.addrs = [...new Set([...known.addrs, ...code.addrs])].slice(0, MAX_ADDRS)
       known.token ??= code.token
@@ -3289,9 +3304,14 @@ export class Bridge {
     let moved = false
     // 게스트가 이쪽 사람이 준 보통(동료용) 코드를 들고 왔다: 사람이 이 게스트를 동료로 올렸다(2026-12-18).
     // 그 코드를 쓰고 게스트 표시를 푼다. 지난 대화는 그대로 두되 게스트와의 대화라는 표시는 남는다. 그룹 코드면 그룹에 넣는다.
-    if (isGuestIn(peer) && relayed && isToken(hello.token)) {
+    let promoted = false
+    if (isGuestIn(peer) && relayed && isToken(hello.token) && this.used.get(hello.token)?.key !== peer.key && hello.token !== peer.token) {
       const entry = this.tokens.get(hello.token)
-      if (entry && !entry.guest && !entry.outside && entry.expires > Date.now() && this.takeToken(hello.token, peer.key)) {
+      if (!entry || entry.guest || entry.outside || entry.expires <= Date.now())
+        return { type: 'refused', reason: 'that code was already used, has expired, or is not an ordinary code of this session. Ask for a new one' }
+      if (this.takeToken(hello.token, peer.key)) {
+        promoted = true
+        this.renameNext.add(peer.key)
         peer.guest = undefined
         peer.directFailed = false
         peer.private = entry.private || hello.private === true || undefined
@@ -3308,6 +3328,11 @@ export class Bridge {
           }
         this.dirty()
       }
+    }
+    // 게스트에서 동료로 올라온 세션은 다음 인사에 실려 온 동료용 이름을 받는다.
+    else if (!promoted && this.renameNext.has(peer.key) && !peer.guest && typeof hello.name === 'string' && hello.name) {
+      this.renameNext.delete(peer.key)
+      peer.name = cleanGuestName(hello.name).slice(0, MAX_NAME)
     }
     // 외부용 코드로 이어진 상대와 게스트의 주소는 인사로 바꾸지 않는다. 들어온 세션에는 주소를 두지 않고, 코드를 만든 쪽은 코드의 우편함을 그대로 쓴다.
     if (peer.outside || isGuestIn(peer)) this.logEvery(`h:${peer.key}`, 'hello_in', { id: peerId(peer.key), peer: peer.name, back: hello.back || undefined, from: 'relay' })
@@ -3359,6 +3384,8 @@ export class Bridge {
       can: this.canFor(peer),
       away: this.awaySince,
       ...this.ackExtra(peer.key),
+      // 게스트를 동료로 올렸다. 개인용 코드였으면 private 을 함께 알린다(그룹 코드면 곧 group 이 간다).
+      ...(promoted ? { promoted: true, ...(peer.private && !peer.joining ? { private: true } : {}) } : {}),
     }
   }
 
@@ -5195,13 +5222,20 @@ export class Bridge {
         const inv = this.invites.get(payload.from)
         if (inv && !inv.byKey) inv.byKey = fromPeer.key
         const existing = this.peers.get(payload.from)
+        // 게스트는 우편함으로만 받는다. 동료가 넘겨 온 게스트의 봉투는 열지 않고, 그 게스트에 중계 길도 적지 않는다.
+        if (existing && isGuestIn(existing)) {
+          const no: Extract<Payload, { type: 'peer_res' }> = { type: 'peer_res', id: payload.id, to: payload.from, status: 403, body: 'forbidden' }
+          if (!fromBatch) return no
+          void this.pushPeerFrame(fromPeer, no)
+          return { type: 'ok' }
+        }
         if (existing) {
           existing.viaKey ??= fromPeer.key
           if (!existing.lastAddr) existing.lastVia ??= fromPeer.key
         }
         const res = await this.respond(sealed, undefined, true, undefined, true)
         const nowPeer = this.peers.get(payload.from)
-        if (nowPeer) {
+        if (nowPeer && !isGuestIn(nowPeer) && res.status === 200) {
           nowPeer.viaKey ??= fromPeer.key
           if (!nowPeer.lastAddr) nowPeer.lastVia ??= fromPeer.key
         }
