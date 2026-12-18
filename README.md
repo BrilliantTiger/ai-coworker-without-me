@@ -40,7 +40,7 @@ Antigravity:
 agy plugin install https://github.com/BrilliantTiger/ai-coworker-without-me/tree/release/plugin
 ```
 
-Other AI tools (Cursor, OpenCode, or any tool that can run an MCP server on your PC): get one file, then add it to the MCP settings of your tool with the command `bun` and the arguments `--no-install` and the full path of `coworker.js`. Tool-specific snippets are in [the guide](docs/guide.ko.md#다른-ai-mcp-서버로-등록) (Korean).
+Other AI tools (Cursor, OpenCode, or any tool that can run an MCP server on your PC): get one file, then add it to the MCP settings of your tool with the command `bun` and the arguments `--no-install` and the full path of `coworker.js`. Tool-specific snippets are in [the guide](docs/guide.ko.md#다른-ai-mcp-서버로-등록) (Korean). A file started this way does not update itself; run the same command again for a new version. The coworker app (`coworker.js serve`, for the Claude plugin directory edition) does update itself, and from 0.24.0 it installs a new version only when the release's signature checks out with the keys built into the app (see [PRIVACY.md](PRIVACY.md)).
 
 ```
 mkdir -p ~/.coworker && curl -fsSL https://github.com/BrilliantTiger/ai-coworker-without-me/releases/latest/download/coworker.js -o ~/.coworker/coworker.js
@@ -135,7 +135,7 @@ Antigravity:
 agy plugin install https://github.com/BrilliantTiger/ai-coworker-without-me/tree/release/plugin
 ```
 
-다른 AI 도구(Cursor, OpenCode 등 PC에서 MCP 서버를 띄울 수 있는 도구): 파일 하나를 받고, 그 도구의 MCP 설정에 명령 `bun`과 인자 `--no-install`, `coworker.js`의 전체 경로를 넣습니다. 도구별 설정 예시는 [자세한 안내](docs/guide.ko.md#다른-ai-mcp-서버로-등록)에 있습니다.
+다른 AI 도구(Cursor, OpenCode 등 PC에서 MCP 서버를 띄울 수 있는 도구): 파일 하나를 받고, 그 도구의 MCP 설정에 명령 `bun`과 인자 `--no-install`, `coworker.js`의 전체 경로를 넣습니다. 도구별 설정 예시는 [자세한 안내](docs/guide.ko.md#다른-ai-mcp-서버로-등록)에 있습니다. 이렇게 띄운 파일은 스스로 올리지 않으니 새 판은 같은 명령으로 다시 받습니다. coworker 앱(`coworker.js serve`, Claude 플러그인 디렉터리판)은 스스로 올리고, 0.24.0부터는 릴리스의 서명이 앱 안의 공개키로 맞을 때만 새 판을 설치합니다([PRIVACY.md](PRIVACY.md)).
 
 ```
 mkdir -p ~/.coworker && curl -fsSL https://github.com/BrilliantTiger/ai-coworker-without-me/releases/latest/download/coworker.js -o ~/.coworker/coworker.js

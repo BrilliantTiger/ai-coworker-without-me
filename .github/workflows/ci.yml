@@ -65,6 +65,23 @@ jobs:
         run: bun run build
       - name: The committed bundle is what the build makes
         run: git diff --exit-code -- plugin/coworker.js
+      - name: Sign and check the bundle the way a release does, with a throwaway key
+        # Linux only, like release.yml.
+        if: matrix.os == 'ubuntu-latest'
+        # release.yml runs the same two scripts with the real key (a repository secret). Here a key made on the spot signs,
+        # the check with that key passes, and the check with the keys built into the app refuses it.
+        run: |
+          v="$(bun -e 'console.log(require("./package.json").version)')"
+          bun -e '
+            const c = require("node:crypto"), fs = require("node:fs");
+            const { privateKey, publicKey } = c.generateKeyPairSync("ed25519");
+            fs.writeFileSync(process.env.RUNNER_TEMP + "/test.key.pem", privateKey.export({ format: "pem", type: "pkcs8" }), { mode: 0o600 });
+            fs.writeFileSync(process.env.RUNNER_TEMP + "/test.spki", publicKey.export({ format: "der", type: "spki" }).toString("base64"));
+          '
+          COWORKER_RELEASE_SIGNING_KEY="$(cat "$RUNNER_TEMP/test.key.pem")" bun scripts/sign-release.ts plugin/coworker.js "$v" "$RUNNER_TEMP/coworker.js.sig"
+          bun scripts/verify-release.ts plugin/coworker.js "$RUNNER_TEMP/coworker.js.sig" "$v" --key "$(cat "$RUNNER_TEMP/test.spki")"
+          if bun scripts/verify-release.ts plugin/coworker.js "$RUNNER_TEMP/coworker.js.sig" "$v"; then echo "::error::a throwaway key passed the app's check"; exit 1; fi
+          if COWORKER_RELEASE_SIGNING_KEY="" bun scripts/sign-release.ts plugin/coworker.js "$v" "$RUNNER_TEMP/none.sig"; then echo "::error::signing went on without a key"; exit 1; fi
 
   plugin:
     name: plugin checks

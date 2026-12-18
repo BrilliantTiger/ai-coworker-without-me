@@ -1,8 +1,12 @@
 name: release
 
 # A tag push (v1.2.3, made by "bun run release") publishes that version:
-# the same checks as ci.yml, then a GitHub release with coworker.js attached, then the release branch moves to the tag.
-# People who installed the plugin follow the release branch; the coworker app downloads releases/latest/download/coworker.js.
+# the same checks as ci.yml, then a GitHub release with coworker.js and its signature coworker.js.sig attached,
+# then the release branch moves to the tag.
+# People who installed the plugin follow the release branch. The coworker app reads the version on the release branch, then downloads
+# releases/download/v<version>/coworker.js.sig and coworker.js, and installs it only when the signature checks out with the keys
+# built into the app (src/release-keys.ts, src/release-sig.ts). A release that is not signed with one of those keys does not go out:
+# it is checked here before it is published and again after, from the published files, before the release branch moves.
 
 on:
   push:
@@ -55,15 +59,52 @@ jobs:
           bun install --frozen-lockfile
           bun run build
           git diff --exit-code -- plugin/coworker.js
-      - name: Publish the GitHub release
-        # Run again after a failure, it does not make a second release.
+      - name: Sign coworker.js
+        # The signing key is a repository secret and only this step sees it. An empty secret fails the release.
+        env:
+          COWORKER_RELEASE_SIGNING_KEY: ${{ secrets.COWORKER_RELEASE_SIGNING_KEY }}
+        run: bun scripts/sign-release.ts plugin/coworker.js "${TAG#v}" "$RUNNER_TEMP/coworker.js.sig"
+      - name: The signature checks out with the keys built into the app
+        run: bun scripts/verify-release.ts plugin/coworker.js "$RUNNER_TEMP/coworker.js.sig" "${TAG#v}"
+      - name: Upload the release as a draft
+        # A draft is not public: releases/latest/download (the first install, README) still gives the previous version
+        # until the uploaded files are checked. Run again after a failure, it does not make a second release: when the
+        # release is already there, the files on it are checked first and uploaded again only when they do not check out
+        # (--clobber deletes the old file first, so a public release is not touched when it is fine).
         run: |
           git for-each-ref "refs/tags/${TAG}" --format='%(contents)' > "$RUNNER_TEMP/notes.md"
           [ -s "$RUNNER_TEMP/notes.md" ] || echo "Release ${TAG}" > "$RUNNER_TEMP/notes.md"
           if gh release view "$TAG" > /dev/null 2>&1; then
-            echo "${TAG} is already released"
+            rm -rf "$RUNNER_TEMP/there" && mkdir -p "$RUNNER_TEMP/there"
+            if gh release download "$TAG" -p coworker.js -p coworker.js.sig -D "$RUNNER_TEMP/there" \
+              && bun scripts/verify-release.ts "$RUNNER_TEMP/there/coworker.js" "$RUNNER_TEMP/there/coworker.js.sig" "${TAG#v}"; then
+              echo "${TAG} is already released and its files check out"
+            else
+              gh release upload "$TAG" plugin/coworker.js "$RUNNER_TEMP/coworker.js.sig" --clobber
+            fi
           else
-            gh release create "$TAG" plugin/coworker.js --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
+            gh release create "$TAG" plugin/coworker.js "$RUNNER_TEMP/coworker.js.sig" --draft --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
           fi
+      - name: The uploaded files check out with the keys built into the app
+        run: |
+          rm -rf "$RUNNER_TEMP/uploaded" && mkdir -p "$RUNNER_TEMP/uploaded"
+          gh release download "$TAG" -p coworker.js -p coworker.js.sig -D "$RUNNER_TEMP/uploaded"
+          bun scripts/verify-release.ts "$RUNNER_TEMP/uploaded/coworker.js" "$RUNNER_TEMP/uploaded/coworker.js.sig" "${TAG#v}"
+      - name: Publish the release
+        run: gh release edit "$TAG" --draft=false --latest
+      - name: The published files check out the way the app checks them
+        # The app downloads from these public addresses (src/update.ts releaseAsset). Check them before the release branch
+        # moves, since the app only asks for a version once the release branch has it.
+        run: |
+          rm -rf "$RUNNER_TEMP/published" && mkdir -p "$RUNNER_TEMP/published"
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
+          for f in coworker.js coworker.js.sig; do
+            for i in 1 2 3 4 5 6; do
+              curl -fsSL "$base/$f" -o "$RUNNER_TEMP/published/$f" && break
+              [ "$i" = 6 ] && { echo "::error::could not download $base/$f"; exit 1; }
+              sleep 10
+            done
+          done
+          bun scripts/verify-release.ts "$RUNNER_TEMP/published/coworker.js" "$RUNNER_TEMP/published/coworker.js.sig" "${TAG#v}"
       - name: Move the release branch to the tag
         run: git push origin "${GITHUB_SHA}:refs/heads/release"
