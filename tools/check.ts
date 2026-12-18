@@ -52,6 +52,19 @@ const ready = async (page: Page) => {
   await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(null)))))
 }
 const wait = (page: Page, ms: number) => page.waitForTimeout(ms)
+/** 두 창의 자리가 멈출 때까지(0.25초 간격으로 두 번 같을 때, 길어야 5초) 기다린다.
+    느린 곳(CI의 WebKit)에서는 무대가 크기를 다시 잰 뒤 다음 프레임을 그리기 전에 재면, 앞 배치의 자리를 본다.
+    자리가 계속 틀려 있으면 그대로 실패한다. */
+const settle = async (page: Page) => {
+  const spot = () => page.evaluate(() => ['me', 'peer'].map(name => { const box = document.querySelector(`[data-obj="${name}"]`)!.getBoundingClientRect(); return [box.left, box.top, box.right, box.bottom].map(Math.round).join(',') }).join(' '))
+  let last = await spot()
+  for (let tries = 0; tries < 20; tries++) {
+    await wait(page, 250)
+    const now = await spot()
+    if (now === last) return
+    last = now
+  }
+}
 /** 붙는 방식에서 장면 i가 시작하는 곳으로 스크롤한다. */
 const toScene = (page: Page, index: number) =>
   page.evaluate(i => {
@@ -70,6 +83,7 @@ async function sizes(browser: Browser) {
       const tag = `[${lang ? 'en' : 'ko'} ${key}]`
       const { page, errors, bad, close } = await open(browser, lang, w, h)
       await wait(page, 500)
+      await settle(page)
       const top = await page.evaluate(() => {
         const stage = document.getElementById('stage')!
         const title = document.querySelector('h1')!
