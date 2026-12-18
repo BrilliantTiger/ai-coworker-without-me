@@ -73,7 +73,13 @@ export type SessionOptions = {
   // 시험에서 실제 claude·codex 명령 대신 쓸 업데이트 함수.
   updater?: typeof selfUpdate
   // 앱(serve)에 붙은 세션이면: 앱이 받아 둔 새 판과, 사람이 지금 바로 새 판으로 다시 켜는 명령.
-  app?: { downloaded: () => string | undefined; restartCommand: string }
+  // rejected: 서명 확인을 통과하지 못해 받지 않은 판과 그 까닭. updateFile: 그 기록 파일.
+  app?: {
+    downloaded: () => string | undefined
+    rejected?: () => { version: string; reason: string; detail: string } | undefined
+    restartCommand: string
+    updateFile?: string
+  }
   // 사람에게 띄울 OS 알림. 시험에서만 바꾼다.
   notify?: Notify
 }
@@ -763,10 +769,10 @@ export function createSession(opts: SessionOptions) {
         // 대화 보기를 열기 전에, 쓰려는 포트에서 다른 프로그램이 답하는지 본다. 정한 주소에서 못 열었으면 다시 해 본다.
         if (bridge) await viewerOf().ready()
         const value = await run(args, extra)
-        const note = updateNote()
-        if (note && value && typeof value === 'object' && !Array.isArray(value)) {
+        const notes = value && typeof value === 'object' && !Array.isArray(value) ? updateNotes() : undefined
+        if (notes) {
           const next = (value as { next?: unknown }).next
-          return result({ ...value, update: { running: version, installed: readyUpdate() }, next: typeof next === 'string' ? `${next} ${note}` : note })
+          return result({ ...(value as object), update: notes.update, next: typeof next === 'string' ? `${next} ${notes.note}` : notes.note })
         }
         return result(value)
       } catch (e) {
@@ -1607,6 +1613,26 @@ export function createSession(opts: SessionOptions) {
     setInterval(() => void check(), UPDATE_EVERY_MS).unref?.()
   }
   const readyUpdate = () => opts.app?.downloaded() ?? installedUpdate
+  // 앱이 서명 확인으로 거절한 판. 판과 까닭이 같으면 한 번만 알린다(6시간마다 되풀이하지 않는다).
+  let rejectTold: string | undefined
+  const rejectNote = () => {
+    const r = opts.app?.rejected?.()
+    if (!r || rejectTold === `${r.version}:${r.reason}`) return undefined
+    rejectTold = `${r.version}:${r.reason}`
+    return {
+      field: { version: r.version, reason: r.reason },
+      note: `Also tell your human once: the coworker app did not install the new version ${r.version}, because its signature check failed (${r.detail}). It keeps running the current version, which is safe. This is not something to fix on their PC; if it does not clear up with the next release, they can report it at https://github.com/BrilliantTiger/ai-coworker-without-me/issues${opts.app?.updateFile ? ` (details: ${opts.app.updateFile})` : ''}.`,
+    }
+  }
+  const updateNotes = () => {
+    const ready = updateNote()
+    const rejected = rejectNote()
+    if (!ready && !rejected) return undefined
+    return {
+      note: [ready, rejected?.note].filter(Boolean).join(' '),
+      update: { running: version, installed: readyUpdate(), ...(rejected ? { rejected: rejected.field } : {}) },
+    }
+  }
   const updateNote = () => {
     const ready = readyUpdate()
     if (!ready || updateTold === ready) return undefined

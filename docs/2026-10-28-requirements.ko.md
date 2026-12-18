@@ -318,3 +318,27 @@
 - 시작 자동화(`src/shellwrap.ts`): 허용 목록이 효력이 있는 PC 에서 `setup-channel`(훅 포함)이 셸 시작 파일에 `claude` 감싸기 함수를 넣는다. zsh `~/.zshrc`, bash `~/.bashrc`(Windows Git Bash 포함), fish `~/.config/fish/config.fish`, PowerShell `$PROFILE`(Windows PowerShell·PowerShell 7 각각). 명령 프롬프트는 `claude-cw.cmd`를 유지한다. 함수는 인자에 `--channels`나 `--dangerously-load-development-channels`가 이미 있거나, `-p`/`--print`, `--version`/`--help`, 하위 명령(`mcp`·`plugin`·`auth` 등, 앞에 옵션을 붙이면 깨진다)이면 그대로, 아니면 `--channels plugin:coworker@ai-coworker-without-me`를 붙여 진짜 claude(`command claude` / `Get-Command claude -CommandType Application`)를 부른다. `# coworker channels begin/end` 줄로 감싸 다시 돌려도 한 번만 들어가고 `setup-channel --off`로 지운다. `--off` 뒤로 훅은 다시 넣지 않고(`~/.coworker/channel-shell-off`), 사람이 `setup-channel`을 직접 치면 다시 넣는다. 허용 목록이 없는 PC 에는 넣지 않는다.
 - 세션 안에서: 허용된 PC 에서 채널 없이 켠 세션이 `open_bridge`/`connect`를 부르면, 결과에 「이 세션은 채널 없이 켜졌다. 지금은 듣기 명령으로 받는다. 다음부터 채널로 받으려면 /exit 후 `claude --resume <이 세션 id> --channels plugin:coworker@ai-coworker-without-me`」를 사람에게 세션마다 한 번 전하게 한다. 허용 여부는 세션이 뜰 때 따로 알아 둔다(Windows 레지스트리 읽기가 도구 응답을 막지 않게). 듣기 명령 방식은 그대로다.
 - 시험: `test/shellwrap.test.ts`(표시 줄 사이 넣기·바꾸기·지우기, CRLF, 실제 bash·zsh 와 Windows PowerShell 에서 가짜 claude 로 붙는 인자), `test/channelsetup.test.ts`(허용된 PC 에서만 넣기, 한 번만, `--off` 뒤 훅은 넣지 않음), `test/mcp.test.ts`(허용된 PC 의 채널 없는 세션에 `--resume` 안내 한 번, 아닌 PC 는 개발용 옵션 안내).
+
+## 2026-12-18: 앱판 자동 업데이트 서명 검증
+
+사람이 정함(원문): 「4가지 다해」. rematch1·battle2 합의가 가장 큰 보안 구멍으로 꼽은 것: coworker 앱(`coworker.js serve`)이 6시간마다 GitHub 릴리스의 coworker.js 를 받아, 앞 500자의 안내 줄만 보고 그 파일을 한 번 실행해(`bun <파일> version`) 판을 물은 뒤 자기 자신과 바꿨다. 서명·해시 검증이 없고 검증 전에 받은 코드를 실행했다.
+
+설계는 Claude×Gemini 논쟁으로 정했다(claude-r1~r4, gemini-r0~r3, consensus.md).
+
+- **방식:** Ed25519(node:crypto, 의존성 없음). 릴리스에 `coworker.js.sig`를 함께 올린다. 서명하는 것은 `coworker-release-v1` · 파일 이름 · 판 번호 · 크기 · sha256 줄이라, 옛 판이나 다른 판의 서명은 맞지 않는다.
+- **앱 순서:** .sig 를 먼저(4KB 상한) 받아 그 판의 서명이고 앱에 박힌 공개키로 맞는지 본다 → 맞을 때만 coworker.js 를 서명된 크기까지 받는다 → 받은 바이트로 서명을 다시 확인한다 → 그 뒤에야 파일로 써서 그 판으로 한 번 띄워 판을 묻고 바꾼다. 확인 전에는 받은 코드를 실행하지 않는다(`src/update.ts`, `src/release-sig.ts`).
+- **거절:** 지금 판을 그대로 두고 `~/.coworker/update.log`에 남긴다. 붙은 세션의 AI가 판과 까닭별로 한 번 알린다. 손으로 다시 설치하라고 하지 않는다(위조 파일일 수 있다). 닿지 않음은 거절이 아니라 조용히 다시 본다. 서명은 맞는데 파일을 못 바꾼 것(디스크·권한·Windows 잠금)은 따로 기록만 한다.
+- **키:** active(GitHub Actions 비밀 `COWORKER_RELEASE_SIGNING_KEY`, 서명 단계에만) + recovery(GitHub에 올리지 않음). 앱은 둘 다 믿는다. 비밀키 백업은 저장소 밖 `~/.config/coworker-release/`(0700, 파일 0600). 교체는 recovery 를 active 로 올리고 [recovery, 새 recovery] 판을 recovery 로 서명한다.
+- **CI:** 릴리스는 서명 → 박힌 키로 확인 → draft 로 올림 → 올라간 파일 확인 → 공개 → 앱이 받는 공개 주소에서 다시 확인 → 그 뒤에야 release 브랜치를 옮긴다. PR CI 는 시험 키로 같은 스크립트를 돌리고, 시험이 거절 경우를 모두 본다.
+
+Gemini 가 짚은 것(받아들인 것):
+- 0.23.1 에서 묶은 파일 머리의 `// AI Co-worker Without Me: built from src/` 줄이 빠져, 0.23.0 이하 앱이 0.23.1 로 올라오지 못하고 있었다. 줄을 되살리고 실제 번들로 시험한다. 그 앱들은 첫 서명판(0.24.0)을 한 번은 서명 없이 받는다.
+- 키 교체를 "바꾸기 전 키로 서명"하면 그 판의 CI 확인이 막힌다 → recovery 먼저 올리는 절차.
+- 받는 크기 상한(매니페스트 64KB, .sig 4KB, 본문은 서명된 크기), 판 번호 꼴(major.minor.fix, 앞자리 0 없음).
+- app.log 를 직접 쓰고 돌리면 Mac launchd 가 연 파일과 부딪힌다는 것은 Claude 가 짚었고, 대신 update.log(기존 LinkLog) 로 기록을 쌓는다(마지막 한 건만 덮어쓰면 거절 흔적이 사라진다는 Gemini 지적).
+- draft 로 올려 확인한 뒤 공개(처음 설치가 쓰는 releases/latest 가 확인 전 파일을 주지 않게). 재실행은 올라간 파일이 확인을 통과하면 다시 올리지 않는다(--clobber 는 먼저 지운다, Claude 지적).
+- 비밀키는 서명 단계에만, Windows 이름 바꾸기 재시도, 임시 파일 0600·wx·pid, 설치 실패와 네트워크 실패 구분, `--key` 빈 값 거절.
+
+범위 밖: 플러그인 업데이트(claude/codex/agy 명령, release 브랜치), Cursor·OpenCode 가 직접 띄우는 coworker.js(스스로 올리지 않음), 첫 curl 설치.
+
+시험: `test/release-sig.test.ts`, `test/update.test.ts`, `.github/workflows/ci.yml` 의 시험 키 서명·확인 단계.
