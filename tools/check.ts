@@ -87,6 +87,8 @@ async function sizes(browser: Browser) {
         return {
           // 두 창이 남색 판 안에 있는지(판의 둥근 모서리에서 잘린다). 가장자리에서 가장 가까운 거리(px)
           edge: Math.round(Math.min(me.left - field.left, field.right - peer.right, me.top - field.top, peer.top - field.top, field.bottom - me.bottom, field.bottom - peer.bottom)),
+          // 실패했을 때 어느 가장자리인지 보려고 남긴다
+          edges: { meLeft: me.left - field.left, peerRight: field.right - peer.right, meTop: me.top - field.top, peerTop: peer.top - field.top, meBottom: field.bottom - me.bottom, peerBottom: field.bottom - peer.bottom, field: [field.top, field.height], scrollY, stageH: getComputedStyle(document.getElementById('how')!).getPropertyValue('--stage-h'), fonts: document.fonts.status },
           // 창 안의 글자가 화면에서 몇 px로 보이는지(창의 글자 크기 × 창이 줄어든 비율)
           textPx: Math.round(((parseFloat(getComputedStyle(meEl.querySelector('.face')!).fontSize) * me.width) / meEl.offsetWidth) * 10) / 10,
           toolsOver: hit(me) || hit(peer),
@@ -105,7 +107,7 @@ async function sizes(browser: Browser) {
       check(`${tag} 붙는 방식`, top.mode === (h >= 540 ? 'pin' : 'flow'), String(top.mode))
       if (LAYOUT[key]) check(`${tag} 무대 배치`, top.layout === LAYOUT[key], String(top.layout))
       if (top.layout !== 'compact') check(`${tag} 두 판이 좌우로 나란함`, top.sideBySide)
-      check(`${tag} 두 창이 남색 판 안에 있음(가장자리에서 4px 넘게)`, top.edge >= 4, `${top.edge}px`)
+      check(`${tag} 두 창이 남색 판 안에 있음(가장자리에서 4px 넘게)`, top.edge >= 4, `${top.edge}px ${JSON.stringify(top.edges, (_, v) => (typeof v === 'number' ? Math.round(v) : v))}`)
       check(`${tag} 무대 윗줄의 단추가 창을 가리지 않음`, !top.toolsOver)
       // 창 안의 글자: 12px 이상. 높이가 560 아래인 화면(눕힌 휴대폰, iPhone SE)에서는 무대가 낮아서 10px 이상으로 본다.
       check(`${tag} 창 안의 글자가 읽힘(${h < 560 ? 10 : 12}px 이상)`, top.textPx >= (h < 560 ? 10 : 12), `${top.textPx}px`)
