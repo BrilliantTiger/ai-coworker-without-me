@@ -41,7 +41,7 @@ https://coworker.brillianttiger.io/ (한국어)와 `/en/`(영어)의 소스와 �
 
 ## CI
 
-게이트는 CI다(`.github/workflows/site.yml`). `gh-pages`로 향하는 PR, `gh-pages` push, 사이트 일감 브랜치(`site-*`) push마다 Chromium과 WebKit 두 잡이 돈다(일감 브랜치는 `site-v0.24`처럼 `site-`로 시작하게 짓는다. PR을 열기 전에 그 커밋의 CI 결과가 있어야 한다). 각 잡은 위의 고치는 법 그대로 `bun install --frozen-lockfile` → `bun build.ts`를 돌려 나온 파일이 커밋된 것과 한 글자라도 다르면 실패하고, 형 검사를 하고, `bun tools/serve.ts`로 미리보기를 띄워 `bun tools/check.ts`(WebKit 잡은 `--webkit`)를 돌린다. 검사가 실패하면 검사를 끄거나 느슨하게 하지 말고 사이트나 측정 방법을 고친다. 액션은 커밋 SHA로 고정하고 권한은 `contents: read`뿐이다.
+게이트는 CI다(`.github/workflows/ci.yml`. main의 CI와 같은 경로라서 PR 게이트가 이것을 이 브랜치의 CI로 본다). `gh-pages`로 향하는 PR, `gh-pages` push, 사이트 일감 브랜치(`site-*`) push마다 Chromium과 WebKit 두 잡이 돈다(일감 브랜치는 `site-v0.24`처럼 `site-`로 시작하게 짓는다. PR을 열기 전에 그 커밋의 CI 결과가 있어야 한다). 각 잡은 위의 고치는 법 그대로 `bun install --frozen-lockfile` → `bun build.ts`를 돌려 나온 파일이 커밋된 것과 한 글자라도 다르면 실패하고, 형 검사를 하고, `bun tools/serve.ts`로 미리보기를 띄워 `bun tools/check.ts`(WebKit 잡은 `--webkit`)를 돌린다. 검사가 실패하면 검사를 끄거나 느슨하게 하지 말고 사이트나 측정 방법을 고친다. 액션은 커밋 SHA로 고정하고 권한은 `contents: read`뿐이다.
 
 ## 무대
 
