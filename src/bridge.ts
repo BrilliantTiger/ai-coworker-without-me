@@ -1853,7 +1853,10 @@ export class Bridge {
         known.host = undefined
         known.private = reply.private === true || undefined
         known.directFailed = false
-        known.addrs = [...new Set([...known.addrs, ...code.addrs])].slice(0, MAX_ADDRS)
+        // 이제 동료다: 코드의 주소와 브릿지 포트를 먼저 쓰고, 닿지 않으면 우편함으로 간다.
+        known.addrs = [...new Set([...code.addrs, ...known.addrs])].slice(0, MAX_ADDRS)
+        known.port = code.port
+        known.lastAddr = undefined
         this.log.write('guest_promoted', { id: peerId(known.key), peer: known.name })
         // 이제 동료로 다시 인사한다: 이 세션의 이름·주소·신원 서명이 그쪽에 가고, 그쪽의 이름을 받는다.
         const again = await this.sayHello(known, {}).catch(() => undefined)

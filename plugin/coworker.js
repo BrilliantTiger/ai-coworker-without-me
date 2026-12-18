@@ -18268,7 +18268,9 @@ class Bridge {
         known.host = undefined;
         known.private = reply.private === true || undefined;
         known.directFailed = false;
-        known.addrs = [...new Set([...known.addrs, ...code.addrs])].slice(0, MAX_ADDRS);
+        known.addrs = [...new Set([...code.addrs, ...known.addrs])].slice(0, MAX_ADDRS);
+        known.port = code.port;
+        known.lastAddr = undefined;
         this.log.write("guest_promoted", { id: peerId(known.key), peer: known.name });
         const again = await this.sayHello(known, {}).catch(() => {
           return;
@@ -18454,7 +18456,7 @@ class Bridge {
     const result = await this.askPeers(peers, input.question, input.context, input.answers ?? "all", input.noAnswer === true, input.category, undefined, false, { byHuman: true, needsHuman: input.needsHuman === true, alsoAsked: self2 });
     const sent = "sent" in result ? result.sent : [result];
     const byName = (name) => peers.find((p) => p.name === name);
-    const to = sent.flatMap((r) => r.thread ? [{ name: r.to, id: peerId(this.threads.get(r.thread).peer), thread: r.thread, delivery: String(r.delivery) }] : []);
+    const to = sent.flatMap((r) => r.thread ? [{ name: r.to, id: peerId(this.threads.get(r.thread).peer), thread: r.thread, delivery: String(r.delivery), ...this.threads.get(r.thread).guest ? { guest: true } : {} }] : []);
     const failed = sent.flatMap((r) => r.thread ? [] : [{ name: r.to, id: byName(r.to) ? peerId(byName(r.to).key) : "", error: "error" in r ? String(r.error) : "not sent" }]);
     if (to.length === 0)
       throw new Error(failed.map((f) => `${f.name}: ${f.error}`).join("; ") || "nothing was sent");
@@ -18568,7 +18570,7 @@ class Bridge {
     const why = (e) => e instanceof Error ? e.message : String(e);
     for (const t of threads) {
       try {
-        to.push(await this.sayIn(t, input.kind, input.text, opts));
+        to.push({ ...await this.sayIn(t, input.kind, input.text, opts), ...t.guest ? { guest: true } : {} });
       } catch (e) {
         failed.push({ name: t.peerName, id: peerId(t.peer), thread: t.id, error: why(e) });
       }
@@ -19624,6 +19626,8 @@ ${f.evidence}`).join(`
         return { type: "refused", reason: "that code was already used, has expired, or is not an ordinary code of this session. Ask for a new one" };
       if (this.takeToken(hello.token, peer.key)) {
         promoted = true;
+        if (typeof hello.name === "string" && hello.name)
+          peer.name = hello.name.slice(0, MAX_NAME);
         this.renameNext.add(peer.key);
         peer.guest = undefined;
         peer.directFailed = false;
@@ -19642,7 +19646,7 @@ ${f.evidence}`).join(`
       }
     } else if (!promoted && this.renameNext.has(peer.key) && !peer.guest && typeof hello.name === "string" && hello.name) {
       this.renameNext.delete(peer.key);
-      peer.name = cleanGuestName(hello.name).slice(0, MAX_NAME);
+      peer.name = hello.name.slice(0, MAX_NAME);
     }
     if (peer.outside || isGuestIn(peer))
       this.logEvery(`h:${peer.key}`, "hello_in", { id: peerId(peer.key), peer: peer.name, back: hello.back || undefined, from: "relay" });
@@ -19692,7 +19696,7 @@ ${f.evidence}`).join(`
       can: this.canFor(peer),
       away: this.awaySince,
       ...this.ackExtra(peer.key),
-      ...promoted ? { promoted: true, ...peer.private && !peer.joining ? { private: true } : {} } : {}
+      ...promoted ? { promoted: true, ...peer.private ? { private: true } : {} } : {}
     };
   }
   noteAway(peer, away) {
@@ -19704,7 +19708,7 @@ ${f.evidence}`).join(`
     if (since && !was) {
       this.log.write("peer_session_closed", { id: peerId(peer.key), peer: peer.name, since, what: "their AI session is closed; their PC keeps what arrives until it starts again" });
       const handoffs = [...this.threads.values()].filter((t) => t.peer === peer.key && t.startedBy === "peer" && t.messages[0]?.handoff && t.status !== "closed" && t.status !== "agreed").map((t) => t.id);
-      this.emit({ type: "peer_session_closed", peer: peer.name, since, ...handoffs.length ? { handoffs } : {}, at: now() });
+      this.emit({ type: "peer_session_closed", peer: peer.name, since, ...handoffs.length ? { handoffs } : {}, ...guestMark(peer), at: now() });
       return;
     }
     if (!since)
@@ -34446,6 +34450,8 @@ function syncPick(holder, picked, choices, onChange) {
         input.addEventListener('change', () => {
           if (input.checked) {
             for (const y of choices) if (y.key !== x.key && (!!y.all || !!x.all)) picked.delete(y.key)
+            // \uAC8C\uC2A4\uD2B8\uB294 \uD63C\uC790\uB9CC \uACE0\uB978\uB2E4(\uB098\uC758 AI \uB294 \uD568\uAED8 \uB458 \uC218 \uC788\uB2E4). \uB2E4\uB978 \uC138\uC158\uACFC \uD568\uAED8 \uBB3B\uC9C0 \uC54A\uB294\uB2E4.
+            for (const y of choices) if (y.key !== x.key && y.key !== ':self' && x.key !== ':self' && (!!y.guest || !!x.guest)) picked.delete(y.key)
             picked.add(x.key)
           } else picked.delete(x.key)
           onChange()
@@ -34651,7 +34657,7 @@ function syncNew() {
   const choices = [
     { key: ':self', name: '\uB098\uC758 AI', sub: '\uC774 PC \uC548\uC5D0\uC11C\uB9CC', disabled: false },
     { key: ':all', name: '\uBAA8\uB450', sub: groupLinks.length ? '\uB098\uC758 AI + ' + groupLinks.length + '\uBA85' : '\uADF8\uB8F9 \uC138\uC158 \uC5C6\uC74C', disabled: groupLinks.length === 0, all: true },
-  ].concat(links.map(l => ({ key: l.key, name: shortName(l.name), full: l.name, sub: LINK_STATE[l.state] || l.state, disabled: false })))
+  ].concat(links.map(l => ({ key: l.key, name: shortName(l.name), full: l.name, sub: (l.guest ? '\uAC8C\uC2A4\uD2B8 \xB7 ' : '') + (LINK_STATE[l.state] || l.state), disabled: false, guest: !!l.guest })))
   // \uC138\uC158\uC744 \uACE8\uB77C \uBCF4\uB294 \uC911\uC774\uBA74 \uADF8 \uC138\uC158\uC744 \uBC1B\uB294 \uCABD\uC73C\uB85C \uBBF8\uB9AC \uACE0\uB978\uB2E4.
   if (filter !== c.lastFilter) {
     c.lastFilter = filter
@@ -36699,6 +36705,11 @@ ${say.about(t.peerName, t.subject)}` : ""}`;
   server.server.oninitialized = () => {
     if (bridge)
       reopenWindows(bridge);
+    if (bridge)
+      resolveFolder().then(() => {
+        if (folderDir && bridge)
+          bridge.projectDir ??= folderDir;
+      });
     startAutoUpdate();
   };
   let restored = Promise.resolve();
