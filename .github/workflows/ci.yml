@@ -38,11 +38,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Fetch the v0.17.0 tag
+      - name: Fetch the v0.17.0 and v0.23.1 tags
         # The checkout holds one commit and no tags. test/one-key.test.ts starts the released bundle of v0.17.0
         # (git show v0.17.0:plugin/coworker.js), the last version that made outside codes, to check that its
-        # outside codes and the links made with them still work.
-        run: git fetch --no-tags --depth=1 origin +refs/tags/v0.17.0:refs/tags/v0.17.0
+        # outside codes and the links made with them still work. test/guest.test.ts starts v0.23.1, the last
+        # version that knows nothing of guest keys, to check that a guest key holds against it.
+        run: git fetch --no-tags --depth=1 origin +refs/tags/v0.17.0:refs/tags/v0.17.0 +refs/tags/v0.23.1:refs/tags/v0.23.1
       - name: Install bun
         # oven-sh/setup-bun v2.2.0
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
