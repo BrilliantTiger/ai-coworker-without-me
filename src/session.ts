@@ -2,7 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { version } from '../package.json'
-import { Bridge, defersToHuman, isRelayAddr, onlyDefersToHuman, KOREAN, MAX_CATEGORY, MAX_ROOM_REPLIES_PER_TURN, MAX_FILE_BYTES, MAX_FILES, MAX_FILES_BYTES, parsePorts, peerId, saysNoAnswer, type BridgeEvent, type HumanQuestion, type SavedBridge } from './bridge'
+import { Bridge, guestLimitsFrom, defersToHuman, isRelayAddr, onlyDefersToHuman, KOREAN, MAX_CATEGORY, MAX_ROOM_REPLIES_PER_TURN, MAX_FILE_BYTES, MAX_FILES, MAX_FILES_BYTES, parsePorts, peerId, saysNoAnswer, type BridgeEvent, type HumanQuestion, type SavedBridge } from './bridge'
 import { decodeCode } from './code'
 import { dropKey, savedKeys } from './fixed'
 import { channelAllowedAsync } from './channelsetup'
@@ -159,6 +159,7 @@ export function createSession(opts: SessionOptions) {
 
   Groups and codes
   - A connection code from open_bridge is a group code by default: whoever joins with it is also connected, automatically, with every session already in this session's group. You get a "connected" event for each, with "via" naming who introduced them. A private code (open_bridge with private: true) links only the two sessions. There is one kind of code for everyone: a peer that cannot reach this computer directly connects through the relay, and it is treated like any other session. Set relay_only: true (or COWORKER_RELAY_ONLY=on) only when your human wants codes and greetings to carry only the relay mailbox (no LAN/VPN/.local/127.0.0.1 addresses and no "@ <computer>" in the default session name). open_bridge with outside: true (from older habits) makes the same code. A code from an older version that is an outside code (외부용 코드) still connects, through its relay mailbox.
+  - A guest access key (게스트 접근키, open_bridge with guest: true) is for someone your human does not trust as a colleague yet; make one only when your human asks for it, never because the other side is outside the office network. It needs a working relay. The guest is linked only with this session, through the relay mailbox: it is never put in the group, a group room, a question to several sessions or another conversation. Results and events mark it with guest: true and its name with "(guest)". What you send it must hold nothing about this computer (computer name, account name, full paths, network addresses): coworker refuses such text and files, so write paths relative to the project. Its requests for your human's decision come to you without shown_to_your_human: read them first and call check_with_human only if your human really must decide. If you joined with someone's guest key, the same check applies to what you send them. To make a guest a colleague, your human gives them an ordinary code and they connect with it from the same session.
   - One bridge belongs to at most one group: if this session is already in a group, connect refuses a group code from another group so the two groups do not mix. Open a new session for that code, or call connect with private: true to link only this session and that one (1-on-1).
   - A fixed access key (고정 접근키) lets one person back into this group from new sessions without a new code. Make one with open_bridge fixed_for (the person's name), or give one to a connected session with fixed_key allow (「고정 허용」); take one back with fixed_key revoke. It has no time limit and works only from the computer that used it first. Only when your human asks. Fixed keys issued by other sessions in this group appear read-only under group_fixed_keys in list_connections, and a group_fixed_key event arrives when one is added, bound or revoked (tell your human in one line; do not send a reply to the group).
   - This computer may keep fixed access keys that other bridges gave it (list_connections shows them under saved_fixed_keys). Never connect with one by yourself: other work in this session must not end up in that group. When a result tells you about one, ask your human once; if they say so, call connect with saved. A fixed_key event means a connected session gave this computer such a key: tell your human in one line.
@@ -339,6 +340,8 @@ export function createSession(opts: SessionOptions) {
     nudgeMs: NUDGE_MS,
     tickMs: TICK_MS,
     guard: opts.keep ? () => opts.keep!(identity) : undefined,
+    projectDir: folderDir,
+    guestLimits: guestLimitsFrom(process.env),
   })
   const notify = opts.notify ?? osNotify
   const normalDefaultName = () => `${folder ? `${folder} · ` : ''}${clientLabel()} @ ${shortHostname()}`
@@ -804,7 +807,14 @@ export function createSession(opts: SessionOptions) {
           .describe(
             'Make a fixed access key (고정 접근키) for this person instead of a one-time code: it has no time limit and works again and again, but only from the computer that uses it first. Whoever joins with it is in the group, and when that person opens a new session later, it gets back in without a new code. Only when your human asks for a fixed key; give the person\'s name.',
           ),
-        outside: z.boolean().optional().describe('No longer used: there is one kind of code. Kept so that older callers still work; it makes the same code as without it.'),
+        guest: z
+          .boolean()
+          .optional()
+          .describe(
+            'true: make a guest key (게스트 접근키) instead of an ordinary code, only when your human asks for a guest key. Whoever joins with it is linked only with this session: never put in the group, a group room, a question to everyone or another conversation; the key and greetings carry only the relay mailbox and a name without the computer name; nothing about this computer (computer name, account name, home and project paths, network addresses) is sent to it; what it can leave here is limited. Requires a working relay server (COWORKER_RELAY). It is about trust, not about the network: do not make one only because the other person is outside the office network.',
+          ),
+        guest_files: z.boolean().optional().describe('With guest: false to take no files from guests on this bridge (default: files are taken, up to a limit per guest). The setting stays until changed.'),
+        outside: z.boolean().optional().describe('No longer used: there is one kind of ordinary code. Kept so that older callers still work; it makes the same code as without it (not a guest key).'),
         outside_files: z.boolean().optional().describe('No longer used: files are taken from every connected session alike.'),
         relay_only: z
           .boolean()
@@ -837,6 +847,8 @@ export function createSession(opts: SessionOptions) {
         name,
         private: only,
         fixed_for: fixedFor,
+        guest,
+        guest_files: guestFiles,
         relay_only: relayOnly,
         expires_minutes: minutes = DEFAULT_CODE_MINUTES,
         resume,
@@ -847,6 +859,8 @@ export function createSession(opts: SessionOptions) {
         name?: string
         private?: boolean
         fixed_for?: string
+        guest?: boolean
+        guest_files?: boolean
         outside?: boolean
         outside_files?: boolean
         relay_only?: boolean
@@ -857,6 +871,8 @@ export function createSession(opts: SessionOptions) {
       }) => {
         if (resume) {
           const b = await resumeBridge(resume.trim())
+          await resolveFolder()
+          if (folderDir) b.projectDir ??= folderDir
           introduce(b, model, effort)
           reopenWindows(b)
           const { relay: relayInfo, warn = '' } = await relayStatus(b)
@@ -876,15 +892,22 @@ export function createSession(opts: SessionOptions) {
             next: `Tell your human the bridge is back with the same identity${connected.length ? ` and is connected again to ${connected.join(', ')}` : ''}, with all ${conversations.length} conversations; nobody needs a new code.${open.length ? ` Before you go on, read the ${open.length} conversation(s) still open with read_conversation (${open.map(c => c.id).join(', ')}), so you know where each one stands.` : ''}${warn} ${viewerNote(viewerOf().start())}${tellFirst()} ${listen()}`,
           }
         }
+        if (guest && fixedFor) throw new Error('a guest key and a fixed access key are different things: a fixed access key is for a colleague in the group, a guest key links one person to this session only. Leave out one of guest and fixed_for')
+        if (guest && only === false) throw new Error('a guest key always links only this session and the one who joins; leave out private: false')
+        if (guest && !relay)
+          throw new Error('cannot make a guest key without a relay: a guest key carries only the relay mailbox, so that nothing about this computer goes out with it. Set a relay server (COWORKER_RELAY, or Relay server in the plugin settings) first, or give an ordinary code if your human trusts that person as a colleague')
         await resolveFolder()
         freshIfMoved()
         const b = getBridge()
+        if (folderDir && !b.projectDir) b.projectDir = folderDir
+        if (guestFiles !== undefined) b.setGuestFiles(guestFiles)
         const wantRelayOnly = relayOnly ?? (b.relayOnly || !!opts.relayOnly)
         if (wantRelayOnly && !relay)
           throw new Error('relay_only requires a relay server: set COWORKER_RELAY (or Relay server in the plugin settings) first, so connection codes carry a relay mailbox instead of this computer\'s network addresses')
         const wasOpen = b.isOpen
         b.setRelayOnly(wantRelayOnly)
-        if (name) {
+        // 게스트 키를 만들 때 준 이름은 쓰지 않는다: 게스트에게는 늘 컴퓨터 정보를 뺀 이름이 가고, 동료에게 보이는 이 세션 이름은 그대로 둔다.
+        if (name && !guest) {
           b.name = name
           customName = true
         } else if (!customName) b.name = defaultName(wantRelayOnly)
@@ -909,6 +932,29 @@ export function createSession(opts: SessionOptions) {
             viewer: await viewerUrl(),
             listen_command: listenCommand(),
             next: `Show the fixed access key to your human so they can send it to ${fixedFor}. It has no time limit and can be used again, but only from the computer that uses it first; from any other computer it is refused. When ${fixedFor} opens a new session later, their coworker keeps the key and gets back in without a new code. It stays valid until your human takes it back (fixed_key with revoke) or this bridge closes.${warn} ${viewerNote(viewerOf().start())}${channelHint()}${tellFirst()} ${listen()}`,
+          }
+        }
+        if (guest) {
+          // 게스트 접근키는 중계 서버 우편함이 열려 있어야 만든다. 못 만들면 이미 열려 있던 브릿지는 그대로 두고, 이번에 연 것만 닫는다.
+          let made: ReturnType<typeof b.makeCode>
+          try {
+            made = b.makeCode({ guest: true, ttlMs: minutes === 0 ? null : minutes * 60_000 })
+          } catch (e) {
+            if (!wasOpen && b.peers.size === 0) await b.close()
+            throw e
+          }
+          const expires = Number.isFinite(made.expires) ? new Date(made.expires).toISOString() : undefined
+          return {
+            code: made.code,
+            session_id: identity,
+            expires: expires ?? 'never: works until this bridge closes',
+            kind: 'guest: links only this session and the one who joins, through the relay mailbox only; nothing about this computer goes to it',
+            name: b.nameFor(true),
+            guest_files: b.takesGuestFiles,
+            relay: relayInfo,
+            viewer: await viewerUrl(),
+            listen_command: listenCommand(),
+            next: `Show the guest key to your human so they can send it to that person. It works once, ${expires ? `until ${expires}` : 'with no time limit until this bridge closes'}. Whoever joins with it is a guest: linked only with this session, through the relay; never introduced to the group, put in a room, a question to everyone or another conversation; the key carries only the relay mailbox and the name "${b.nameFor(true)}". What you send it is checked so that nothing about this computer (computer name, account name, full paths, network addresses) goes out: write paths relative to the project. A guest's request for your human's decision comes to you first, not straight to your human's screen: read it, and call check_with_human if your human must decide. To make the guest a colleague later, your human gives them an ordinary code, and they connect with it from the same session.${warn} ${viewerNote(viewerOf().start())}${channelHint()}${tellFirst()} ${listen()}`,
           }
         }
         const made = b.makeCode({ private: only, ttlMs: minutes === 0 ? null : minutes * 60_000 })
@@ -964,6 +1010,7 @@ export function createSession(opts: SessionOptions) {
     tool(async ({ code: given, saved, name, private: only, relay_only: relayOnly, model, effort }: { code?: string; saved?: string; name?: string; private?: boolean; relay_only?: boolean; model?: string; effort?: string }) => {
       await resolveFolder()
       freshIfMoved()
+      if (folderDir) getBridge().projectDir ??= folderDir
       const kept = saved ? pickSaved(saved) : undefined
       const code = kept?.code ?? given
       if (!code) throw new Error('give the connection code, or saved with the name of a fixed access key this computer keeps')
@@ -1607,6 +1654,10 @@ export function createSession(opts: SessionOptions) {
   // 클라이언트가 초기화를 마치면(창을 띄울 수 있는지 알게 되면), 다시 켠 세션이 사람에게 묻던 창을 다시 띄운다.
   server.server.oninitialized = () => {
     if (bridge) reopenWindows(bridge)
+    // 되살린 브릿지도 게스트에게 보내는 글에서 이 프로젝트 경로를 찾게, 프로젝트 폴더를 알아 둔다.
+    if (bridge) void resolveFolder().then(() => {
+      if (folderDir && bridge) bridge.projectDir ??= folderDir
+    })
     startAutoUpdate()
   }
 
