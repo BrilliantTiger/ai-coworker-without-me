@@ -1654,6 +1654,10 @@ export function createSession(opts: SessionOptions) {
   // 클라이언트가 초기화를 마치면(창을 띄울 수 있는지 알게 되면), 다시 켠 세션이 사람에게 묻던 창을 다시 띄운다.
   server.server.oninitialized = () => {
     if (bridge) reopenWindows(bridge)
+    // 되살린 브릿지도 게스트에게 보내는 글에서 이 프로젝트 경로를 찾게, 프로젝트 폴더를 알아 둔다.
+    if (bridge) void resolveFolder().then(() => {
+      if (folderDir && bridge) bridge.projectDir ??= folderDir
+    })
     startAutoUpdate()
   }
 

@@ -488,7 +488,7 @@ export type BridgeEvent =
     }
   // 상대의 AI 세션이 닫혀 있다(연결은 그대로다). 그 PC의 지킴이가 글을 받아 두고, 세션이 다시 열리면 그쪽 AI가 읽는다.
   // handoffs: 그 세션이 이쪽에 넘긴 인계 대화들. 되물어도 그 세션이 다시 열릴 때까지 답이 없다.
-  | { type: 'peer_session_closed'; peer: string; since: string; handoffs?: string[]; at: string }
+  | { type: 'peer_session_closed'; peer: string; since: string; handoffs?: string[]; guest?: boolean; at: string }
   | { type: 'undelivered'; to: string; thread?: string; reason: string; at: string }
   // 이 브릿지를 같은 PC의 다른 세션이 이어받았다. 이 세션은 더 듣지 않는다.
   | { type: 'moved'; at: string }
@@ -514,7 +514,8 @@ export type BridgeEvent =
       room?: string
       thread?: string
       status?: ThreadStatus
-      to: { name: string; id: string; thread: string; delivery: string }[]
+      // guest: 이쪽이 낸 게스트 접근키로 들어온 세션이다. 동료와 이름이 같아도 동료가 아니다.
+      to: { name: string; id: string; thread: string; delivery: string; guest?: boolean }[]
       failed?: { name: string; id: string; error: string }[]
       at: string
     }
@@ -527,7 +528,7 @@ export type BridgeEvent =
       text: string
       no_answer_needed?: boolean
       needs_human_decision?: boolean
-      to: { name: string; id: string; thread: string; delivery: string }[]
+      to: { name: string; id: string; thread: string; delivery: string; guest?: boolean }[]
       also_asked_you?: boolean
       room?: string
       status?: ThreadStatus
@@ -2060,7 +2061,7 @@ export class Bridge {
     const result = await this.askPeers(peers, input.question, input.context, input.answers ?? 'all', input.noAnswer === true, input.category, undefined, false, { byHuman: true, needsHuman: input.needsHuman === true, alsoAsked: self })
     const sent = 'sent' in result ? result.sent : [result]
     const byName = (name: string) => peers.find(p => p.name === name)
-    const to = sent.flatMap(r => (r.thread ? [{ name: r.to, id: peerId(this.threads.get(r.thread)!.peer), thread: r.thread, delivery: String(r.delivery) }] : []))
+    const to = sent.flatMap(r => (r.thread ? [{ name: r.to, id: peerId(this.threads.get(r.thread)!.peer), thread: r.thread, delivery: String(r.delivery), ...(this.threads.get(r.thread)!.guest ? { guest: true } : {}) }] : []))
     const failed = sent.flatMap(r => (r.thread ? [] : [{ name: r.to, id: byName(r.to) ? peerId(byName(r.to)!.key) : '', error: 'error' in r ? String(r.error) : 'not sent' }]))
     if (to.length === 0) throw new Error(failed.map(f => `${f.name}: ${f.error}`).join('; ') || 'nothing was sent')
     const ask = 'ask' in result ? result.ask : undefined
@@ -2174,13 +2175,13 @@ export class Bridge {
         ? `이 질문부터 ${names} 세션도 이 대화에 함께합니다(${invite!.share === 'history' ? '지난 대화를 함께 보냄' : '이 질문부터 함께함'}).`
         : `From this question on, ${names} ${guests.length > 1 ? 'join' : 'joins'} this conversation (${invite!.share === 'history' ? 'the earlier conversation was shared with them' : 'from this question on'}).`
     const opts = { noAnswer: input.noAnswer === true, needsHuman: input.needsHuman === true, context: joined, groupMsgId: randomUUID(), alsoAsked: self }
-    const to: { name: string; id: string; thread: string; delivery: string }[] = []
+    const to: { name: string; id: string; thread: string; delivery: string; guest?: boolean }[] = []
     const invited: { name: string; id: string; thread: string; delivery: string; share: 'history' | 'from_now' }[] = []
     const failed: { name: string; id: string; thread: string; error: string }[] = []
     const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
     for (const t of threads) {
       try {
-        to.push(await this.sayIn(t, input.kind, input.text, opts))
+        to.push({ ...(await this.sayIn(t, input.kind, input.text, opts)), ...(t.guest ? { guest: true } : {}) })
       } catch (e) {
         failed.push({ name: t.peerName, id: peerId(t.peer), thread: t.id, error: why(e) })
       }
@@ -3311,6 +3312,8 @@ export class Bridge {
         return { type: 'refused', reason: 'that code was already used, has expired, or is not an ordinary code of this session. Ask for a new one' }
       if (this.takeToken(hello.token, peer.key)) {
         promoted = true
+        // 옛 판(0.18~0.23)은 이 인사에 동료용 이름을 싣는다. 새 판은 다음 인사에 싣는다(그때 다시 받는다).
+        if (typeof hello.name === 'string' && hello.name) peer.name = hello.name.slice(0, MAX_NAME)
         this.renameNext.add(peer.key)
         peer.guest = undefined
         peer.directFailed = false
@@ -3332,7 +3335,7 @@ export class Bridge {
     // 게스트에서 동료로 올라온 세션은 다음 인사에 실려 온 동료용 이름을 받는다.
     else if (!promoted && this.renameNext.has(peer.key) && !peer.guest && typeof hello.name === 'string' && hello.name) {
       this.renameNext.delete(peer.key)
-      peer.name = cleanGuestName(hello.name).slice(0, MAX_NAME)
+      peer.name = hello.name.slice(0, MAX_NAME)
     }
     // 외부용 코드로 이어진 상대와 게스트의 주소는 인사로 바꾸지 않는다. 들어온 세션에는 주소를 두지 않고, 코드를 만든 쪽은 코드의 우편함을 그대로 쓴다.
     if (peer.outside || isGuestIn(peer)) this.logEvery(`h:${peer.key}`, 'hello_in', { id: peerId(peer.key), peer: peer.name, back: hello.back || undefined, from: 'relay' })
@@ -3385,7 +3388,8 @@ export class Bridge {
       away: this.awaySince,
       ...this.ackExtra(peer.key),
       // 게스트를 동료로 올렸다. 개인용 코드였으면 private 을 함께 알린다(그룹 코드면 곧 group 이 간다).
-      ...(promoted ? { promoted: true, ...(peer.private && !peer.joining ? { private: true } : {}) } : {}),
+      // 개인용으로 둔 채 알린다(그룹 코드면 곧 group 이 가서, 그쪽은 개인용에서 그룹으로 넘어가는 보통 길을 밟는다).
+      ...(promoted ? { promoted: true, ...(peer.private ? { private: true } : {}) } : {}),
     }
   }
 
@@ -3400,7 +3404,7 @@ export class Bridge {
       this.log.write('peer_session_closed', { id: peerId(peer.key), peer: peer.name, since, what: 'their AI session is closed; their PC keeps what arrives until it starts again' })
       // 그 세션이 이쪽에 넘긴 인계가 아직 열려 있으면 함께 알린다. 받은 쪽은 되물어도 답이 늦는 줄 안다.
       const handoffs = [...this.threads.values()].filter(t => t.peer === peer.key && t.startedBy === 'peer' && t.messages[0]?.handoff && t.status !== 'closed' && t.status !== 'agreed').map(t => t.id)
-      this.emit({ type: 'peer_session_closed', peer: peer.name, since, ...(handoffs.length ? { handoffs } : {}), at: now() })
+      this.emit({ type: 'peer_session_closed', peer: peer.name, since, ...(handoffs.length ? { handoffs } : {}), ...guestMark(peer), at: now() })
       return
     }
     if (!since) this.log.write('peer_session_open', { id: peerId(peer.key), peer: peer.name })

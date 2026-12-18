@@ -221,8 +221,16 @@ test('a guest becomes a colleague when it connects again from the same session w
   const before = (await host.call('list_connections')).peers.find((p: any) => p.guest)
   const again = await host.call('open_bridge', {})
   await guest.call('connect', { code: again.code })
-  // 게스트는 이제 그룹의 동료다: 이쪽 그룹의 다른 세션과도 이어진다.
-  await waitEvent(guest.call, e => e.type === 'connected' && e.via)
+  // 게스트는 이제 그룹의 동료다: 그룹에 든 것을 알고(개인용에서 그룹으로 넘어가는 보통 길), 이쪽 그룹의 다른 세션과도 이어진다.
+  const seenTypes = new Set<string>()
+  for (let i = 0; i < 40 && !(seenTypes.has('grouped') && seenTypes.has('via')); i++) {
+    const { events } = await guest.call('wait_for_message', { timeout_sec: 1 })
+    for (const e of events) {
+      if (e.type === 'grouped') seenTypes.add('grouped')
+      if (e.type === 'connected' && e.via) seenTypes.add('via')
+    }
+  }
+  expect([...seenTypes].sort()).toEqual(['grouped', 'via'])
   const hostList = await host.call('list_connections')
   const promoted = hostList.peers.find((p: any) => p.id === before.id)
   expect(promoted).toBeTruthy()

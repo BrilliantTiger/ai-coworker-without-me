@@ -2518,6 +2518,8 @@ function syncPick(holder, picked, choices, onChange) {
         input.addEventListener('change', () => {
           if (input.checked) {
             for (const y of choices) if (y.key !== x.key && (!!y.all || !!x.all)) picked.delete(y.key)
+            // 게스트는 혼자만 고른다(나의 AI 는 함께 둘 수 있다). 다른 세션과 함께 묻지 않는다.
+            for (const y of choices) if (y.key !== x.key && y.key !== ':self' && x.key !== ':self' && (!!y.guest || !!x.guest)) picked.delete(y.key)
             picked.add(x.key)
           } else picked.delete(x.key)
           onChange()
@@ -2723,7 +2725,7 @@ function syncNew() {
   const choices = [
     { key: ':self', name: '나의 AI', sub: '이 PC 안에서만', disabled: false },
     { key: ':all', name: '모두', sub: groupLinks.length ? '나의 AI + ' + groupLinks.length + '명' : '그룹 세션 없음', disabled: groupLinks.length === 0, all: true },
-  ].concat(links.map(l => ({ key: l.key, name: shortName(l.name), full: l.name, sub: LINK_STATE[l.state] || l.state, disabled: false })))
+  ].concat(links.map(l => ({ key: l.key, name: shortName(l.name), full: l.name, sub: (l.guest ? '게스트 · ' : '') + (LINK_STATE[l.state] || l.state), disabled: false, guest: !!l.guest })))
   // 세션을 골라 보는 중이면 그 세션을 받는 쪽으로 미리 고른다.
   if (filter !== c.lastFilter) {
     c.lastFilter = filter
