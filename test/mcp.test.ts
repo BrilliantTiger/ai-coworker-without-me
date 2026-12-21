@@ -132,9 +132,9 @@ skippedOnWindows('a Claude Code session and a Codex session talk through the too
   const decide = await codex('send_question', { question: 'Release on Friday or Monday?' })
   const dq = (await claude('wait_for_message', { timeout_sec: 5 })).events[0]
   expect(dq).toMatchObject({ kind: 'question', thread: decide.thread })
-  const held = await claude('check_with_human', { thread: dq.thread, question: 'Release on Friday or Monday?', options: ['Friday', 'Monday'], recommend: 2 })
+  const held = await claude('check_with_human', { thread: dq.thread, question: 'Release on Friday or Monday?', summary: 'Release day: Friday or Monday', draft_answer: 'Release on Monday at 10:00 after the regression run.', options: ['Release on Friday at 16:00'] })
   expect(held).toMatchObject({ status: 'checking_with_your_human', window: false })
-  expect(held.next).toMatch(/numbered 1, 2, 3/)
+  expect(held.next).toMatch(/draft answer as option 1/)
   expect((await codex('wait_for_message', { timeout_sec: 5 })).events[0]).toMatchObject({ kind: 'note', status: 'peer_checking_with_their_human' })
   await claude('reply', { thread: dq.thread, text: 'My human decided: Monday.', decided_by_human: true })
   expect((await codex('wait_for_message', { timeout_sec: 5 })).events[0]).toMatchObject({ kind: 'answer', text: 'My human decided: Monday.', human: true })
@@ -683,7 +683,7 @@ function windowClient(answer: (params: ElicitRequest['params']) => Promise<Elici
 }
 
 async function questionFromCodex() {
-  const { client, shown } = windowClient(() => ({ action: 'accept', content: { choice: '2', other: '테스트가 끝나면 바로' } }))
+  const { client, shown } = windowClient(() => ({ action: 'accept', content: { choice: '2', answer: '테스트가 끝나면 바로' } }))
   const claude = await session('claude-code', {}, client)
   const codex = await session('codex-mcp-client')
   const opened = await claude('open_bridge', {})
@@ -696,7 +696,7 @@ async function questionFromCodex() {
 
 test('a decision opens a question window for the human, and their answer goes to the other side by itself', async () => {
   const { claude, codex, opened, asked, shown } = await questionFromCodex()
-  const held = await claude('check_with_human', { thread: asked.thread, question: '보안 담당이 배포 날짜를 묻습니다. 언제 할까요?', options: ['금요일', '월요일'], recommend: 2 })
+  const held = await claude('check_with_human', { thread: asked.thread, question: '보안 담당이 배포 날짜를 묻습니다. 언제 할까요?', summary: '배포 날짜를 정합니다', draft_answer: '월요일 오전 10시에 배포합니다.', options: ['금요일', '월요일'], recommend: 2 })
   expect(held).toMatchObject({ status: 'checking_with_your_human', window: 'open' })
 
   // 상대는 사람에게 묻는 중이라는 알림을 받고, 이어서 사람이 정한 답을 받는다.
@@ -709,15 +709,20 @@ test('a decision opens a question window for the human, and their answer goes to
 
   // 사람에게는 번호 붙은 보기와 직접 쓰는 칸이 뜨고, 추천한 것이 표시된다.
   expect(shown).toHaveLength(1)
-  expect(shown[0]!.message).toStartWith('보안 담당이 배포 날짜를 묻습니다. 언제 할까요?')
-  const props = (shown[0] as { requestedSchema: { properties: Record<string, { title?: string; oneOf?: { const: string; title: string }[] }> } }).requestedSchema.properties
+  // 창의 글은 요약과 원문 전체를 볼 곳(대화 보기 링크)뿐이다. Claude Code 는 세 줄 넘는 글을 접는다.
+  expect(shown[0]!.message).toStartWith('배포 날짜를 정합니다')
+  expect(shown[0]!.message).toContain(`대화 보기에서: ${opened.viewer}`)
+  expect(shown[0]!.message.split('\n')).toHaveLength(2)
+  const props = (shown[0] as { requestedSchema: { properties: Record<string, { title?: string; default?: string; oneOf?: { const: string; title: string }[] }> } }).requestedSchema.properties
   expect(props.choice!.oneOf).toEqual([
+    { const: 'answer', title: '아래 「보낼 답」 칸의 글을 보냄' },
     { const: '1', title: '1. 금요일' },
     { const: '2', title: '2. 월요일 (추천)' },
     // 지금 답하지 않으려면 고른다(2026-12-11). 상대에게 그 사실이 가고 재알림이 멈춘다.
     { const: 'later', title: '답 안 함(나중에)' },
   ])
-  expect(props.other!.title).toBe('직접 입력')
+  expect(props.answer!.title).toBe('보낼 답 (고쳐서 보내도 됩니다)')
+  expect(props.answer!.default).toBe('월요일 오전 10시에 배포합니다.')
 
   // 이쪽 AI는 사람이 답했고 보냈다는 알림을 받는다. 대화 보기 화면에도 사람이 정한 답으로 남는다.
   expect((await claude('wait_for_message', { timeout_sec: 5 })).events).toEqual([
@@ -737,11 +742,11 @@ test('a message asking for the human opens a question window by itself, and "no 
   const opened = await claude('open_bridge', {})
   await codex('connect', { code: opened.code })
   await claude('wait_for_message', { timeout_sec: 5 })
-  const asked = await codex('send_question', { question: '인수인계서를 사람이 직접 확인해 주세요.', needs_human_decision: true, category: '인수인계' })
+  const asked = await codex('send_question', { question: '인수인계서를 사람이 직접 확인해 주세요.', needs_human_decision: true, human_summary: '인수인계서 확인', draft_answer: '인수인계서 11개 항목을 받았고, 내일 오전까지 확인해 회신합니다.', category: '인수인계' })
   expect(asked.next).toContain("straight to the other side's human")
   await until(() => shown.length > 0, 4_000, 'the question window on this side')
   expect(shown).toHaveLength(1)
-  expect(shown[0]!.message).toContain('인수인계서를 사람이 직접 확인해 주세요.')
+  expect(shown[0]!.message).toStartWith('인수인계서 확인')
   // 상대에게는 사람에게 묻는 중이라는 알림과, 사람이 답하지 않기로 했다는 답이 간다. 알림이 답보다 먼저 닿는다(2026-12-13).
   type Got = { kind?: string; text?: string; human?: boolean; declined_by_their_human?: boolean }
   const got = await gather<Got>(codex, g => g.some(e => e.kind === 'answer'), 'the "no answer (later)" answer on the sender side')
@@ -781,7 +786,7 @@ test('the human decides in the conversation view while the question window is op
   await claude('wait_for_message', { timeout_sec: 5 })
   const asked = await codex('send_question', { question: '배포를 언제 할까요?' })
   await claude('wait_for_message', { timeout_sec: 5 })
-  expect((await claude('check_with_human', { thread: asked.thread, question: '보안 담당이 묻습니다. 언제 할까요?', options: ['금요일', '월요일'], recommend: 2 })).window).toBe('open')
+  expect((await claude('check_with_human', { thread: asked.thread, question: '보안 담당이 묻습니다. 언제 할까요?', summary: '배포 날짜', draft_answer: '월요일 오전 10시에 배포합니다.', options: ['금요일', '월요일'], recommend: 2 })).window).toBe('open')
   for (let i = 0; i < 40 && shown.length === 0; i++) await Bun.sleep(50)
   expect(shown).toHaveLength(1)
   const view = (await (await fetch(`${opened.viewer}/data`)).json()) as { asking: { thread: string }[] }
@@ -826,10 +831,10 @@ test('closing the question window without answering tells the AI to ask in text'
   await claude('wait_for_message', { timeout_sec: 5 })
   const asked = await codex('send_question', { question: 'Ship it?' })
   await claude('wait_for_message', { timeout_sec: 5 })
-  expect((await claude('check_with_human', { thread: asked.thread, question: 'Ship it?', options: ['Yes', 'No'] })).window).toBe('open')
+  expect((await claude('check_with_human', { thread: asked.thread, question: 'Ship it?', summary: 'Ship the build?', draft_answer: 'Ship build 42 today at 15:00.' })).window).toBe('open')
   const told = await claude('wait_for_message', { timeout_sec: 5 })
   expect(told.events).toEqual([expect.objectContaining({ type: 'decision', thread: asked.thread, closed: true })])
-  expect(told.next).toMatch(/window was closed, ask them in text with numbered options/)
+  expect(told.next).toMatch(/window was closed .*write the other side's message in full again/)
   // 상대에게는 사람에게 묻는 중이라는 알림만 갔다.
   const got = (await codex('wait_for_message', { timeout_sec: 2 })).events
   expect(got.map((e: { kind?: string }) => e.kind)).toEqual(['note'])
@@ -854,7 +859,7 @@ test('until the human answers, the question is announced and repeated on the des
   await claude('wait_for_message', { timeout_sec: 5 })
   const asked = await codex('send_question', { question: '배포를 언제 할까요?' })
   await claude('wait_for_message', { timeout_sec: 5 })
-  const held = await claude('check_with_human', { thread: asked.thread, question: '배포를 언제 할까요?', options: ['금요일', '월요일'], recommend: 2 })
+  const held = await claude('check_with_human', { thread: asked.thread, question: '배포를 언제 할까요?', summary: '배포 날짜', draft_answer: '월요일 오전 10시에 배포합니다.', options: ['금요일', '월요일'], recommend: 2 })
   expect(held.next).toMatch(/desktop notification/)
 
   // 사람이 창을 답 없이 닫았다. AI는 다시 뜰 때를 듣고, 상대는 사람이 창을 보고 닫았다는 것을 본다.
@@ -893,7 +898,7 @@ test('a question window the human has not answered opens again when the same ses
   await claude('wait_for_message', { timeout_sec: 5 })
   const asked = await codex('send_question', { question: '어느 서버에 올릴까요?' })
   await claude('wait_for_message', { timeout_sec: 5 })
-  await claude('check_with_human', { thread: asked.thread, question: '어느 서버에 올릴까요?', options: ['PREP', 'PROD'], recommend: 1 })
+  await claude('check_with_human', { thread: asked.thread, question: '어느 서버에 올릴까요?', summary: '올릴 서버', draft_answer: 'PREP 에 먼저 올리고 하루 지켜봅니다.', options: ['PREP', 'PROD'], recommend: 1 })
   for (let i = 0; i < 100 && !first.shown.length; i++) await Bun.sleep(20)
   expect((await claude('inbox')).waiting_for_your_human).toEqual([asked.thread])
 
@@ -902,7 +907,7 @@ test('a question window the human has not answered opens again when the same ses
   const second = windowClient(() => ({ action: 'accept', content: { choice: '1' } }))
   await session('claude-code', env, second.client)
   for (let i = 0; i < 100 && !second.shown.length; i++) await Bun.sleep(50)
-  expect(second.shown[0]!.message).toStartWith('어느 서버에 올릴까요?')
+  expect(second.shown[0]!.message).toStartWith('올릴 서버')
   const got: { kind?: string; text?: string; human?: boolean }[] = []
   for (let i = 0; i < 10 && !got.some(e => e.kind === 'answer'); i++) got.push(...(await codex('wait_for_message', { timeout_sec: 2 })).events)
   expect(got.find(e => e.kind === 'answer')).toMatchObject({ text: '사람이 정했습니다: PREP', human: true })

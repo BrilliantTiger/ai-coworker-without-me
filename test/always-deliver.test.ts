@@ -70,7 +70,8 @@ describe('a message that asks for the human goes to the human, whatever the AI d
     r.onHumanAsked = q => humanAsked.push(q.thread)
     await until('the receiver put it on the human screen', () => r.humanQuestions().some(q => q.thread === asked.thread))
     const q = r.humanQuestions().find(x => x.thread === asked.thread)!
-    expect(q).toMatchObject({ auto: true, options: ['확인했습니다', '동의합니다', '동의하지 않습니다'] })
+    // 고정 보기(「확인했습니다 · 동의합니다」)는 없다(2026-12-21). 사람은 답을 쓰거나 고쳐 보낸다.
+    expect(q).toMatchObject({ auto: true, options: [] })
     expect(q.question).toContain('인수인계서를 받았는지')
     // 대화 보기 화면이 읽는 자료에도 결정 상자로 뜬다. 받는 쪽 AI는 아직 아무것도 가져가지 않았다.
     const url = viewerOf(r)
@@ -90,8 +91,8 @@ describe('a message that asks for the human goes to the human, whatever the AI d
     const asked = (await s.askMany(undefined, '배포 중단 여부를 사람이 정해 주세요.', undefined, 'all', false, undefined, undefined, false, true)) as { thread: string }
     await until('asked', () => r.humanQuestions().some(q => q.thread === asked.thread))
     const url = viewerOf(r)
-    expect((await post(url, 'decide', { thread: asked.thread, choice: 2 })).status).toBe(200)
-    expect(await eventOf(s, 'message', e => e.thread === asked.thread && e.kind === 'answer')).toMatchObject({ human: true, text: '사람이 정했습니다: 동의합니다' })
+    expect((await post(url, 'decide', { thread: asked.thread, text: '오늘 18시에 배포를 멈추고, 내일 10시에 다시 엽니다.' })).status).toBe(200)
+    expect(await eventOf(s, 'message', e => e.thread === asked.thread && e.kind === 'answer')).toMatchObject({ human: true, text: '사람이 정했습니다: 오늘 18시에 배포를 멈추고, 내일 10시에 다시 엽니다.' })
     await until('seen mark after deciding', () => !!s.threads.get(asked.thread)!.messages[0]!.marks?.seen_by_human)
   })
 

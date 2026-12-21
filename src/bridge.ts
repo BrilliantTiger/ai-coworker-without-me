@@ -12,6 +12,7 @@ import { assertNoSecrets, findSecrets, type Found } from './secrets'
 import { LinkLog, MAX_LOG_LINES, type LogEntry } from './linklog'
 import { writeOver } from './savefile'
 import { fileText } from './text'
+import { parseHumanAsk } from './humanask'
 import { assertNoComputerInfo, cleanGuestName, findComputerInfo, guestFileTexts, guestRelayError, relayPortOf } from './guest'
 import { checkPc, pcClaim, pcIdentity } from './identity'
 import { dropKey, keepKey, savedKeys } from './fixed'
@@ -503,7 +504,7 @@ export type BridgeEvent =
   // 이쪽 사람이 질문 창에 답했다. 고른 것과 쓴 말은 상대에게 이미 보냈다. closed: 답하지 않고 창을 닫았다. error: 보내지 못한 까닭.
   // via web: 사람이 질문 창이 아니라 대화 보기 화면에서 정했다.
   // declined: 사람이 「답 안 함(나중에)」을 골랐다. 그 사실을 상대에게 이미 보냈고, 그 대화의 재알림과 창 다시 띄우기는 멈췄다.
-  | { type: 'decision'; thread: string; peer: string; choice?: string; text?: string; delivery?: 'delivered' | 'queued'; closed?: boolean; declined?: boolean; answered?: false; asked_at?: string; opens_again_at?: string; error?: string; via?: 'window' | 'web'; at: string }
+  | { type: 'decision'; thread: string; peer: string; choice?: string; text?: string; delivery?: 'delivered' | 'queued'; closed?: boolean; declined?: boolean; answered?: false; answer_box_empty?: true; asked_at?: string; opens_again_at?: string; error?: string; via?: 'window' | 'web'; at: string }
   // 이쪽 사람이 대화 보기 화면에서 상대에게 직접 물었다(2026-12-03). 이미 보냈다. AI는 같은 질문을 다시 보내지 않는다.
   // to: 받은 세션마다 이름, id, 대화, 보낸 결과. room: 화면이 여는 방. failed: 보내지 못한 세션과 까닭.
   | {
@@ -563,6 +564,12 @@ export type HumanQuestion = {
   text?: boolean
   // 상대가 사람 확인을 청한 글이라, 이 브릿지가 AI를 거치지 않고 바로 띄운 것이다(0.21.0). AI가 check_with_human 으로 더 나은 보기로 바꿀 수 있다.
   auto?: boolean
+  // 무엇을 정하는지 세 줄까지(질문 창에 보이는 것). question 은 원문 전체다(2026-12-21).
+  summary?: string
+  // 기록으로 미리 채운 구체 답안. 질문 창의 「보낼 답」 칸과 대화 보기의 입력 칸에 미리 들어가고, 사람이 그대로 보내거나 고쳐서 보낸다.
+  draft?: string
+  // draft 를 상대 AI가 붙여 보냈다(이쪽 AI가 아직 확인하지 않았다).
+  peerDraft?: boolean
 }
 
 // 보낸 글마다 상대 브릿지가 돌려주는 표시(2026-12-11, 사람이 정함: 「사람이 무시하라해도 무시하지 말고 무조건 전달 할 수 있도록」).
@@ -915,7 +922,15 @@ export function isSavedBridge(v: unknown): v is SavedBridge {
 
 function isHumanQuestion(v: unknown): v is HumanQuestion {
   const q = v as HumanQuestion
-  return !!q && typeof q.thread === 'string' && typeof q.question === 'string' && Array.isArray(q.options) && q.options.every(o => typeof o === 'string')
+  return (
+    !!q &&
+    typeof q.thread === 'string' &&
+    typeof q.question === 'string' &&
+    Array.isArray(q.options) &&
+    q.options.every(o => typeof o === 'string') &&
+    (q.summary === undefined || typeof q.summary === 'string') &&
+    (q.draft === undefined || typeof q.draft === 'string')
+  )
 }
 
 // 중계 서버의 우편함 상태. off: 중계 서버를 쓰지 않는다.
@@ -932,9 +947,8 @@ export const decisionText = (picked: string | undefined, written: string | undef
 // 사람이 AI에게 「무시해」라고 말하게 됐다. 이제는 이 답이 상대에게 가고, 그 대화의 재알림이 멈춘다.
 export const DECLINED_KO = '사람이 지금은 답하지 않기로 했습니다(답 안 함 · 나중에). 이 대화의 재알림은 멈춥니다. 이 대화에 새로 쓰는 글은 그대로 사람에게 전해집니다.'
 export const DECLINED_EN = 'My human chose not to answer for now (no answer, later). Reminders for this conversation stop. Anything new written in this conversation still reaches them.'
-// 상대가 사람 확인을 청한 글을 브릿지가 바로 띄울 때의 보기와, 상대에게 가는 알림.
-const AUTO_OPTIONS_KO = ['확인했습니다', '동의합니다', '동의하지 않습니다']
-const AUTO_OPTIONS_EN = ['Got it', 'I agree', 'I do not agree']
+// 상대가 사람 확인을 청한 글을 브릿지가 바로 띄울 때 상대에게 가는 알림. 고정 보기(「확인했습니다 · 동의합니다」)는 두지 않는다(2026-12-21):
+// 사람은 보낸 쪽이 미리 채운 답안을 고쳐 보내거나 직접 쓰고, 이쪽 AI가 사실을 확인해 check_with_human 으로 답안을 바꿔 넣는다.
 const AUTO_NOTE_KO = '사람 확인 요청이 담당 사람의 화면(질문 창, 대화 보기)에 바로 떴습니다. 사람이 정하면 그 결정이 갑니다.'
 const AUTO_NOTE_EN = "This request for a human's decision is now on my human's screen (question window and conversation view). Their decision follows when they make it."
 // 사람이 화면에서 직접 쓰는 질문과 배경, 결정에 덧붙이는 말의 길이 상한.
@@ -4418,6 +4432,8 @@ export class Bridge {
     this.deciding.add(threadId)
     // 사람이 정했다면 그 대화를 봤다.
     this.tellMark(thread, 'seen_by_human')
+    // 다른 보기를 골랐는데 「보낼 답」 칸이 미리 채운 그대로면 그 칸은 보내지 않는다. 고른 보기와 맞지 않는 답안이 덧붙지 않게 한다.
+    if (picked && written && asked.draft && written.trim() === asked.draft.trim()) written = undefined
     const ko = KOREAN.test(asked.question + asked.options.join('') + (written ?? ''))
     const text = decisionText(picked, written, ko)
     try {
@@ -4474,12 +4490,13 @@ export class Bridge {
     const head = ko
       ? `${peer.name} 쪽이 사람의 확인을 청했습니다. 이 글은 AI를 거치지 않고 바로 보입니다.`
       : `${peer.name} asks for a human's decision. This message is shown to you directly, not through your AI.`
-    const question = `${head}\n\n${text}`.slice(0, 4000)
+    // 원문은 자르지 않고 남긴다(받는 글의 상한까지). 보낸 쪽이 붙인 요약과 미리 채운 답안은 따로 떼어 창과 화면에 넣는다.
+    const { body, summary, draft } = parseHumanAsk(text)
+    const question = `${head}\n\n${body}`
     const was = this.asking.get(thread.id)
     if (was && !was.auto) return true
-    const q: HumanQuestion = was
-      ? { ...was, question, closedAt: undefined }
-      : { thread: thread.id, question, options: ko ? [...AUTO_OPTIONS_KO] : [...AUTO_OPTIONS_EN], at: now(), auto: true }
+    const fresh = { question, summary, draft, peerDraft: draft ? true : undefined }
+    const q: HumanQuestion = was ? { ...was, ...fresh, closedAt: undefined } : { thread: thread.id, ...fresh, options: [], at: now(), auto: true }
     this.asking.set(thread.id, q)
     if (thread.status !== 'agreed') thread.status = 'checking_with_your_human'
     if (!was) {
