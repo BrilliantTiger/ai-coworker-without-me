@@ -12,7 +12,7 @@ import { assertNoSecrets, findSecrets, type Found } from './secrets'
 import { LinkLog, MAX_LOG_LINES, type LogEntry } from './linklog'
 import { writeOver } from './savefile'
 import { fileText } from './text'
-import { parseHumanAsk } from './humanask'
+import { composeHumanAsk, parseHumanAsk } from './humanask'
 import { assertNoComputerInfo, cleanGuestName, findComputerInfo, guestFileTexts, guestRelayError, relayPortOf } from './guest'
 import { checkPc, pcClaim, pcIdentity } from './identity'
 import { dropKey, keepKey, savedKeys } from './fixed'
@@ -465,6 +465,8 @@ export type BridgeEvent =
       needs_human_decision?: boolean
       // 이 브릿지가 AI를 거치지 않고 이 글을 이쪽 사람 화면(질문 창, OS 알림, 대화 보기의 결정 상자)에 바로 띄웠다(0.21.0).
       shown_to_your_human?: boolean
+      // 사람 창의 「보낼 답」 칸이 비어 있다. 이쪽 AI가 check_with_human 으로 답안을 채운다(2026-12-21).
+      draft_needed?: boolean
       // 상대 쪽 사람이 「답 안 함(나중에)」을 골랐다. 그 대화의 재알림은 그쪽에서 멈췄다.
       declined_by_their_human?: boolean
       // 답이 필요 없는 알림이다. 답하지 않아도 되고, 덧붙일 것이 있으면 답해도 된다.
@@ -504,7 +506,7 @@ export type BridgeEvent =
   // 이쪽 사람이 질문 창에 답했다. 고른 것과 쓴 말은 상대에게 이미 보냈다. closed: 답하지 않고 창을 닫았다. error: 보내지 못한 까닭.
   // via web: 사람이 질문 창이 아니라 대화 보기 화면에서 정했다.
   // declined: 사람이 「답 안 함(나중에)」을 골랐다. 그 사실을 상대에게 이미 보냈고, 그 대화의 재알림과 창 다시 띄우기는 멈췄다.
-  | { type: 'decision'; thread: string; peer: string; choice?: string; text?: string; delivery?: 'delivered' | 'queued'; closed?: boolean; declined?: boolean; answered?: false; answer_box_empty?: true; asked_at?: string; opens_again_at?: string; error?: string; via?: 'window' | 'web'; at: string }
+  | { type: 'decision'; thread: string; peer: string; choice?: string; text?: string; delivery?: 'delivered' | 'queued'; closed?: boolean; declined?: boolean; answered?: false; answer_box_empty?: true; window_not_shown?: true; asked_at?: string; opens_again_at?: string; error?: string; via?: 'window' | 'web'; at: string }
   // 이쪽 사람이 대화 보기 화면에서 상대에게 직접 물었다(2026-12-03). 이미 보냈다. AI는 같은 질문을 다시 보내지 않는다.
   // to: 받은 세션마다 이름, id, 대화, 보낸 결과. room: 화면이 여는 방. failed: 보내지 못한 세션과 까닭.
   | {
@@ -675,7 +677,8 @@ export type HandoffInput = {
   decisions?: { decision: string; why: string }[]
   files?: string[]
 }
-export type HandoffOptions = { note?: string; attach?: string[]; reviewed?: boolean; needsHuman?: boolean; category?: string; answers?: AnswerMode }
+// human: 사람 결정이 필요한 인계(needsHuman)에 붙이는 요약과 미리 채운 답안(2026-12-21). 인계 글 끝에 정해진 머리줄로 붙는다.
+export type HandoffOptions = { note?: string; attach?: string[]; reviewed?: boolean; needsHuman?: boolean; human?: { summary: string; draft: string }; category?: string; answers?: AnswerMode }
 // 인계를 받아 보여 줬지만 파일로 남기지 못했을 때 AI가 사람에게 전할 말.
 export const HANDOFF_NOT_SAVED = 'this handoff was shown but could not be saved as a file on this PC. Tell your human, and keep its text another way if it is needed later'
 // 인계를 모르는 옛 판 상대에게 어떻게 갔는지 보낸 AI에게 알린다.
@@ -2047,7 +2050,8 @@ export class Bridge {
     }
     if (!isHandoff(handoff)) throw new Error('nothing was sent: the handoff is too long or has an empty item. Fill each item with text (leave a list out when there is nothing for it)')
     const note = opts.note?.trim() || undefined
-    const text = [`# ${handoffTitle(handoff)}`, ...(note ? [note] : []), renderHandoff(handoff)].join('\n\n')
+    const body = [`# ${handoffTitle(handoff)}`, ...(note ? [note] : []), renderHandoff(handoff)].join('\n\n')
+    const text = opts.needsHuman && opts.human ? composeHumanAsk(body, opts.human.summary, opts.human.draft) : body
     this.checkText({ handoff: text })
     this.assertGuestAlone(peers)
     this.guardGuest(peers, { handoff: text })
@@ -4184,7 +4188,10 @@ export class Bridge {
     // 게스트가 청한 사람 확인은 이쪽 사람 화면에 바로 띄우지 않는다(믿지 않는 상대가 창과 알림을 마구 띄우지 못하게).
     // AI에게만 간다: AI는 shown_to_your_human 없이 받은 이 표시를 보고 내용을 먼저 읽은 뒤 check_with_human 으로 사람에게 올린다.
     const direct = needsHuman && thread.status !== 'closed' && !isGuestIn(peer) ? this.showToHuman(thread, peer, shown) : false
-    this.emit({ type: 'message', thread: thread.id, from: peer.name, ...guestMark(peer), kind: msg.kind, text: shown, context, status: thread.status, ask, agreement, file, ...(agreement && !file ? { not_saved: AGREEMENT_NOT_SAVED } : {}), ...handoffNote, ...(files ? { files: files.map(seenFile) } : {}), ...human, ...(byHuman ? { by_human: true } : {}), ...(thread.startedByHuman ? { started_by_human: true } : {}), ...(forHuman ? { answers_your_human: true } : {}), ...(needsHuman ? { needs_human_decision: true } : {}), ...(direct ? { shown_to_your_human: true } : {}), ...(declined ? { declined_by_their_human: true } : {}), ...(notice ? { no_answer_needed: true } : {}), ...(thread.category ? { category: thread.category } : {}), ...(thread.roomMembers && thread.room ? { room: thread.room, room_members: thread.roomMembers.map(m => (m.key === this.key ? `${m.name} (you)` : m.name)) } : {}), at: now() })
+    // 보낸 쪽이 미리 채운 답안을 붙이지 않았다(사람이 대화 보기에서 직접 쓴 결정 요청, 옛 판). 사람 창의 「보낼 답」 칸이 비어 있으니
+    // 이쪽 AI가 사실을 확인해 check_with_human 으로 답안을 채워 넣게 알린다(2026-12-21).
+    const draftNeeded = direct && !this.asking.get(thread.id)?.draft
+    this.emit({ type: 'message', thread: thread.id, from: peer.name, ...guestMark(peer), kind: msg.kind, text: shown, context, status: thread.status, ask, agreement, file, ...(agreement && !file ? { not_saved: AGREEMENT_NOT_SAVED } : {}), ...handoffNote, ...(files ? { files: files.map(seenFile) } : {}), ...human, ...(byHuman ? { by_human: true } : {}), ...(thread.startedByHuman ? { started_by_human: true } : {}), ...(forHuman ? { answers_your_human: true } : {}), ...(needsHuman ? { needs_human_decision: true } : {}), ...(direct ? { shown_to_your_human: true } : {}), ...(draftNeeded ? { draft_needed: true } : {}), ...(declined ? { declined_by_their_human: true } : {}), ...(notice ? { no_answer_needed: true } : {}), ...(thread.category ? { category: thread.category } : {}), ...(thread.roomMembers && thread.room ? { room: thread.room, room_members: thread.roomMembers.map(m => (m.key === this.key ? `${m.name} (you)` : m.name)) } : {}), at: now() })
     return undefined
   }
 

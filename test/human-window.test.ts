@@ -18,14 +18,14 @@ afterEach(async () => {
 })
 
 let nextPorts = 24600
-async function session(clientName: string, client = new Client({ name: clientName, version: '1.0.0' })) {
+async function session(clientName: string, client = new Client({ name: clientName, version: '1.0.0' }), env: Record<string, string> = {}) {
   const ports = `${nextPorts}-${nextPorts + 9}`
   nextPorts += 10
   await client.connect(
     new StdioClientTransport({
       command: process.execPath,
       args: [join(import.meta.dir, '..', 'src', 'mcp.ts')],
-      env: { ...process.env, COWORKER_HOME: home, COWORKER_PORTS: ports, COWORKER_CHANNEL: 'off', CLAUDE_CODE_SESSION_ID: '', COWORKER_AUTO_UPDATE: 'off', COWORKER_NOTIFY: 'off', COWORKER_LISTEN_MS: '0' } as Record<string, string>,
+      env: { ...process.env, COWORKER_HOME: home, COWORKER_PORTS: ports, COWORKER_CHANNEL: 'off', CLAUDE_CODE_SESSION_ID: '', COWORKER_AUTO_UPDATE: 'off', COWORKER_NOTIFY: 'off', COWORKER_LISTEN_MS: '0', ...env } as Record<string, string>,
       stderr: 'inherit',
     }),
   )
@@ -39,8 +39,8 @@ async function session(clientName: string, client = new Client({ name: clientNam
 }
 const refusal = (call: Promise<unknown>) => call.then(() => '(no error)', (e: unknown) => String(e))
 
-function windowClient(answer: (params: ElicitRequest['params']) => Promise<ElicitResult> | ElicitResult) {
-  const client = new Client({ name: 'claude-code', version: '1.0.0' }, { capabilities: { elicitation: {} } })
+function windowClient(answer: (params: ElicitRequest['params']) => Promise<ElicitResult> | ElicitResult, name = 'claude-code') {
+  const client = new Client({ name, version: '1.0.0' }, { capabilities: { elicitation: {} } })
   const shown: ElicitRequest['params'][] = []
   client.setRequestHandler(ElicitRequestSchema, async req => {
     shown.push(req.params)
@@ -171,5 +171,79 @@ describe('the question window and the conversation view', () => {
     expect((await claude('inbox')).waiting_for_your_human).toEqual([asked.thread])
     const sent = (await codex('wait_for_message', { timeout_sec: 2 })).events as { kind?: string }[]
     expect(sent.map(e => e.kind)).toEqual(['note'])
+  })
+})
+
+describe('apps that do not show the window, other apps, handoffs and requests written in the view', () => {
+  // Antigravity CLI 1.6.1 은 창을 띄운다고 알리고도 창 없이 바로 cancel 로 답했다(2026-12-21 실측).
+  test('a window answered with cancel at once was not shown: no seen mark, and the session asks in text from then on', async () => {
+    const { client, shown } = windowClient(() => ({ action: 'cancel' }), 'antigravity-client')
+    const claude = await session('antigravity-client', client, { COWORKER_REMIND_MS: '800' })
+    const codex = await session('codex-mcp-client')
+    await codex('connect', { code: (await claude('open_bridge', {})).code })
+    await claude('wait_for_message', { timeout_sec: 5 })
+    const asked = await codex('send_question', { question: '배포를 언제 할까요?' })
+    await claude('wait_for_message', { timeout_sec: 5 })
+    expect((await claude('check_with_human', { thread: asked.thread, question: '배포를 언제 할까요?', summary: '배포 날짜', draft_answer: '월요일 10시에 배포합니다.' })).window).toBe('open')
+    const told = await claude('wait_for_message', { timeout_sec: 5 })
+    expect(told.events).toEqual([expect.objectContaining({ type: 'decision', thread: asked.thread, closed: true, window_not_shown: true })])
+    expect(told.next).toMatch(/window_not_shown, this app answered for the window without showing it/)
+    // 다시 알림이 돌아도 창을 또 띄우지 않는다. 묻던 것은 남는다.
+    await Bun.sleep(2000)
+    expect(shown).toHaveLength(1)
+    expect((await claude('inbox')).waiting_for_your_human).toEqual([asked.thread])
+    // 보낸 쪽에는 사람이 봤다는 표시가 가지 않는다.
+    const mine = (await codex('read_conversation', { thread: asked.thread })).messages[0]
+    expect(mine.seen_by_human).toBeFalsy()
+    // 같은 세션에서 다시 물으면 글로 묻게 한다.
+    const again = await claude('check_with_human', { thread: asked.thread, question: '배포를 언제 할까요?', summary: '배포 날짜', draft_answer: '화요일 10시에 배포합니다.' })
+    expect(again).toMatchObject({ window: false })
+    expect(again.next).toMatch(/draft answer as option 1/)
+  })
+
+  test('an app other than Claude Code gets the drafted answer in the window text too', async () => {
+    const { client, shown } = windowClient(() => new Promise<ElicitResult>(() => {}), 'codex-mcp-client')
+    const reader = await session('codex-mcp-client', client)
+    const asker = await session('claude-code')
+    await asker('connect', { code: (await reader('open_bridge', {})).code })
+    await reader('wait_for_message', { timeout_sec: 5 })
+    await asker('send_question', { question: LONG, needs_human_decision: true, human_summary: SUMMARY, draft_answer: DRAFT })
+    await until(() => shown.length > 0, 'the window in the other app')
+    expect(shown[0]!.message).toContain(`미리 채운 답안(「보낼 답」 칸이 비어 있으면 이것을 옮겨 쓰거나 대화 보기에서 고쳐 보내세요):\n${DRAFT}`)
+    expect(propsOf(shown[0]!).answer!.default).toBe(DRAFT)
+  })
+
+  test('a handoff that needs the human carries a summary and a drafted answer, or it is not sent', async () => {
+    const { client, shown } = windowClient(() => new Promise<ElicitResult>(() => {}))
+    const claude = await session('claude-code', client)
+    const codex = await session('codex-mcp-client')
+    await codex('connect', { code: (await claude('open_bridge', {})).code })
+    await claude('wait_for_message', { timeout_sec: 5 })
+    const work = { goal: '보안 점검 인계', done: ['비밀값 목록 정리'], next_steps: ['23일까지 비밀값 교체'] }
+    expect(await refusal(codex('hand_off', { ...work, needs_human_decision: true }))).toMatch(/needs_human_decision needs human_summary/)
+    expect(await refusal(codex('hand_off', { ...work, needs_human_decision: true, human_summary: '인계 확인', draft_answer: '확인했습니다' }))).toMatch(/says nothing about what is decided/)
+    await codex('hand_off', { ...work, needs_human_decision: true, human_summary: '보안 점검 인계를 받을지', draft_answer: '22일 오전에 넘겨받고 23일 18시까지 비밀값을 교체합니다.' })
+    await until(() => shown.length > 0, 'the handoff window')
+    expect(shown[0]!.message).toStartWith('보안 점검 인계를 받을지')
+    expect(propsOf(shown[0]!).answer!.default).toBe('22일 오전에 넘겨받고 23일 18시까지 비밀값을 교체합니다.')
+  })
+
+  test('a decision request the human writes in the view reaches the other AI with draft_needed, and its checked draft fills the box', async () => {
+    const { client, shown } = windowClient(() => new Promise<ElicitResult>(() => {}))
+    const claude = await session('claude-code', client)
+    const codex = await session('codex-mcp-client')
+    await codex('connect', { code: (await claude('open_bridge', {})).code })
+    await claude('wait_for_message', { timeout_sec: 5 })
+    const view = (await codex('list_connections')).viewer as string
+    const res = await fetch(`${view}/ask`, { method: 'POST', headers: { 'x-coworker-viewer': '1', 'content-type': 'application/json' }, body: JSON.stringify({ everyone: true, question: '서버 재시작 시각을 정해 주세요.', needs_human_decision: true }) })
+    expect(res.status).toBe(200)
+    await until(() => shown.length > 0, 'the automatic window')
+    expect(propsOf(shown[0]!).answer!.default).toBeUndefined()
+    const got = await gather<{ type?: string; thread?: string; draft_needed?: boolean }>(claude, g => g.some(e => e.type === 'message'), 'the message event')
+    const msg = got.find(e => e.type === 'message')!
+    expect(msg).toMatchObject({ needs_human_decision: true, shown_to_your_human: true, draft_needed: true })
+    await claude('check_with_human', { thread: msg.thread, question: '서버 재시작 시각을 정해 주세요.', summary: '서버 재시작 시각', draft_answer: '오늘 22시에 재시작합니다(접속자가 가장 적은 때).' })
+    await until(() => shown.length > 1, 'the window with the draft')
+    expect(propsOf(shown[1]!).answer!.default).toBe('오늘 22시에 재시작합니다(접속자가 가장 적은 때).')
   })
 })

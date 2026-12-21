@@ -1582,7 +1582,7 @@ function decideBox(c, q, group) {
   text.maxLength = 20000
   if (q.draft) text.value = q.draft
   text.rows = q.draft ? Math.min(10, Math.max(3, q.draft.split(String.fromCharCode(10)).length + 1)) : 2
-  text.placeholder = q.options.length ? '보낼 답을 쓰세요. 위 보기를 고르면 그 보기가 가고, 여기 쓴 말은 덧붙습니다.' : '보낼 답을 쓰세요.'
+  text.placeholder = q.options.length ? '보낼 답을 쓰세요. 위 보기를 고르면 그 보기가 가고, 여기 쓴 말은 덧붙습니다.' : q.auto ? '내 AI가 사실을 확인해 답안을 채우면 여기에 들어옵니다. 직접 써서 보내도 됩니다.' : '보낼 답을 쓰세요.'
   text.setAttribute('aria-label', '보낼 답')
   const tlabel = el('div', 'dlabel', q.draft ? (q.peerDraft ? '보낼 답 · 상대 AI가 미리 채운 답안입니다. 확인하고 고쳐서 보내세요' : '보낼 답 · AI가 기록으로 미리 채운 답안입니다. 그대로 보내거나 고쳐서 보내세요') : '보낼 답')
   send.type = 'button'
