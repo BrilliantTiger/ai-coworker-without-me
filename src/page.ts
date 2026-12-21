@@ -450,6 +450,8 @@ dialog p { margin: 0 0 10px; font-size: 13.5px; color: var(--muted); }
 @keyframes rise { from { opacity: 0; translate: 0 6px; } }
 .dhead { display: flex; flex-wrap: wrap; gap: 3px 10px; align-items: baseline; font-size: 12.5px; font-weight: 650; color: var(--note-b); }
 .dsub { font-weight: 400; color: var(--muted); }
+.dsum { margin: 6px 0 4px; font-size: 14px; line-height: 1.5; font-weight: 650; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.dlabel { margin: 2px 0 4px; font-size: 12px; color: var(--muted); }
 .dq { margin: 6px 0 10px; font-size: 14px; line-height: 1.5; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
 .opts { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .opt { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; font: inherit; font-size: 13px; line-height: 1.35; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; text-align: left; overflow-wrap: anywhere; transition: border-color .15s, background-color .15s, box-shadow .15s; }
@@ -1550,7 +1552,7 @@ function syncDecide(v, convs, group) {
     const q = askingMap.get(one.id)
     if (q) qs.push({ c: one, q })
   }
-  const sig = qs.map(x => [x.q.thread, x.q.at, x.q.question, x.q.options.join('|'), x.q.recommend || 0, x.q.text ? 't' : ''].join('|')).join('||')
+  const sig = qs.map(x => [x.q.thread, x.q.at, x.q.question, x.q.summary || '', x.q.draft || '', x.q.options.join('|'), x.q.recommend || 0, x.q.text ? 't' : ''].join('|')).join('||')
   if (v.decide.dataset.sig === sig) return
   v.decide.dataset.sig = sig
   v.decide.hidden = qs.length === 0
@@ -1575,10 +1577,14 @@ function decideBox(c, q, group) {
     })
     opts.append(b)
   })
-  text.rows = 2
+  // 기록으로 미리 채운 답안을 입력 칸에 넣어 둔다(2026-12-21). 사람은 그대로 보내거나 고쳐서 보낸다.
+  // 다른 보기를 고르면 그 보기가 가고, 이 칸은 고쳤을 때만 덧붙는다(세션이 같은 규칙으로 거른다).
   text.maxLength = 20000
-  text.placeholder = '보기에 없으면 여기에 쓰세요. 고른 것에 덧붙일 말도 여기에 씁니다.'
-  text.setAttribute('aria-label', '직접 쓰기 또는 덧붙일 말')
+  if (q.draft) text.value = q.draft
+  text.rows = q.draft ? Math.min(10, Math.max(3, q.draft.split(String.fromCharCode(10)).length + 1)) : 2
+  text.placeholder = q.options.length ? '보낼 답을 쓰세요. 위 보기를 고르면 그 보기가 가고, 여기 쓴 말은 덧붙습니다.' : '보낼 답을 쓰세요.'
+  text.setAttribute('aria-label', '보낼 답')
+  const tlabel = el('div', 'dlabel', q.draft ? (q.peerDraft ? '보낼 답 · 상대 AI가 미리 채운 답안입니다. 확인하고 고쳐서 보내세요' : '보낼 답 · AI가 기록으로 미리 채운 답안입니다. 그대로 보내거나 고쳐서 보내세요') : '보낼 답')
   send.type = 'button'
   send.addEventListener('click', () => sendDecision(q.thread, picked, text, info, send))
   // 지금 답하지 않는다. 상대에게 그 사실이 가고, 이 대화의 재알림과 창 다시 띄우기가 멈춘다(2026-12-11).
@@ -1586,14 +1592,19 @@ function decideBox(c, q, group) {
   later.title = '상대에게 「지금은 답하지 않음」이 가고, 이 대화의 재알림이 멈춥니다. 상대가 새로 쓰는 글은 그대로 옵니다.'
   later.addEventListener('click', () => sendDecline(q.thread, info, later, send))
   foot.append(info, later, send)
-  box.append(head, el('p', 'dq', q.question), opts, text, foot)
+  // 무엇을 정하는지(요약)를 먼저, 그 아래 원문 전체를 자르지 않고 보인다.
+  const parts = [head]
+  if (q.summary) parts.push(el('p', 'dsum', q.summary))
+  parts.push(el('p', 'dq', q.question))
+  if (q.options.length) parts.push(opts)
+  box.append(...parts, tlabel, text, foot)
   return box
 }
 const DECIDE_ERROR = {
   already_decided: '이미 정해졌습니다. 질문 창이나 다른 화면에서 먼저 답했습니다.',
   in_progress: '다른 곳에서 지금 이 결정을 보내고 있습니다.',
   moved: '이 브릿지는 같은 PC의 다른 세션으로 옮겨 갔습니다. 그 세션의 화면에서 정하세요.',
-  empty: '보기를 고르거나 답을 쓰세요.',
+  empty: '보낼 답을 쓰거나 보기를 고르세요.',
   too_long: '글이 너무 깁니다. 2만 자까지 보낼 수 있습니다.',
 }
 function say(node, text, bad) {
