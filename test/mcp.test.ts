@@ -27,7 +27,7 @@ async function session(clientName: string, env: Record<string, string> = {}, cli
       // 시험을 채널로 켠 Claude Code 안에서 돌려도 채널로 바뀌지 않게 정해 둔다.
       // Claude Code 안에서 돌려도 그 세션 ID를 물려받지 않게 비운다. 다시 켜기 시험만 따로 준다.
       // 듣기가 스스로 끝나는 시간은 세션이 도는 곳에 따라 다르다. 어디서 돌려도 같게, 끝을 두지 않는 쪽으로 정해 둔다. 그 시험만 따로 준다.
-      env: { ...process.env, COWORKER_HOME: home, COWORKER_CHANNEL: 'off', CLAUDE_CODE_SESSION_ID: '', COWORKER_AUTO_UPDATE: 'off', COWORKER_NOTIFY: 'off', COWORKER_LISTEN_MS: '0', ...env } as Record<string, string>,
+      env: { ...process.env, COWORKER_HOME: home, COWORKER_CHANNEL: 'off', CLAUDE_CODE_SESSION_ID: '', COWORKER_AUTO_UPDATE: 'off', COWORKER_NOTIFY: 'off', COWORKER_LISTEN_MS: '0', COWORKER_NO_WINDOW_MS: '0', ...env } as Record<string, string>,
       stderr: 'inherit',
     }),
   )
