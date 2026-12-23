@@ -1,6 +1,6 @@
 import type { ErrorGroup, Row } from './store'
 
-// 대시보드가 그리는 집계. 사건 행에서 그때그때 센다(팀 몇 사람의 사건이라 양이 적다).
+// 대시보드가 그리는 집계. 사건 행에서 그때그때 센다. 사람을 가리는 이름은 없다: 묶는 단위는 설치(무작위 설치 id)다.
 // 지표마다 어떻게 셌는지는 대시보드(metrics/dashboard/app.js 의 DEFS)에 한 줄씩 적혀 있고, 여기의 계산이 그 정의다.
 // 날은 한국 시간으로 나눈다.
 
@@ -43,13 +43,12 @@ export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days: numbe
   // 하루 넘긴 결정을 세려고 기간보다 하루 앞의 행까지 받는다(all). 그 밖의 숫자는 기간 안의 행(rows)만 센다.
   const all = rows
   rows = all.filter(r => inDays.has(dayOf(r.at)))
-  const people = [...new Set(rows.map(r => r.who))].sort()
-  // 설치 수와 판별 분포: 설치 id(없으면 사람)마다 마지막으로 보낸 판 하나.
+  const installs = [...new Set(rows.map(r => r.who))].sort()
+  // 설치 수와 판별 분포: 설치마다 마지막으로 보낸 판 하나.
   const lastV = new Map<string, string>()
-  for (const r of rows) if (typeof r.fields.v === 'string') lastV.set(r.iid ?? `who:${r.who}`, r.fields.v)
+  for (const r of rows) if (typeof r.fields.v === 'string') lastV.set(r.who, r.fields.v)
   const installsByVersion: Record<string, number> = {}
   for (const v of lastV.values()) bump(installsByVersion, v)
-  const named = [...new Set(rows.filter(r => r.named).map(r => r.who))].sort()
   const perDay = <T>(make: () => T) => Object.fromEntries(days.map(d => [d, make()])) as Record<string, T>
 
   // ── 할 일(사람 결정 요청) ──
@@ -71,9 +70,9 @@ export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days: numbe
     else if (what === 'dismissed') t.dismissed++
     else if (what === 'reminded') t.reminders = Math.max(t.reminders, Number(r.fields.reminders ?? 0))
   }
-  const stale = { num: 0, den: 0, daily: perDay(() => ({ num: 0, den: 0 })), byPerson: {} as Record<string, { num: number; den: number }> }
-  const opened = { num: 0, den: 0, daily: perDay(() => ({ num: 0, den: 0 })), byPerson: {} as Record<string, { num: number; den: number }> }
-  const created = { n: 0, daily: perDay(() => 0), byPerson: {} as Record<string, number> }
+  const stale = { num: 0, den: 0, daily: perDay(() => ({ num: 0, den: 0 })), byInstall: {} as Record<string, { num: number; den: number }> }
+  const opened = { num: 0, den: 0, daily: perDay(() => ({ num: 0, den: 0 })), byInstall: {} as Record<string, { num: number; den: number }> }
+  const created = { n: 0, daily: perDay(() => 0), byInstall: {} as Record<string, number> }
   const decideMs: number[] = []
   const records = { tasks: 0, assignee: 0, owner: 0, visibility: 0, source: 0 }
   const slot = (m: Record<string, { num: number; den: number }>, k: string) => (m[k] ??= { num: 0, den: 0 })
@@ -81,7 +80,7 @@ export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days: numbe
     if (t.created === undefined || !t.day || !inDays.has(t.day)) continue
     created.n++
     created.daily[t.day]!++
-    bump(created.byPerson, t.who)
+    bump(created.byInstall, t.who)
     records.tasks++
     for (const k of ['assignee', 'owner', 'visibility', 'source'] as const) if (t.f[k] !== undefined) records[k]++
     const answered = t.answered !== undefined && t.how === 'answered'
@@ -90,13 +89,13 @@ export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days: numbe
     // 「답 안 함(나중에)」은 답한 것으로 치지 않는다. 브릿지가 닫혀 끝난 것은 뺀다.
     const inTime = answered && t.answered! - t.created <= DAY
     if (!(t.ended && !answered) && (inTime || now - t.created >= DAY)) {
-      for (const s of [stale, stale.daily[t.day]!, slot(stale.byPerson, t.who)]) (s.den++, inTime || s.num++)
+      for (const s of [stale, stale.daily[t.day]!, slot(stale.byInstall, t.who)]) (s.den++, inTime || s.num++)
     }
     // ③ 답하기 전에 그 대화의 원문을 연 비율: 답한 결정 요청 가운데, 결정 요청이 생긴 뒤 대화 보기 화면에서 그 대화를 본 것.
-    if (answered) for (const s of [opened, opened.daily[t.day]!, slot(opened.byPerson, t.who)]) (s.den++, t.opened && s.num++)
+    if (answered) for (const s of [opened, opened.daily[t.day]!, slot(opened.byInstall, t.who)]) (s.den++, t.opened && s.num++)
   }
-  // ⑤ 하루에 사람에게 온 할 일 수: 사람마다 (기간 안에 생긴 결정 요청 수 ÷ 그 사람의 사건이 하나라도 있던 날 수), 그 평균.
-  const perPerson = Object.fromEntries(people.map(p => [p, (activeDays.get(p)?.size ?? 0) ? (created.byPerson[p] ?? 0) / activeDays.get(p)!.size : null]))
+  // ⑤ 하루에 사람에게 온 할 일 수: 설치마다 (기간 안에 생긴 결정 요청 수 ÷ 그 설치의 사건이 하나라도 있던 날 수), 그 평균.
+  const perPerson = Object.fromEntries(installs.map(p => [p, (activeDays.get(p)?.size ?? 0) ? (created.byInstall[p] ?? 0) / activeDays.get(p)!.size : null]))
   const rates = Object.values(perPerson).filter((v): v is number => v !== null)
 
   // ── 그 밖의 사건 ──
@@ -108,33 +107,31 @@ export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days: numbe
   const sessions = perDay(() => new Set<string>())
   const delays = { ai_read: [] as number[], human_seen: [] as number[] }
   const downMs: number[] = []
-  const pain = new Map<string, { n: number; daily: Record<string, number>; detail: Record<string, number>; people: Set<string> }>()
+  const pain = new Map<string, { n: number; daily: Record<string, number>; detail: Record<string, number>; installs: Set<string> }>()
   const hurt = (key: string, r: Row, n: number, detail?: unknown) => {
-    const p = pain.get(key) ?? { n: 0, daily: perDay(() => 0), detail: {}, people: new Set<string>() }
+    const p = pain.get(key) ?? { n: 0, daily: perDay(() => 0), detail: {}, installs: new Set<string>() }
     pain.set(key, p)
     p.n += n
     const d = dayOf(r.at)
     if (d in p.daily) p.daily[d]! += n
     if (typeof detail === 'string') bump(p.detail, detail, n)
-    p.people.add(r.who)
+    p.installs.add(r.who)
   }
-  const errs = new Map<string, { n: number; people: Set<string>; versions: Set<string>; first: string; last: string; name?: unknown; where?: unknown; msg?: unknown; stack?: unknown; fatal: boolean }>()
+  const errs = new Map<string, { n: number; installs: Set<string>; versions: Set<string>; first: string; last: string; name?: unknown; where?: unknown; msg?: unknown; stack?: unknown; fatal: boolean }>()
   const errDaily = perDay(() => 0)
   const errByVersion: Record<string, number> = {}
   const reports: Record<string, unknown>[] = []
-  const versions: Record<string, string> = {}
 
   for (const r of rows) {
     const f = r.fields
     const d = dayOf(r.at)
     const n = r.n || 1
-    if (typeof f.v === 'string') versions[r.who] = f.v
-    if (r.type === 'report') reports.push({ at: r.at, who: r.who, kind: f.kind, text: f.text, screen: f.screen, via: f.via, v: f.v, app: f.app })
+    if (r.type === 'report') reports.push({ id: r.id, at: r.at, iid: r.iid, kind: f.kind, text: f.text, screen: f.screen, via: f.via, v: f.v, app: f.app })
     if (r.type === 'error' && typeof f.fp === 'string') {
-      const g = errs.get(f.fp) ?? { n: 0, people: new Set<string>(), versions: new Set<string>(), first: r.at, last: r.at, fatal: false }
+      const g = errs.get(f.fp) ?? { n: 0, installs: new Set<string>(), versions: new Set<string>(), first: r.at, last: r.at, fatal: false }
       errs.set(f.fp, g)
       g.n += n
-      g.people.add(r.who)
+      g.installs.add(r.who)
       if (typeof f.v === 'string') g.versions.add(f.v), bump(errByVersion, f.v, n)
       if (r.at < g.first) g.first = r.at
       if (r.at > g.last) g.last = r.at
@@ -185,22 +182,19 @@ export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days: numbe
     generated: new Date(now).toISOString(),
     last: opts.lastId ?? 0,
     days,
-    people,
-    named,
-    installs: { n: new Set(rows.map(r => r.iid ?? `who:${r.who}`)).size, anonymous: new Set(rows.filter(r => !r.named).map(r => r.iid)).size, byVersion: installsByVersion },
-    versions,
+    installs: { n: installs.length, byVersion: installsByVersion },
     events: rows.length,
     prd: {
       stale: { value: ratio(stale.num, stale.den), target: 0.1, ...stale },
-      grasp: { median_ms: median(grasp), target_ms: 30_000, n: grasp.length, within: ratio(grasp.filter(x => x <= 30_000).length, grasp.length), daily: Object.fromEntries(days.map(d => [d, median(graspDaily[d]!)])), byPerson: Object.fromEntries(Object.entries(graspBy).map(([k, v]) => [k, median(v)])) },
+      grasp: { median_ms: median(grasp), target_ms: 30_000, n: grasp.length, within: ratio(grasp.filter(x => x <= 30_000).length, grasp.length), daily: Object.fromEntries(days.map(d => [d, median(graspDaily[d]!)])), byInstall: Object.fromEntries(Object.entries(graspBy).map(([k, v]) => [k, median(v)])) },
       opened: { value: ratio(opened.num, opened.den), target: 0.3, ...opened },
       edited: { available: false },
-      perDay: { value: rates.length ? rates.reduce((a, b) => a + b, 0) / rates.length : null, n: created.n, daily: created.daily, byPerson: perPerson },
+      perDay: { value: rates.length ? rates.reduce((a, b) => a + b, 0) / rates.length : null, n: created.n, daily: created.daily, byInstall: perPerson },
       decided: { value: ratio(decided.human, decided.human + decided.ai), ...decided },
     },
     usage: { daily: usage, totals, decide_ms: median(decideMs), ai_read_ms: median(delays.ai_read), human_seen_ms: median(delays.human_seen), down_ms: median(downMs) },
     records,
-    pain: [...pain].map(([key, p]) => ({ key, n: p.n, people: p.people.size, daily: p.daily, detail: p.detail })).sort((a, b) => b.n - a.n),
+    pain: [...pain].map(([key, p]) => ({ key, n: p.n, installs: p.installs.size, daily: p.daily, detail: p.detail })).sort((a, b) => b.n - a.n),
     reports: reports.sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 200),
     errors: {
       daily: errDaily,
@@ -208,7 +202,7 @@ export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days: numbe
       groups: [...errs]
         .map(([fp, g]) => {
           const first = allTime.get(fp)?.first_seen ?? g.first
-          return { fp, name: g.name, where: g.where, msg: g.msg, stack: g.stack, fatal: g.fatal, n: g.n, people: g.people.size, versions: [...g.versions].sort(), first, last: g.last, first_v: allTime.get(fp)?.first_v, total: allTime.get(fp)?.count ?? g.n, isNew: now - Date.parse(first) <= NEW_ERROR_MS }
+          return { fp, name: g.name, where: g.where, msg: g.msg, stack: g.stack, fatal: g.fatal, n: g.n, installs: g.installs.size, versions: [...g.versions].sort(), first, last: g.last, first_v: allTime.get(fp)?.first_v, total: allTime.get(fp)?.count ?? g.n, isNew: now - Date.parse(first) <= NEW_ERROR_MS }
         })
         .sort((a, b) => Number(b.isNew) - Number(a.isNew) || b.n - a.n),
     },

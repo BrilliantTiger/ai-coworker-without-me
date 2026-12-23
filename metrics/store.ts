@@ -2,20 +2,27 @@ import { SQL } from 'bun'
 import type { MetricEvent } from '../src/metrics-schema'
 
 // 수집 서버가 쓰는 저장소. 실제로는 PostgreSQL(스키마 coworker_metrics)이고, 시험에서는 메모리다.
+// 토큰은 대시보드가 읽을 때만 쓴다(kind: read). 쓰는 쪽은 토큰이 없다: 모든 설치가 설치 id 하나로 똑같이 보낸다.
+// 예전(0.27.0)에 낸 사람마다의 쓰기 토큰은 DB 에 kind: write 로 남아 있을 수 있으나 어디에도 쓰지 않는다.
 export type Token = { id: number; name: string; kind: 'write' | 'read' }
-// who: 토큰의 이름, 익명이면 「익명-<설치 id 앞 여섯 자>」. named: 토큰으로 온 것인가. iid: 설치 id.
-export type Row = { id: number; at: string; who: string; named: boolean; iid?: string; type: string; n: number; fields: MetricEvent }
-export const anonName = (iid: string | undefined) => `익명-${(iid ?? '없음').slice(0, 6)}`
+// who: 설치 id(없으면 'none'). 사람을 가리는 이름은 없다. 집계는 이것으로 설치마다 묶는다.
+export type Row = { id: number; at: string; who: string; iid?: string; type: string; n: number; fields: MetricEvent }
+// 원본 행 하나(대시보드의 원본 데이터 표). 저장된 칸 그대로다.
+export type RawRow = { id: number; at: string; iid?: string; v?: string; app?: string; os?: string; type: string; n: number; fields: MetricEvent }
+// 원본 행을 고르는 조건. since 이상 until 미만, 새 것(id 가 큰 것)부터 limit 개. before: 이 id 보다 앞의 것(다음 쪽).
+export type RawQuery = { since: string; until?: string; test: boolean; type?: string; what?: string; v?: string; iid?: string; fp?: string; before?: number; limit: number }
+const whoOf = (iid: string | undefined | null) => iid || 'none'
 export type ErrorGroup = { fp: string; name?: string; place?: string; msg?: string; stack?: string; first_seen: string; last_seen: string; first_v?: string; last_v?: string; count: number }
 export type Stored = MetricEvent & { at: string }
 
 export interface Store {
   token(hash: string): Promise<Token | undefined>
-  // token 이 없으면 익명이다. 같은 묶음(batch)이 같은 사람(토큰 또는 설치 id)에게서 이미 들어왔으면 넣지 않고 false 를 돌려준다.
-  insert(token: Token | undefined, batch: string, events: Stored[]): Promise<boolean>
+  // 같은 묶음(batch)이 같은 설치 id 에서 이미 들어왔으면 넣지 않고 false 를 돌려준다.
+  insert(batch: string, events: Stored[]): Promise<boolean>
   // 쌓인 사건의 수. 익명 쓰기의 전체 한도를 보는 데 쓴다.
   count(): Promise<number>
   rows(since: string, test: boolean): Promise<Row[]>
+  raw(q: RawQuery): Promise<RawRow[]>
   errors(test: boolean): Promise<ErrorGroup[]>
   lastId(): Promise<number>
 }
@@ -31,13 +38,13 @@ export class MemoryStore implements Store {
   async count() {
     return this.events.length
   }
-  async insert(token: Token | undefined, batch: string, events: Stored[]) {
-    const key = `${whoKey(token, events)}:${batch}`
+  async insert(batch: string, events: Stored[]) {
+    const key = `${whoKey(events)}:${batch}`
     if (this.batches.has(key)) return false
     this.batches.add(key)
     for (const e of events) {
       const test = e.test === true
-      this.events.push({ id: this.events.length + 1, at: e.at, who: token?.name ?? anonName(str(e.iid)), named: !!token, iid: str(e.iid), type: e.t, n: typeof e.n === 'number' ? e.n : 1, fields: e, test })
+      this.events.push({ id: this.events.length + 1, at: e.at, who: whoOf(str(e.iid)), iid: str(e.iid), type: e.t, n: typeof e.n === 'number' ? e.n : 1, fields: e, test })
       if (e.t !== 'error' || typeof e.fp !== 'string') continue
       const k = `${e.fp}:${test}`
       const g = this.groups.get(k)
@@ -50,6 +57,13 @@ export class MemoryStore implements Store {
   async rows(since: string, test: boolean) {
     return this.events.filter(e => e.at >= since && e.test === test)
   }
+  async raw(q: RawQuery) {
+    return this.events
+      .filter(e => e.test === q.test && e.at >= q.since && (!q.until || e.at < q.until) && (!q.type || e.type === q.type) && (!q.what || e.fields.what === q.what) && (!q.v || e.fields.v === q.v) && (!q.iid || e.iid === q.iid) && (!q.fp || e.fields.fp === q.fp) && (q.before === undefined || e.id < q.before))
+      .sort((a, b) => b.id - a.id)
+      .slice(0, q.limit)
+      .map(e => ({ id: e.id, at: e.at, iid: e.iid, v: str(e.fields.v), app: str(e.fields.app), os: str(e.fields.os), type: e.type, n: e.n, fields: e.fields }))
+  }
   async errors(test: boolean) {
     return [...this.groups].filter(([k]) => k.endsWith(`:${test}`)).map(([, g]) => g)
   }
@@ -59,7 +73,7 @@ export class MemoryStore implements Store {
 }
 
 const str = (v: unknown) => (typeof v === 'string' ? v : undefined)
-const whoKey = (token: Token | undefined, events: Stored[]) => (token ? `t:${token.id}` : `i:${str(events[0]?.iid) ?? ''}`)
+const whoKey = (events: Stored[]) => `i:${str(events[0]?.iid) ?? ''}`
 
 // 연결은 적게 쓴다(DB 가 1GB 다): 쓰기 둘, 읽기 하나. 쓰기 역할은 이 스키마에 넣기만 하고, 읽기 역할은 읽기만 한다.
 export class PgStore implements Store {
@@ -77,22 +91,21 @@ export class PgStore implements Store {
     const rows = (await this.ro`select count(*) as n from coworker_metrics.events`) as { n: string | number }[]
     return Number(rows[0]?.n ?? 0)
   }
-  async insert(token: Token | undefined, batch: string, events: Stored[]) {
-    const tid = token?.id ?? null
+  async insert(batch: string, events: Stored[]) {
     return await this.rw.begin(async tx => {
-      const fresh = (await tx`insert into coworker_metrics.batches (who, hash) values (${whoKey(token, events)}, ${batch}) on conflict do nothing returning hash`) as unknown[]
+      const fresh = (await tx`insert into coworker_metrics.batches (who, hash) values (${whoKey(events)}, ${batch}) on conflict do nothing returning hash`) as unknown[]
       if (!fresh.length) return false
       const payload = JSON.stringify(events)
       // 사건은 한 번에 넣는다. 칸은 서버가 이미 목록대로 걸러 낸 것이다.
       await tx`
         with rows as (
-          insert into coworker_metrics.events (at, token_id, iid, type, v, app, os, sid, n, test, fields)
-          select (e->>'at')::timestamptz, ${tid}::int, e->>'iid', e->>'t', e->>'v', e->>'app', e->>'os', e->>'sid', coalesce((e->>'n')::int, 1), coalesce((e->>'test')::boolean, false), e
+          insert into coworker_metrics.events (at, iid, type, v, app, os, sid, n, test, fields)
+          select (e->>'at')::timestamptz, e->>'iid', e->>'t', e->>'v', e->>'app', e->>'os', e->>'sid', coalesce((e->>'n')::int, 1), coalesce((e->>'test')::boolean, false), e
           from jsonb_array_elements((${payload}::text)::jsonb) as e
           returning id, at, type, v, test, fields
         ), rep as (
-          insert into coworker_metrics.reports (event_id, at, token_id, kind, body, screen, via, v, test)
-          select id, at, ${tid}::int, fields->>'kind', fields->>'text', fields->>'screen', fields->>'via', v, test from rows where type = 'report' and fields ? 'text' and fields ? 'kind'
+          insert into coworker_metrics.reports (event_id, at, kind, body, screen, via, v, test)
+          select id, at, fields->>'kind', fields->>'text', fields->>'screen', fields->>'via', v, test from rows where type = 'report' and fields ? 'text' and fields ? 'kind'
         )
         insert into coworker_metrics.errors (fp, test, name, place, msg, stack, first_seen, last_seen, first_v, last_v, count)
         select fields->>'fp', test, max(fields->>'name'), max(fields->>'where'), max(fields->>'msg'), max(fields->>'stack'), min(at), max(at), min(v), max(v), sum(coalesce((fields->>'n')::int, 1))
@@ -105,9 +118,24 @@ export class PgStore implements Store {
   }
   async rows(since: string, test: boolean) {
     const rows = (await this.ro`
-      select e.id, e.at, t.name as who, e.iid, e.type, e.n, e.fields from coworker_metrics.events e left join coworker_metrics.tokens t on t.id = e.token_id
-      where e.at >= ${since}::timestamptz and e.test = ${test} order by e.at limit 200000`) as { id: string | number; at: Date | string; who: string | null; iid: string | null; type: string; n: number; fields: MetricEvent | string }[]
-    return rows.map(r => ({ id: Number(r.id), at: new Date(r.at).toISOString(), who: r.who ?? anonName(r.iid ?? undefined), named: r.who !== null, iid: r.iid ?? undefined, type: r.type, n: r.n, fields: typeof r.fields === 'string' ? (JSON.parse(r.fields) as MetricEvent) : r.fields }))
+      select e.id, e.at, e.iid, e.type, e.n, e.fields from coworker_metrics.events e
+      where e.at >= ${since}::timestamptz and e.test = ${test} order by e.at limit 200000`) as { id: string | number; at: Date | string; iid: string | null; type: string; n: number; fields: MetricEvent | string }[]
+    return rows.map(r => ({ id: Number(r.id), at: new Date(r.at).toISOString(), who: whoOf(r.iid), iid: r.iid ?? undefined, type: r.type, n: r.n, fields: typeof r.fields === 'string' ? (JSON.parse(r.fields) as MetricEvent) : r.fields }))
+  }
+  async raw(q: RawQuery) {
+    const n = (v: string | number | undefined) => v ?? null
+    const rows = (await this.ro`
+      select e.id, e.at, e.iid, e.v, e.app, e.os, e.type, e.n, e.fields from coworker_metrics.events e
+      where e.test = ${q.test} and e.at >= ${q.since}::timestamptz
+        and (${n(q.until)}::timestamptz is null or e.at < ${n(q.until)}::timestamptz)
+        and (${n(q.type)}::text is null or e.type = ${n(q.type)}::text)
+        and (${n(q.what)}::text is null or e.fields->>'what' = ${n(q.what)}::text)
+        and (${n(q.v)}::text is null or e.v = ${n(q.v)}::text)
+        and (${n(q.iid)}::text is null or e.iid = ${n(q.iid)}::text)
+        and (${n(q.fp)}::text is null or e.fields->>'fp' = ${n(q.fp)}::text)
+        and (${n(q.before)}::bigint is null or e.id < ${n(q.before)}::bigint)
+      order by e.id desc limit ${q.limit}`) as { id: string | number; at: Date | string; iid: string | null; v: string | null; app: string | null; os: string | null; type: string; n: number; fields: MetricEvent | string }[]
+    return rows.map(r => ({ id: Number(r.id), at: new Date(r.at).toISOString(), iid: r.iid ?? undefined, v: r.v ?? undefined, app: r.app ?? undefined, os: r.os ?? undefined, type: r.type, n: r.n, fields: typeof r.fields === 'string' ? (JSON.parse(r.fields) as MetricEvent) : r.fields }))
   }
   async errors(test: boolean) {
     const rows = (await this.ro`select fp, name, place, msg, stack, first_seen, last_seen, first_v, last_v, count from coworker_metrics.errors where test = ${test}`) as (Omit<ErrorGroup, 'first_seen' | 'last_seen' | 'count'> & { first_seen: Date; last_seen: Date; count: string | number })[]

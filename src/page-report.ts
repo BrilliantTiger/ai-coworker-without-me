@@ -37,7 +37,7 @@ const EXTRA = `<style>
 <script>
 (function () {
   var box = document.getElementById('rpbox'), text = document.getElementById('rptext'), info = document.getElementById('rpinfo'), count = document.getElementById('rpcount'), send = document.getElementById('rpsend')
-  var kind = 'discomfort', fromAi = false
+  var kind = 'discomfort'
   var WHY = { secret: '비밀값으로 보이는 것이 들어 있어 보내지 않았습니다. 그 부분을 빼고 다시 보내 주세요.', computer: '이 컴퓨터에 관한 것(컴퓨터 이름, 계정 이름, 경로, 주소)이 들어 있어 보내지 않았습니다. 그 부분을 빼고 다시 보내 주세요.', empty: '무슨 일이 있었는지 적어 주세요.', too_long: '글이 너무 깁니다.', off: '이 세션은 수집이 꺼져 있어 보낼 수 없습니다.' }
   function say(t, bad) { info.textContent = t; info.className = bad ? 'bad' : '' }
   function screenNow() {
@@ -49,7 +49,7 @@ const EXTRA = `<style>
   }
   var where = 'viewer'
   function sync() { count.textContent = text.value.length + ' / ${MAX_REPORT}' }
-  document.getElementById('rpopen').addEventListener('click', function () { if (!fromAi) { where = screenNow(); say('', false) } sync(); box.showModal(); text.focus() })
+  document.getElementById('rpopen').addEventListener('click', function () { where = screenNow(); say('', false); sync(); box.showModal(); text.focus() })
   document.getElementById('rpclose').addEventListener('click', function () { box.close() })
   box.addEventListener('click', function (e) { if (e.target === box) box.close() })
   text.addEventListener('input', sync)
@@ -60,38 +60,17 @@ const EXTRA = `<style>
   box.querySelectorAll('[data-kind]').forEach(function (b) {
     b.addEventListener('click', function () { press(b.getAttribute('data-kind')) })
   })
-  // AI가 쓴 신고 글은 여기에 와서 기다린다. 사람이 읽고 「팀에 보내기」를 눌러야 나간다.
-  var seenDraft = ''
-  function loadDraft() {
-    fetch(location.pathname + '/draft', { headers: { 'x-coworker-viewer': '1' } })
-      .then(function (res) { return res.ok ? res.json() : {} })
-      .then(function (d) {
-        if (!d || typeof d.text !== 'string' || !d.text || d.text === seenDraft || box.open) return
-        seenDraft = d.text
-        fromAi = true
-        press(d.kind === 'bug' || d.kind === 'idea' ? d.kind : 'discomfort')
-        text.value = d.text
-        where = 'ai_session'
-        sync()
-        say('AI가 쓴 글입니다. 읽어 보고, 보내려면 「팀에 보내기」를 누르세요. 고쳐도 되고, 보내지 않으려면 닫으면 됩니다.', false)
-        box.showModal()
-      })
-      .catch(function () {})
-  }
-  loadDraft()
-  setInterval(loadDraft, 15000)
   send.addEventListener('click', function () {
     var body = text.value.trim()
     if (!body) return say(WHY.empty, true)
     send.disabled = true
     say('보내는 중…', false)
-    fetch(location.pathname + '/report', { method: 'POST', headers: { 'x-coworker-viewer': '1', 'content-type': 'application/json' }, body: JSON.stringify({ kind: kind, text: body, screen: where, ai: fromAi }) })
+    fetch(location.pathname + '/report', { method: 'POST', headers: { 'x-coworker-viewer': '1', 'content-type': 'application/json' }, body: JSON.stringify({ kind: kind, text: body, screen: where }) })
       .then(function (res) { return res.json().catch(function () { return {} }).then(function (j) { return { ok: res.ok, j: j } }) })
       .then(function (r) {
         send.disabled = false
         if (!r.ok) return say(WHY[r.j.error] || '보내지 못했습니다. 잠시 뒤 다시 해 보세요.', true)
         text.value = ''
-        fromAi = false
         sync()
         say('보냈습니다. coworker 팀이 봅니다. 고맙습니다.', false)
       })

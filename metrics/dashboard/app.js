@@ -1,5 +1,7 @@
 'use strict'
 // coworker 수집 현황. 수집 서버의 /v1/summary 를 읽어 그리고, /v1/changes 로 새 사건을 기다렸다가 다시 그린다.
+// 그래프 아래에 원본 행(/v1/rows)을 표로 보인다. 그래프의 막대와 표의 「원본」을 누르면 그 숫자를 이루는 행만 걸러 보인다.
+// 사람을 가리는 이름은 없다. 묶는 단위는 설치(무작위 설치 id)다.
 // 받은 글(신고 글, 오류 글)은 모두 textContent 로만 넣는다. HTML 로 풀어 넣는 길은 쓰지 않는다. 그림은 SVG 를 직접 그린다.
 ;(function () {
   var cfg = window.METRICS_CONFIG || {}
@@ -7,7 +9,6 @@
   var live = document.getElementById('live')
   var tip = document.getElementById('tip')
   var daysSel = document.getElementById('days')
-  var whoSel = document.getElementById('who')
   var testBox = document.getElementById('test')
   var SVG = 'http://www.w3.org/2000/svg'
   var last = -1
@@ -19,7 +20,7 @@
     grasp: '대화 보기 화면을 연 때부터 그 화면에서 첫 행동(답하기 · 봤음 · 글 쓰기)을 한 때까지의 가운데값. 근사치 — PRD 의 정의(사람이 상황을 말하는 데 걸린 시간)는 사람을 앉혀 재야 한다.',
     opened: '답한 결정 요청 가운데, 요청이 생긴 뒤 답하기 전에 대화 보기 화면에서 그 대화의 원문을 본 비율.',
     edited: '종류나 차례를 사람이 고치는 기능이 아직 없다. 기능이 생기면 이 자리에 센다.',
-    perDay: '사람마다 (기간 안에 생긴 결정 요청 수 ÷ 그 사람의 사건이 하나라도 있던 날 수)를 구해 평균한 것. 「확인만」(봤음 표시)과 「직접 할 일」은 넣지 않았다.',
+    perDay: '설치마다 (기간 안에 생긴 결정 요청 수 ÷ 그 설치의 사건이 하나라도 있던 날 수)를 구해 평균한 것. 「확인만」(봤음 표시)과 「직접 할 일」은 넣지 않았다.',
     decided: '보낸 답 가운데 사람이 정한 답과 AI가 스스로 답한 것의 수. 「답 안 함」은 뺀다. (PRD 01절 문제 5)',
   }
   var PAIN = {
@@ -32,7 +33,9 @@
     'update.rejected': '새 판을 거절', 'update.install_failed': '새 판 설치 실패', 'keeper.took_over': '세션이 닫혀 지킴이가 넘겨받음', 'restore.failed': '브릿지 되살리기 실패',
     'viewer.error': '화면의 요청이 거절됨', 'viewer.script_error': '화면 스크립트 오류', 'spool.dropped': '보내지 못하고 버린 사건', 'delay.ai_slow': 'AI가 받은 글을 10분 넘게 읽지 않음',
   }
-  var USAGE = [['sessions', '세션'], ['bridges', '연 브릿지'], ['connections', '연결'], ['questions', '보낸 질문'], ['answers', '보낸 답'], ['notes', '보낸 알림'], ['agreements', '합의문'], ['received', '받은 글']]
+  // [칸, 이름, 원본 행을 고르는 조건]
+  var USAGE = [['sessions', '세션', { type: 'session' }], ['bridges', '연 브릿지', { type: 'bridge', what: 'opened' }], ['connections', '연결', { type: 'peer', what: 'connected' }], ['questions', '보낸 질문', { type: 'msg' }], ['answers', '보낸 답', { type: 'msg' }], ['notes', '보낸 알림', { type: 'msg' }], ['agreements', '합의문', { type: 'msg' }], ['received', '받은 글', { type: 'msg' }]]
+  var TYPES = { session: '세션', bridge: '브릿지', peer: '연결한 상대', msg: '주고받은 글', task: '사람 결정 요청', delay: '읽기까지 걸린 시간', link: '연결 상태', blocked: '막힌 전송', tool: '도구 호출', listen: '듣기', update: '새 판', keeper: '지킴이', restore: '되살리기', viewer: '대화 보기 화면', rename: '이름 바꾸기', spool: '대기열', error: '오류', report: '직접 남긴 신고' }
   var KINDS = { discomfort: '불편', bug: '버그', idea: '제안' }
 
   function h(tag, cls, text) {
@@ -104,11 +107,19 @@
         }
       }
       var hit = s('rect', { x: x, y: T, width: step, height: H - T - B, class: 'hit', tabindex: 0 })
-      var say = function (ev) { showTip(ev.clientX !== undefined ? ev : { clientX: hit.getBoundingClientRect().left, clientY: hit.getBoundingClientRect().top }, [p.day].concat(p.label)) }
+      var say = function (ev) { showTip(ev.clientX !== undefined ? ev : { clientX: hit.getBoundingClientRect().left, clientY: hit.getBoundingClientRect().top }, [p.day].concat(p.label).concat(opts.pick ? ['누르면 이 날의 원본 행'] : [])) }
       hit.addEventListener('mousemove', say)
       hit.addEventListener('focus', say)
       hit.addEventListener('mouseleave', hideTip)
       hit.addEventListener('blur', hideTip)
+      if (opts.pick) {
+        hit.setAttribute('class', 'hit pick')
+        hit.setAttribute('role', 'button')
+        hit.setAttribute('aria-label', p.day + ' 의 원본 행 보기')
+        var go = function () { hideTip(); showRaw(Object.assign({ day: p.day }, opts.pick)) }
+        hit.addEventListener('click', go)
+        hit.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); go() } })
+      }
       svg.appendChild(hit)
     })
     if (opts.target) {
@@ -162,14 +173,13 @@
     if (!d.events) {
       app.appendChild(h('div', 'blank', null,
         h('h2', '', testBox.checked ? '시험으로 넣은 사건이 없습니다' : '아직 받은 사건이 없습니다'),
-        h('p', '', whoSel.value === 'named' ? '이름 붙은 사람(토큰을 넣은 팀원)이 이 기간에 보낸 사건이 없습니다. 「전체」로 바꾸면 익명 설치의 숫자가 보입니다.' : '수집은 늘 켜져 있습니다. 0.27.0 이상인 coworker 세션이 켜지면 여기에 숫자가 나타납니다.'),
-        h('p', '', null, link('setup.html', '이름으로 보이게 하기 · 수집하는 것'))))
+        h('p', '', '수집은 늘 켜져 있습니다. 0.27.0 이상인 coworker 세션이 켜지면 여기에 숫자가 나타납니다.')))
       return
     }
     // ── PRD 성공 기준 다섯 ──
     var hero = h('section', 'hero')
     hero.appendChild(h('h2', '', 'PRD 성공 기준'))
-    hero.appendChild(h('p', 'heronote', '채연님 PRD 07절의 다섯 가지. 목표는 초안이고, 숫자 아래에 어떻게 셌는지 적었습니다. 기간 ' + d.days.length + '일, 설치 ' + d.installs.n + '개(익명 ' + d.installs.anonymous + '개), 이름 붙은 사람 ' + d.named.length + '명.'))
+    hero.appendChild(h('p', 'heronote', '채연님 PRD 07절의 다섯 가지. 목표는 초안이고, 숫자 아래에 어떻게 셌는지 적었습니다. 기간 ' + d.days.length + '일, 설치 ' + d.installs.n + '개. 모든 설치에서 똑같이 모은 것이고, 사람을 가리는 이름은 없습니다.'))
     var figs = h('div', 'figs')
     ;[
       ['① 놓친 할 일', pct(p.stale.value), '목표 10% 이하', state(p.stale.value, 0.1, true), p.stale.den ? p.stale.den + '개 가운데 ' + p.stale.num + '개' : ''],
@@ -183,39 +193,33 @@
     hero.appendChild(figs)
     app.appendChild(hero)
 
-    // 사람마다의 표에는 이름 붙은 사람만 넣는다. 익명 설치는 위의 숫자와 그래프에 들어 있다.
-    var per = function (fn) { return d.named.map(function (who) { return [who].concat(fn(who)) }) }
     var grid = h('div', 'two')
     var a = section('① 하루 넘게 답하지 않은 결정', DEFS.stale)
-    a.appendChild(chart(d.days.map(function (day) { var x = p.stale.daily[day]; return { day: day, value: x.den ? x.num / x.den : null, label: [x.den ? pct(x.num / x.den) + ' (' + x.num + '/' + x.den + ')' : '해당하는 결정 요청 없음'] } }), { max: 1, target: 0.1, targetLabel: '목표 10%', fmt: pct, zero: true, title: '날마다 하루 넘게 답하지 않은 결정의 비율' }))
-    a.appendChild(table(['사람', '비율', '넘긴 것 / 전체'], per(function (w) { var x = p.stale.byPerson[w]; return x ? [pct(x.den ? x.num / x.den : null), x.num + ' / ' + x.den] : ['—', '—'] })))
+    a.appendChild(chart(d.days.map(function (day) { var x = p.stale.daily[day]; return { day: day, value: x.den ? x.num / x.den : null, label: [x.den ? pct(x.num / x.den) + ' (' + x.num + '/' + x.den + ')' : '해당하는 결정 요청 없음'] } }), { max: 1, target: 0.1, targetLabel: '목표 10%', fmt: pct, zero: true, pick: { type: 'task' }, title: '날마다 하루 넘게 답하지 않은 결정의 비율' }))
     grid.appendChild(a)
     var b = section('② 상황 파악 시간 (근사치)', DEFS.grasp)
-    b.appendChild(chart(d.days.map(function (day) { var v = p.grasp.daily[day]; return { day: day, value: v === null ? null : v / 1000, label: [v === null ? '잰 것 없음' : '가운데값 ' + dur(v)] } }), { target: 30, targetLabel: '목표 30초', fmt: function (v) { return Math.round(v) + '초' }, zero: true, title: '날마다 상황 파악 시간의 가운데값' }))
-    b.appendChild(table(['사람', '가운데값'], per(function (w) { return [dur(p.grasp.byPerson[w])] })))
+    b.appendChild(chart(d.days.map(function (day) { var v = p.grasp.daily[day]; return { day: day, value: v === null ? null : v / 1000, label: [v === null ? '잰 것 없음' : '가운데값 ' + dur(v)] } }), { target: 30, targetLabel: '목표 30초', fmt: function (v) { return Math.round(v) + '초' }, zero: true, pick: { type: 'viewer', what: 'first_action' }, title: '날마다 상황 파악 시간의 가운데값' }))
     b.appendChild(h('p', 'note', '30초 안에 첫 행동을 한 비율: ' + pct(p.grasp.within)))
     grid.appendChild(b)
     var c = section('③ 답하기 전에 원문을 연 비율', DEFS.opened)
-    c.appendChild(chart(d.days.map(function (day) { var x = p.opened.daily[day]; return { day: day, value: x.den ? x.num / x.den : null, label: [x.den ? pct(x.num / x.den) + ' (' + x.num + '/' + x.den + ')' : '답한 결정 요청 없음'] } }), { max: 1, target: 0.3, targetLabel: '목표 30%', fmt: pct, zero: true, title: '날마다 답하기 전에 원문을 연 비율' }))
-    c.appendChild(table(['사람', '비율', '원문을 본 것 / 답한 것'], per(function (w) { var x = p.opened.byPerson[w]; return x ? [pct(x.den ? x.num / x.den : null), x.num + ' / ' + x.den] : ['—', '—'] })))
+    c.appendChild(chart(d.days.map(function (day) { var x = p.opened.daily[day]; return { day: day, value: x.den ? x.num / x.den : null, label: [x.den ? pct(x.num / x.den) + ' (' + x.num + '/' + x.den + ')' : '답한 결정 요청 없음'] } }), { max: 1, target: 0.3, targetLabel: '목표 30%', fmt: pct, zero: true, pick: { type: 'task', what: 'answered' }, title: '날마다 답하기 전에 원문을 연 비율' }))
     grid.appendChild(c)
     var e = section('⑤ 하루에 사람에게 온 할 일 수', DEFS.perDay)
-    e.appendChild(chart(d.days.map(function (day) { var v = p.perDay.daily[day]; return { day: day, value: v, label: ['생긴 결정 요청 ' + v + '개'] } }), { fmt: function (v) { return String(Math.round(v)) }, title: '날마다 생긴 결정 요청 수' }))
-    e.appendChild(table(['사람', '하루 평균'], per(function (w) { return [num(p.perDay.byPerson[w], 1)] })))
+    e.appendChild(chart(d.days.map(function (day) { var v = p.perDay.daily[day]; return { day: day, value: v, label: ['생긴 결정 요청 ' + v + '개'] } }), { fmt: function (v) { return String(Math.round(v)) }, pick: { type: 'task', what: 'created' }, title: '날마다 생긴 결정 요청 수' }))
     grid.appendChild(e)
     var f = section('④ 종류 · 차례를 사람이 고친 비율', DEFS.edited)
     f.appendChild(h('p', 'none', '○ 아직 수집 불가(기능 없음)'))
     grid.appendChild(f)
     var g = section('사람이 정함과 AI가 스스로 답함', DEFS.decided)
     g.appendChild(h('p', 'legend', null, h('span', 'key navy', ''), h('span', '', '사람이 정함 ' + p.decided.human + '개'), h('span', 'key coral', ''), h('span', '', 'AI가 스스로 답함 ' + p.decided.ai + '개'), h('span', 'ratio', '사람이 정한 비율 ' + pct(p.decided.value))))
-    g.appendChild(chart(d.days.map(function (day) { var x = p.decided.daily[day]; return { day: day, value: x.human, second: x.ai, label: ['사람이 정함 ' + x.human + '개', 'AI가 스스로 답함 ' + x.ai + '개'] } }), { fmt: function (v) { return String(Math.round(v)) }, title: '날마다 사람이 정한 답과 AI가 스스로 답한 수' }))
+    g.appendChild(chart(d.days.map(function (day) { var x = p.decided.daily[day]; return { day: day, value: x.human, second: x.ai, label: ['사람이 정함 ' + x.human + '개', 'AI가 스스로 답함 ' + x.ai + '개'] } }), { fmt: function (v) { return String(Math.round(v)) }, pick: { type: 'msg' }, title: '날마다 사람이 정한 답과 AI가 스스로 답한 수' }))
     grid.appendChild(g)
     app.appendChild(grid)
 
     // ── 사용량 ──
     var u = section('사용량', '기간 안의 합과 날마다의 흐름. 결정 요청에 답하기까지 가운데값 ' + dur(d.usage.decide_ms) + ', AI가 받은 글을 읽기까지 ' + dur(d.usage.ai_read_ms) + ', 사람이 화면에서 보기까지 ' + dur(d.usage.human_seen_ms) + ', 끊겼다가 다시 이어지기까지 ' + dur(d.usage.down_ms) + '.')
-    u.appendChild(table(['무엇', '합', '날마다 (' + md(d.days[0]) + ' ~ ' + md(d.days[d.days.length - 1]) + ')'], USAGE.map(function (k) {
-      return [k[1], num(d.usage.totals[k[0]]), spark(d.days.map(function (day) { return d.usage.daily[day][k[0]] }), k[1] + '의 날마다 흐름')]
+    u.appendChild(table(['무엇', '합', '날마다 (' + md(d.days[0]) + ' ~ ' + md(d.days[d.days.length - 1]) + ')', ''], USAGE.map(function (k) {
+      return [k[1], num(d.usage.totals[k[0]]), spark(d.days.map(function (day) { return d.usage.daily[day][k[0]] }), k[1] + '의 날마다 흐름'), rawLink(k[1], k[2])]
     }), 'wide'))
     u.appendChild(h('p', 'note', '세션의 합은 날마다의 세션 수를 더한 것입니다(이틀 켜 둔 세션은 2).'))
     app.appendChild(u)
@@ -223,20 +227,22 @@
     // ── 불편 신호 ──
     var pn = section('불편 신호', '사람이 쓰다가 막히거나 다시 해야 했던 일을 coworker 가 스스로 센 것. 많은 것부터.')
     if (!d.pain.length) pn.appendChild(h('p', 'none', '○ 기간 안에 없음'))
-    else pn.appendChild(table(['신호', '횟수', '겪은 사람', '갈래', '날마다'], d.pain.map(function (x) {
+    else pn.appendChild(table(['신호', '횟수', '겪은 설치', '갈래', '날마다', ''], d.pain.map(function (x) {
+      var key = x.key.split('.')
       var detail = Object.keys(x.detail).sort(function (m, n) { return x.detail[n] - x.detail[m] }).slice(0, 4).map(function (k) { return k + ' ' + x.detail[k] }).join(' · ')
-      return [PAIN[x.key] || x.key, num(x.n), x.people + '명', detail, spark(d.days.map(function (day) { return x.daily[day] }), (PAIN[x.key] || x.key) + '의 날마다 흐름')]
+      return [PAIN[x.key] || x.key, num(x.n), x.installs + '개', detail, spark(d.days.map(function (day) { return x.daily[day] }), (PAIN[x.key] || x.key) + '의 날마다 흐름'), rawLink(PAIN[x.key] || x.key, x.key === 'delay.ai_slow' ? { type: 'delay' } : x.key === 'task.declined' ? { type: 'task', what: 'answered' } : { type: key[0], what: key[1] })]
     }), 'wide'))
     app.appendChild(pn)
 
     // ── 신고 ──
-    var rp = section('직접 남긴 신고', '「불편 · 버그 알리기」 화면과 AI의 report_problem 으로 온 글. 새 것부터.')
+    var rp = section('직접 남긴 신고', '사람이 대화 보기 화면의 「불편 · 버그 알리기」에서 직접 써서 보낸 글. 새 것부터.')
+    rp.appendChild(h('p', 'note', null, rawLink('직접 남긴 신고', { type: 'report' })))
     if (!d.reports.length) rp.appendChild(h('p', 'none', '○ 기간 안에 없음'))
     else {
       var list = h('ul', 'reports')
       d.reports.forEach(function (r) {
         list.appendChild(h('li', '', null,
-          h('div', 'rmeta', (KINDS[r.kind] || r.kind) + ' · ' + r.who + ' · ' + when(r.at) + ' · ' + (r.via === 'ai' ? 'AI가 대신 적음' : '화면에서 적음') + (r.screen ? ' · 화면 ' + r.screen : '') + (r.v ? ' · ' + r.v : '')),
+          h('div', 'rmeta', (KINDS[r.kind] || r.kind) + ' · 설치 ' + short(r.iid) + ' · ' + when(r.at) + (r.screen ? ' · 화면 ' + r.screen : '') + (r.v ? ' · ' + r.v : '')),
           h('div', 'rtext', r.text)))
       })
       rp.appendChild(list)
@@ -247,16 +253,17 @@
     var er = section('버그 · 오류', '같은 지문(오류 이름 + coworker 코드의 줄)끼리 묶었습니다. 「새 오류」는 처음 본 지 3일이 안 된 것.')
     if (!d.errors.groups.length) er.appendChild(h('p', 'none', '○ 기간 안에 없음'))
     else {
-      er.appendChild(chart(d.days.map(function (day) { var v = d.errors.daily[day]; return { day: day, value: v, label: ['오류 ' + v + '번'] } }), { fmt: function (v) { return String(Math.round(v)) }, title: '날마다 오류 수' }))
+      er.appendChild(chart(d.days.map(function (day) { var v = d.errors.daily[day]; return { day: day, value: v, label: ['오류 ' + v + '번'] } }), { fmt: function (v) { return String(Math.round(v)) }, pick: { type: 'error' }, title: '날마다 오류 수' }))
       var vs = Object.keys(d.errors.byVersion).sort()
       er.appendChild(h('p', 'note', '판별 오류 수: ' + vs.map(function (v) { return v + ' — ' + d.errors.byVersion[v] + '번' }).join(' · ')))
       var groups = h('ul', 'errors')
       d.errors.groups.forEach(function (x) {
         var li = h('li', '', null,
           h('div', 'ehead', null, x.isNew ? h('span', 'new', '◆ 새 오류') : null, h('span', 'ename', (x.name || '이름 없음') + (x.where ? ' · ' + x.where : '')), x.fatal ? h('span', 'fatal', '프로세스가 끝남') : null),
-          h('div', 'rmeta', x.n + '번 · ' + x.people + '명 · 처음 ' + when(x.first) + (x.first_v ? ' (' + x.first_v + ')' : '') + ' · 마지막 ' + when(x.last) + ' · 판 ' + (x.versions.join(', ') || '—') + ' · 지문 ' + x.fp))
+          h('div', 'rmeta', x.n + '번 · 설치 ' + x.installs + '개 · 처음 ' + when(x.first) + (x.first_v ? ' (' + x.first_v + ')' : '') + ' · 마지막 ' + when(x.last) + ' · 판 ' + (x.versions.join(', ') || '—') + ' · 지문 ' + x.fp))
         if (x.msg) li.appendChild(h('div', 'rtext', x.msg))
         if (x.stack) li.appendChild(h('pre', 'stack', x.stack))
+        li.appendChild(h('div', 'rmeta', null, rawLink(x.name || '이 오류', { type: 'error', fp: x.fp })))
         groups.appendChild(li)
       })
       er.appendChild(groups)
@@ -271,15 +278,170 @@
     var ins = section('설치와 판', '설치는 컴퓨터마다 만든 무작위 id 로 셉니다(이름 · 계정 · 컴퓨터 이름과 이어지지 않습니다). 판은 그 설치가 마지막으로 보낸 사건의 coworker 판입니다.')
     var vs = Object.keys(d.installs.byVersion).sort(function (x, y) { return d.installs.byVersion[y] - d.installs.byVersion[x] || (x < y ? 1 : -1) })
     var most = vs.reduce(function (m, v) { return Math.max(m, d.installs.byVersion[v]) }, 1)
-    ins.appendChild(table(['coworker 판', '설치', ''], vs.map(function (v) { return [v, num(d.installs.byVersion[v]), bar(d.installs.byVersion[v] / most, v + ' ' + d.installs.byVersion[v] + '개')] })))
-    ins.appendChild(h('p', 'note', '설치 ' + num(d.installs.n) + '개 가운데 익명 ' + num(d.installs.anonymous) + '개.'))
+    ins.appendChild(table(['coworker 판', '설치', '', ''], vs.map(function (v) { return [v, num(d.installs.byVersion[v]), bar(d.installs.byVersion[v] / most, v + ' ' + d.installs.byVersion[v] + '개'), rawLink(v + ' 판', { v: v })] })))
+    ins.appendChild(h('p', 'note', '설치 ' + num(d.installs.n) + '개 · 받은 사건 ' + num(d.events) + '개 · 만든 때 ' + when(d.generated)))
     app.appendChild(ins)
-    var who = section('이름 붙은 사람', '토큰을 넣은 팀원입니다(선택). 토큰은 사람마다 하나이고, 마지막으로 보낸 사건의 coworker 판을 적었습니다.')
-    if (d.named.length) who.appendChild(table(['사람', 'coworker 판'], d.named.map(function (w) { return [w, d.versions[w] || '—'] })))
-    else who.appendChild(h('p', 'none', '○ 이 기간에 이름으로 보낸 사람이 없습니다'))
-    who.appendChild(h('p', 'note', '받은 사건 ' + num(d.events) + '개 · 만든 때 ' + when(d.generated)))
-    app.appendChild(who)
+    fillVersions(vs)
   }
+  var short = function (iid) { return iid ? String(iid).slice(0, 8) : '없음' }
+  // 「원본」 단추. 누르면 아래 원본 데이터 표가 그 조건으로 걸러진다.
+  function rawLink(label, filter) {
+    var b = h('button', 'tolink', '원본')
+    b.type = 'button'
+    b.setAttribute('aria-label', label + '의 원본 행 보기')
+    b.addEventListener('click', function () { showRaw(filter) })
+    return b
+  }
+
+  // ── 원본 데이터 ──
+  var raw = document.getElementById('raw')
+  var rtype = document.getElementById('rtype'), rwhat = document.getElementById('rwhat'), rv = document.getElementById('rv'), riid = document.getElementById('riid'), rday = document.getElementById('rday')
+  var rinfo = document.getElementById('rinfo'), rbody = document.getElementById('rbody'), rmore = document.getElementById('rmore')
+  var rf = { type: '', what: '', v: '', iid: '', day: '', fp: '' }
+  var rrows = [], rnext = null, rround = 0
+  var PAGE = 100
+  rtype.appendChild(new Option('전체', ''))
+  Object.keys(TYPES).forEach(function (k) { rtype.appendChild(new Option(TYPES[k] + ' (' + k + ')', k)) })
+  function fillVersions(vs) {
+    var keep = rf.v
+    rv.textContent = ''
+    rv.appendChild(new Option('전체', ''))
+    vs.forEach(function (v) { rv.appendChild(new Option(v, v)) })
+    if (keep && vs.indexOf(keep) < 0) rv.appendChild(new Option(keep, keep))
+    rv.value = keep
+  }
+  function rawPath(before, limit) {
+    var q = '/v1/rows?days=' + daysSel.value + '&limit=' + limit + (testBox.checked ? '&test=1' : '')
+    ;['type', 'what', 'v', 'iid', 'day', 'fp'].forEach(function (k) { if (rf[k]) q += '&' + k + '=' + encodeURIComponent(rf[k]) })
+    return q + (before ? '&before=' + before : '')
+  }
+  function full(iso) {
+    var d = new Date(iso)
+    var p = function (n) { return (n < 10 ? '0' : '') + n }
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds())
+  }
+  // 그 행의 칸 가운데, 표의 다른 칸에 이미 있는 것을 뺀 나머지를 한 줄로.
+  var COMMON = { t: 1, at: 1, v: 1, os: 1, app: 1, iid: 1, what: 1, n: 1 }
+  function brief(f) {
+    return Object.keys(f).filter(function (k) { return !COMMON[k] }).map(function (k) { var v = typeof f[k] === 'string' ? f[k] : JSON.stringify(f[k]); return k + '=' + (v.length > 40 ? v.slice(0, 40) + '…' : v) }).join(' · ')
+  }
+  function rowEl(r) {
+    var tr = h('tr')
+    tr.appendChild(h('td', 'nowrap', full(r.at)))
+    var id = h('button', 'tolink mono', short(r.iid))
+    id.type = 'button'
+    id.title = r.iid || ''
+    id.setAttribute('aria-label', '설치 ' + (r.iid || '없음') + ' 의 행만 보기')
+    id.addEventListener('click', function () { showRaw({ iid: r.iid || '' }, true) })
+    tr.appendChild(h('td', '', null, id))
+    tr.appendChild(h('td', 'nowrap', r.v || '—'))
+    tr.appendChild(h('td', 'nowrap', (r.app || '—') + ' · ' + (r.os || '—')))
+    tr.appendChild(h('td', 'nowrap', (TYPES[r.type] || r.type) + (r.fields.what ? ' · ' + r.fields.what : '') + (r.n > 1 ? ' ×' + r.n : '')))
+    var det = h('details', 'cells', null, h('summary', '', brief(r.fields) || '칸 보기'), h('pre', 'json', JSON.stringify(r.fields, null, 2)))
+    tr.appendChild(h('td', 'cellcol', null, det))
+    return tr
+  }
+  function rawState() {
+    var on = []
+    if (rf.type) on.push('종류 ' + (TYPES[rf.type] || rf.type))
+    if (rf.what) on.push('갈래 ' + rf.what)
+    if (rf.v) on.push('판 ' + rf.v)
+    if (rf.iid) on.push('설치 ' + short(rf.iid))
+    if (rf.day) on.push('날 ' + rf.day)
+    if (rf.fp) on.push('오류 지문 ' + rf.fp)
+    rinfo.textContent = (on.length ? on.join(' · ') + ' — ' : '') + (rrows.length ? rrows.length + '행을 보이는 중' + (rnext ? ' (더 있음)' : ' (끝)') : '이 조건에 맞는 행이 없습니다')
+    rmore.hidden = !rnext
+  }
+  function syncInputs() {
+    rtype.value = rf.type
+    if (rtype.value !== rf.type) { rtype.appendChild(new Option(rf.type, rf.type)); rtype.value = rf.type }
+    rwhat.value = rf.what
+    rv.value = rf.v
+    if (rv.value !== rf.v) { rv.appendChild(new Option(rf.v, rf.v)); rv.value = rf.v }
+    riid.value = rf.iid
+    rday.value = rf.day
+  }
+  // reset: 처음부터 다시. 아니면 다음 쪽을 붙인다.
+  function loadRaw(reset) {
+    var mine = reset ? ++rround : rround
+    if (reset) rinfo.textContent = '불러오는 중'
+    return get(rawPath(reset ? 0 : rnext, PAGE)).then(function (d) {
+      if (mine !== rround) return
+      if (reset) { rrows = []; rbody.textContent = '' }
+      d.rows.forEach(function (r) { rrows.push(r); rbody.appendChild(rowEl(r)) })
+      rnext = d.next
+      raw.hidden = false
+      rawState()
+    }).catch(function (e) { if (mine === rround) rinfo.textContent = '원본 행을 불러오지 못했습니다 (' + e.message + ')' })
+  }
+  // 새 사건이 왔을 때: 지금 조건의 첫 쪽을 다시 받아, 아직 없는 행만 위에 끼운다.
+  function freshRaw() {
+    var mine = rround
+    var top = rrows.length ? rrows[0].id : 0
+    return get(rawPath(0, PAGE)).then(function (d) {
+      if (mine !== rround) return
+      var add = d.rows.filter(function (r) { return r.id > top })
+      if (!rrows.length) rnext = d.next
+      add.reverse().forEach(function (r) { rrows.unshift(r); rbody.insertBefore(rowEl(r), rbody.firstChild) })
+      rawState()
+    }).catch(function () {})
+  }
+  // 조건을 바꿔 원본 표로 간다. keep: 다른 조건은 그대로 두고 이것만 더한다.
+  function showRaw(filter, keep) {
+    if (!keep) rf = { type: '', what: '', v: '', iid: '', day: '', fp: '' }
+    Object.keys(filter).forEach(function (k) { rf[k] = filter[k] })
+    syncInputs()
+    loadRaw(true)
+    raw.hidden = false
+    raw.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' })
+    document.getElementById('rawtitle').focus({ preventScroll: true })
+  }
+  function fromInputs() {
+    rf.type = rtype.value
+    rf.what = rwhat.value.trim()
+    rf.v = rv.value
+    rf.iid = riid.value.trim()
+    rf.day = rday.value
+    loadRaw(true)
+  }
+  ;[rtype, rv, rday].forEach(function (e) { e.addEventListener('change', fromInputs) })
+  ;[rwhat, riid].forEach(function (e) { e.addEventListener('change', fromInputs); e.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') fromInputs() }) })
+  document.getElementById('rclear').addEventListener('click', function () { rf = { type: '', what: '', v: '', iid: '', day: '', fp: '' }; syncInputs(); loadRaw(true) })
+  rmore.addEventListener('click', function () { loadRaw(false) })
+  // 지금 거른 결과를 모두 받아 파일로 낸다. 한 번에 500행씩, 많아도 MAX_SAVE 행까지.
+  var MAX_SAVE = 50000
+  function gather(done, acc, before) {
+    return get(rawPath(before, 500)).then(function (d) {
+      acc = acc.concat(d.rows)
+      rinfo.textContent = '내려받는 중 · ' + acc.length + '행'
+      if (d.next && acc.length < MAX_SAVE) return gather(done, acc, d.next)
+      return done(acc, !!d.next)
+    })
+  }
+  function cell(v) {
+    var t = v === undefined || v === null ? '' : String(v)
+    if (/^[=+\-@\t\r]/.test(t)) t = "'" + t
+    return /[",\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t
+  }
+  function save(kind) {
+    gather(function (rows, cutOff) {
+      var text = kind === 'json'
+        ? JSON.stringify(rows, null, 1)
+        : '\ufeff' + ['id,at,install_id,version,app,os,type,what,n,fields'].concat(rows.map(function (r) { return [r.id, r.at, r.iid, r.v, r.app, r.os, r.type, r.fields.what, r.n, JSON.stringify(r.fields)].map(cell).join(',') })).join('\r\n') + '\r\n'
+      var a = document.createElement('a')
+      a.href = URL.createObjectURL(new Blob([text], { type: kind === 'json' ? 'application/json' : 'text/csv' }))
+      a.download = 'coworker-rows-' + new Date().toISOString().slice(0, 19).replace(/[:T]/g, '') + '.' + kind
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      setTimeout(function () { URL.revokeObjectURL(a.href) }, 10000)
+      rawState()
+      rinfo.textContent = rows.length + '행을 내려받았습니다' + (cutOff ? ' (' + MAX_SAVE + '행에서 끊었습니다. 조건을 좁혀 나눠 받으세요)' : '') + ' — ' + rinfo.textContent
+    }, [], 0).catch(function (e) { rinfo.textContent = '내려받지 못했습니다 (' + e.message + ')' })
+  }
+  document.getElementById('rcsv').addEventListener('click', function () { save('csv') })
+  document.getElementById('rjson').addEventListener('click', function () { save('json') })
+
   // 가로 막대 하나. 길이는 가장 큰 값에 대한 비율이고, 값은 옆 칸에 글자로 있다.
   function bar(ratio, label) {
     var b = h('div', 'hbar')
@@ -289,11 +451,6 @@
     f.style.width = Math.max(2, Math.round(ratio * 100)) + '%'
     b.appendChild(f)
     return b
-  }
-  function link(href, text) {
-    var a = h('a', '', text)
-    a.href = href
-    return a
   }
   function fail(text) {
     app.textContent = ''
@@ -307,9 +464,11 @@
     })
   }
   function load() {
-    return get('/v1/summary?days=' + daysSel.value + '&who=' + whoSel.value + (testBox.checked ? '&test=1' : '')).then(function (d) {
+    return get('/v1/summary?days=' + daysSel.value + (testBox.checked ? '&test=1' : '')).then(function (d) {
+      var first = last < 0
       last = d.last
       draw(d)
+      if (first || !raw.dataset.on) { raw.dataset.on = '1'; loadRaw(true) } else freshRaw()
       live.textContent = '● 실시간 · ' + when(d.generated)
     })
   }
@@ -335,9 +494,9 @@
       setTimeout(function () { if (mine === round) start() }, 15000)
     })
   }
-  daysSel.addEventListener('change', start)
-  whoSel.addEventListener('change', start)
-  testBox.addEventListener('change', start)
+  var restart = function () { raw.dataset.on = ''; start() }
+  daysSel.addEventListener('change', restart)
+  testBox.addEventListener('change', restart)
   window.addEventListener('scroll', hideTip, { passive: true })
   start()
 })()

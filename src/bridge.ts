@@ -1148,6 +1148,32 @@ const savedPeer = (p: Peer) => ({
 })
 // 이 PC가 잠들었다고 보는 시계의 빈틈. 5초마다 재는데 이만큼 넘게 비면 그동안 멈춰 있었다.
 const TICK_MS = 5000
+// 간격과 기한으로 쓰는 옵션. 0보다 큰 유한한 수일 때만 기본값을 바꾼다.
+const TIME_OPTIONS = ['retryMs', 'maxRetryMs', 'tokenTtlMs', 'connectTimeoutMs', 'pollWaitMs', 'relayTimeoutMs', 'nudgeMs', 'tickMs'] as const
+// 준 옵션 가운데 기본값을 바꿀 것만 남긴다. 값이 undefined 인 칸은 뺀다: 그대로 펼치면 기본값을 undefined 로 덮어쓴다.
+// tickMs 가 undefined 면 setInterval 이 1ms 마다 돌고, nudgeMs 가 undefined 면 「오래 기다린다」 알림이 틱마다 나갔다(0.20.0~0.27.0).
+function givenOptions(options: BridgeOptions): BridgeOptions {
+  const given: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(options)) if (v !== undefined) given[k] = v
+  for (const k of TIME_OPTIONS) if (k in given && !(typeof given[k] === 'number' && Number.isFinite(given[k]) && (given[k] as number) > 0)) delete given[k]
+  return given as BridgeOptions
+}
+// 환경변수로 준 간격. 바르게 준 것만 담는다: 안 준 칸은 아예 없어서 기본값이 남는다.
+export function timeOptions(env: Record<string, string | undefined>): Pick<BridgeOptions, 'nudgeMs' | 'tickMs'> {
+  const ms = (v: string | undefined) => (v && Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : undefined)
+  const nudgeMs = ms(env.COWORKER_NUDGE_MS)
+  const tickMs = ms(env.COWORKER_TICK_MS)
+  return { ...(nudgeMs ? { nudgeMs } : {}), ...(tickMs ? { tickMs } : {}) }
+}
+// 한 대화에 하나만 남기는 알림. AI가 아직 가져가지 않은 것이 있으면 새것으로 바꾼다.
+const ONE_PER_THREAD = new Set<BridgeEvent['type']>(['peer_human_slow', 'peer_ai_silent'])
+function onePerThread(events: BridgeEvent[]): BridgeEvent[] {
+  const last = new Map<string, number>()
+  events.forEach((e, i) => ONE_PER_THREAD.has(e.type) && 'thread' in e && last.set(`${e.type}:${e.thread}`, i))
+  return events.filter((e, i) => !(ONE_PER_THREAD.has(e.type) && 'thread' in e) || last.get(`${e.type}:${e.thread}`) === i)
+}
+// 지금까지 알린 횟수. 저장 파일에 null(NaN 이 저장된 것)이나 다른 값이 남아 있으면 0으로 본다.
+const nudged = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : 0)
 const PAUSE_MS = 30_000
 
 export class Bridge {
@@ -1308,7 +1334,7 @@ export class Bridge {
       relayTimeoutMs: 15_000,
       nudgeMs: 30 * 60_000,
       tickMs: TICK_MS,
-      ...options,
+      ...givenOptions(options),
       relay: options.relay?.trim().replace(/\/+$/, '') || undefined,
     }
     const logsDir = this.opts.home ? pathInside(this.opts.home, 'logs') : undefined
@@ -1440,7 +1466,7 @@ export class Bridge {
     b.seen = new Set(saved.seen)
     b.closedAsks = new Map(saved.closedAsks)
     // 「다른 세션이 이어받았다」는 알림은 넘겨준 세션의 것이다. 이어받은 쪽에는 넘기지 않는다.
-    b.events = (saved.events ?? []).filter(e => e.type !== 'moved')
+    b.events = onePerThread((saved.events ?? []).filter(e => e.type !== 'moved'))
     b.viewerAddress = saved.viewer
     if (isToken(saved.relaySecret)) b.keptRelaySecret = saved.relaySecret
     for (const q of saved.asking ?? []) if (q && isThreadId(q.thread)) b.asking.set(q.thread, q)
@@ -4440,6 +4466,8 @@ export class Bridge {
   // 상대 AI가 이쪽 글을 가져가 읽고도(read_by_ai) 답하지 않으면, 읽은 때부터 nudgeMs 마다 한 번 알린다(peer_human_slow 와 같은 간격).
   // 이쪽이 마지막으로 보낸 것이 답이 필요한 질문이거나 사람 확인을 청한 글일 때만 본다. 새 글을 보내면 다시 센다.
   private checkSilent() {
+    const every = this.opts.nudgeMs
+    if (!(Number.isFinite(every) && every > 0)) return
     const t0 = Date.now()
     for (const t of this.threads.values()) {
       if (t.status !== 'waiting_for_peer' || t.self) continue
@@ -4451,8 +4479,8 @@ export class Bridge {
         t.silentNudges = 0
       }
       const waited = t0 - Date.parse(m.marks.read_by_ai)
-      const due = Math.floor(waited / this.opts.nudgeMs)
-      if (due <= (t.silentNudges ?? 0)) continue
+      const due = Math.floor(waited / every)
+      if (!(due > nudged(t.silentNudges))) continue
       t.silentNudges = due
       const silent: Extract<BridgeEvent, { type: 'peer_ai_silent' }> = {
         type: 'peer_ai_silent',
@@ -4472,10 +4500,12 @@ export class Bridge {
 
   private checkWaits() {
     this.checkSilent()
+    const every = this.opts.nudgeMs
+    if (!(Number.isFinite(every) && every > 0)) return
     const t0 = Date.now()
     const asking = [...this.threads.values()].filter(t => t.status === 'peer_checking_with_their_human' && t.humanSince)
     if (!asking.length) return
-    if (t0 - this.lastWaitPing >= Math.min(60_000, this.opts.nudgeMs)) {
+    if (t0 - this.lastWaitPing >= Math.min(60_000, every)) {
       this.lastWaitPing = t0
       for (const key of new Set(asking.map(t => t.peer))) {
         const peer = this.peers.get(key)
@@ -4484,8 +4514,8 @@ export class Bridge {
     }
     for (const t of asking) {
       const waited = t0 - Date.parse(t.humanSince!)
-      const due = Math.floor(waited / this.opts.nudgeMs)
-      if (due <= (t.nudges ?? 0)) continue
+      const due = Math.floor(waited / every)
+      if (!(due > nudged(t.nudges))) continue
       t.nudges = due
       const slow: Extract<BridgeEvent, { type: 'peer_human_slow' }> = {
         type: 'peer_human_slow',
@@ -4505,6 +4535,8 @@ export class Bridge {
 
   private emit(event: BridgeEvent) {
     if (metricsOn()) this.count(event)
+    // 같은 대화의 같은 알림이 아직 남아 있으면 쌓지 않고 새것 하나로 바꾼다.
+    if (ONE_PER_THREAD.has(event.type) && 'thread' in event) this.events = this.events.filter(e => !(e.type === event.type && 'thread' in e && e.thread === event.thread))
     this.events.push(event)
     for (const wake of [...this.waiters]) wake()
     this.onEvent?.()

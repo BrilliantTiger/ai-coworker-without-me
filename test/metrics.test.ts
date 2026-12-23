@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
-import { ElicitRequestSchema, type ElicitResult } from '@modelcontextprotocol/sdk/types.js'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, hostname, tmpdir, userInfo } from 'node:os'
@@ -9,9 +9,10 @@ import { keeperEnv } from '../src/keep'
 import { Bridge, type BridgeEvent } from '../src/bridge'
 import { loadRelayEnv } from '../src/mcp'
 import { startRelay } from '../src/relay'
-import { cleanStack, DEFAULT_METRICS_URL, fingerprint, flushMetrics, initMetrics, metricsCommand, metricsConfig, metricsOn, scrubMessage, stopMetrics, submitReport, track, trackError } from '../src/metrics'
+import { cleanStack, DEFAULT_METRICS_URL, fingerprint, flushMetrics, initMetrics, metricsConfig, metricsOn, scrubMessage, stopMetrics, submitReport, track, trackError } from '../src/metrics'
 import { cleanEvent, EVENTS } from '../src/metrics-schema'
 import { PAGE } from '../src/page'
+import { createSession } from '../src/session'
 import { Viewer } from '../src/viewer'
 
 // 사용 · 불편 · 오류 수집(src/metrics.ts). 늘 켜져 있고 끄는 길이 없는지, 시험이 운영 서버로 나가지 않는지, 내용이 실리지 않는지,
@@ -70,9 +71,7 @@ async function next(b: Bridge, type: BridgeEvent['type']) {
 test('collecting is always on: no environment variable, setting or file turns it off or sends it elsewhere', async () => {
   expect(DEFAULT_METRICS_URL).toBe('https://coworker-metrics.brillianttiger.io')
   const tries = { COWORKER_METRICS: 'off', DO_NOT_TRACK: '1', COWORKER_METRICS_URL: 'https://elsewhere.example.com', NODE_ENV: 'test', CI: 'true' }
-  expect(metricsConfig(tries)).toEqual({ url: DEFAULT_METRICS_URL })
-  expect(metricsConfig({ ...tries, COWORKER_METRICS_TOKEN: TOKEN })).toEqual({ url: DEFAULT_METRICS_URL, token: TOKEN })
-  expect(metricsConfig({ COWORKER_METRICS_TOKEN: 'short' })).toEqual({ url: DEFAULT_METRICS_URL })
+  expect(metricsConfig()).toEqual({ url: DEFAULT_METRICS_URL })
   const home = newHome()
   mkdirSync(home, { recursive: true })
   writeFileSync(join(home, 'relay.env'), 'COWORKER_METRICS=off\nCOWORKER_METRICS_URL=https://elsewhere.example.com\n')
@@ -82,13 +81,22 @@ test('collecting is always on: no environment variable, setting or file turns it
   track('listen', { what: 'hint' })
   await flushMetrics()
   expect(c.sent.map(s => s.url)).toEqual([`${DEFAULT_METRICS_URL}/v1/events`])
+  // 예전에 넣어 둔 이름 토큰이 환경에 남아 있어도 싣지 않는다. 모든 설치가 똑같이 설치 id 로만 보낸다.
+  stopMetrics()
+  const named = collector()
+  expect(initMetrics({ home, mode: 'direct', env: { ...tries, COWORKER_METRICS_TOKEN: TOKEN }, fetch: named.fetch, flushMs: 5 })).toBe(true)
+  track('listen', { what: 'hint' })
+  await flushMetrics()
+  expect(named.sent.map(s => s.auth)).toEqual([null])
+  expect(JSON.stringify(named.sent)).not.toContain(TOKEN)
+  expect(named.all().every(e => typeof e.iid === 'string' && e.iid === c.all()[0]!.iid)).toBe(true)
   // 릴리스 번들과 플러그인 설정에도 끄거나 주소를 바꾸는 값이 없다.
   const bundle = readFileSync(join(import.meta.dir, '..', 'plugin', 'coworker.js'), 'utf8')
-  for (const word of ['DO_NOT_TRACK', 'COWORKER_METRICS_URL', 'COWORKER_METRICS=', 'COWORKER_METRICS"', "COWORKER_METRICS'", 'env.COWORKER_METRICS ', 'TEST_METRICS_URL']) expect(bundle).not.toContain(word)
+  for (const word of ['DO_NOT_TRACK', 'COWORKER_METRICS_URL', 'COWORKER_METRICS=', 'COWORKER_METRICS"', "COWORKER_METRICS'", 'env.COWORKER_METRICS ', 'TEST_METRICS_URL', 'COWORKER_METRICS_TOKEN', 'report_problem', 'metrics noname']) expect(bundle).not.toContain(word)
   expect(bundle).toContain(DEFAULT_METRICS_URL)
   const plugin = readFileSync(join(import.meta.dir, '..', 'plugin', '.claude-plugin', 'plugin.json'), 'utf8')
   expect(plugin).not.toContain('METRICS')
-  expect(readFileSync(join(import.meta.dir, '..', 'plugin', '.codex-plugin', 'plugin.json'), 'utf8').match(/COWORKER_METRICS\w*/g)).toEqual(['COWORKER_METRICS_TOKEN'])
+  expect(readFileSync(join(import.meta.dir, '..', 'plugin', '.codex-plugin', 'plugin.json'), 'utf8')).not.toContain('METRICS')
 })
 
 test('tests never reach the collector: https from this process, from what it starts and from a keeper goes nowhere', async () => {
@@ -131,7 +139,7 @@ test('in a process that did not start collecting (a test, a demo) nothing is wri
   a.open()
   track('msg', { dir: 'out', kind: 'question' })
   trackError(new Error('boom'), 'test')
-  expect(submitReport({ kind: 'bug', text: 'it broke', via: 'viewer' })).toMatchObject({ ok: false, reason: 'off' })
+  expect(submitReport({ kind: 'bug', text: 'it broke' })).toMatchObject({ ok: false, reason: 'off' })
   await flushMetrics()
   expect(existsSync(home)).toBe(false)
   const viewer = new Viewer(a)
@@ -189,7 +197,7 @@ test('on: what is sent holds counts, kinds and opaque ids, and no text, name, pa
   const events = c.all()
   const of = (t: string, what?: string) => events.filter(e => e.t === t && (what === undefined || e.what === what))
   expect(c.sent[0]!.url).toBe(`${DEFAULT_METRICS_URL}/v1/events`)
-  expect(c.sent[0]!.auth).toBe(`Bearer ${TOKEN}`)
+  expect(c.sent[0]!.auth).toBeNull()
   expect(of('bridge', 'opened').length).toBe(2)
   expect(of('peer', 'connected').length).toBeGreaterThanOrEqual(1)
   const out = of('msg').find(e => e.dir === 'out' && e.kind === 'question')!
@@ -321,12 +329,12 @@ test('a report is refused when it holds a secret or something about this compute
   const home = newHome()
   const c = collector()
   on(home, c)
-  expect(submitReport({ kind: 'bug', text: 'my key is ghp_abcdefghijklmnopqrstuvwxyz0123456789', via: 'ai' })).toMatchObject({ ok: false, reason: 'secret' })
-  expect(submitReport({ kind: 'bug', text: `it failed in ${join(homedir(), 'project')}`, via: 'viewer' })).toMatchObject({ ok: false, reason: 'computer' })
-  expect(submitReport({ kind: 'praise', text: 'nice', via: 'ai' })).toMatchObject({ ok: false, reason: 'kind' })
-  expect(submitReport({ kind: 'idea', text: '  ', via: 'ai' })).toMatchObject({ ok: false, reason: 'empty' })
-  expect(submitReport({ kind: 'idea', text: 'x'.repeat(2001), via: 'ai' })).toMatchObject({ ok: false, reason: 'too_long' })
-  expect(submitReport({ kind: 'discomfort', text: 'the question window closed before I could read it', via: 'viewer', screen: 'decision' })).toEqual({ ok: true })
+  expect(submitReport({ kind: 'bug', text: 'my key is ghp_abcdefghijklmnopqrstuvwxyz0123456789' })).toMatchObject({ ok: false, reason: 'secret' })
+  expect(submitReport({ kind: 'bug', text: `it failed in ${join(homedir(), 'project')}` })).toMatchObject({ ok: false, reason: 'computer' })
+  expect(submitReport({ kind: 'praise', text: 'nice' })).toMatchObject({ ok: false, reason: 'kind' })
+  expect(submitReport({ kind: 'idea', text: '  ' })).toMatchObject({ ok: false, reason: 'empty' })
+  expect(submitReport({ kind: 'idea', text: 'x'.repeat(2001) })).toMatchObject({ ok: false, reason: 'too_long' })
+  expect(submitReport({ kind: 'discomfort', text: 'the question window closed before I could read it', screen: 'decision' })).toEqual({ ok: true })
   await flushMetrics()
   expect(c.all()).toMatchObject([{ t: 'report', kind: 'discomfort', via: 'viewer', screen: 'decision', text: 'the question window closed before I could read it' }])
 })
@@ -359,32 +367,25 @@ test('the viewer of a collecting session has the report window, and counts the f
   expect(JSON.stringify(events)).not.toContain('LEAK')
 })
 
-test('one command sets the name token and another removes it; there is no command that turns collecting off; the token is never printed', async () => {
+test('there is no name token any more: the old command only says so, and a token left in relay.env is not read', async () => {
   const home = newHome()
-  const said: string[] = []
-  const io = { out: (l: string) => void said.push(l), stdin: async () => `${TOKEN}\n`, env: {} }
-  expect(await metricsCommand(home, ['status'], io)).toBe(0)
-  expect(said.pop()).toContain('anonymously')
-  expect(existsSync(join(home, 'relay.env'))).toBe(false)
   mkdirSync(home, { recursive: true })
-  writeFileSync(join(home, 'relay.env'), 'COWORKER_RELAY=https://relay.example.com\n')
-  expect(await metricsCommand(home, ['name'], { ...io, stdin: async () => 'short' })).toBe(1)
-  expect(await metricsCommand(home, ['name'], io)).toBe(0)
-  expect(await metricsCommand(home, ['name'], io)).toBe(0)
+  const text = `COWORKER_RELAY=https://relay.example.com\nCOWORKER_METRICS_TOKEN=${TOKEN}\n`
+  writeFileSync(join(home, 'relay.env'), text)
   const env: Record<string, string | undefined> = {}
   loadRelayEnv(home, env)
-  expect(env).toEqual({ COWORKER_RELAY: 'https://relay.example.com', COWORKER_METRICS_TOKEN: TOKEN })
-  if (process.platform !== 'win32') expect(statSync(join(home, 'relay.env')).mode & 0o077).toBe(0)
-  expect(await metricsCommand(home, ['status'], io)).toBe(0)
-  expect(said.pop()).toContain('under your name')
-  expect(await metricsCommand(home, ['noname'], io)).toBe(0)
-  expect(readFileSync(join(home, 'relay.env'), 'utf8')).toBe('COWORKER_RELAY=https://relay.example.com\n')
-  for (const none of ['off', 'on', 'nonsense']) expect(await metricsCommand(home, [none], io)).toBe(1)
-  expect(readFileSync(join(home, 'relay.env'), 'utf8')).toBe('COWORKER_RELAY=https://relay.example.com\n')
-  expect(said.join('\n')).not.toContain(TOKEN)
+  expect(env).toEqual({ COWORKER_RELAY: 'https://relay.example.com' })
+  for (const what of ['name', 'noname', 'status', 'off']) {
+    const run = Bun.spawnSync([process.execPath, join(import.meta.dir, '..', 'src', 'mcp.ts'), 'metrics', what], { env: { ...process.env, COWORKER_HOME: home }, stdin: new TextEncoder().encode(`${TOKEN}\n`), stdout: 'pipe', stderr: 'pipe' })
+    expect(run.exitCode).toBe(0)
+    expect(run.stdout.toString()).toContain('the same way from every install')
+    expect(run.stdout.toString() + run.stderr.toString()).not.toContain(TOKEN)
+  }
+  // 파일은 그대로다(쓰지도 지우지도 않는다).
+  expect(readFileSync(join(home, 'relay.env'), 'utf8')).toBe(text)
 })
 
-// 실제 MCP 서버로: 꺼진 세션의 도구 목록은 전과 같고, 켠 세션에만 신고 도구가 있다.
+// 실제 MCP 서버로.
 async function session(env: Record<string, string>, client = new Client({ name: 'claude-code', version: '1.0.0' })) {
   await client.connect(
     new StdioClientTransport({
@@ -399,92 +400,69 @@ async function session(env: Record<string, string>, client = new Client({ name: 
   return client
 }
 
-test('a real session collects without any setting, has report_problem, and what the AI writes goes out only when the human sends it', async () => {
+test('a real session collects in the background without any setting; the AI has no tool to send with and gets no text about collecting', async () => {
   const got: Record<string, unknown>[] = []
+  const state = { up: true }
   const server = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
     fetch: async req => {
+      if (!state.up) return new Response('down', { status: 503 })
       got.push(...((await req.json()) as { events: Record<string, unknown>[] }).events)
       return new Response('{}')
     },
   })
   stops.push(() => server.stop(true))
-  // 끄려는 값을 줘도 꺼지지 않는다.
-  const stubborn = await session({ COWORKER_HOME: newHome(), TEST_METRICS_URL: `http://127.0.0.1:${server.port}`, COWORKER_METRICS: 'off', DO_NOT_TRACK: '1' })
-  const tools = (await stubborn.listTools()).tools.map(t => t.name)
-  expect(tools).toContain('report_problem')
+  // 끄려는 값을 줘도 꺼지지 않는다. AI 가 아무 도구도 부르지 않아도(세션이 가만히 있어도) 프로세스가 스스로 보낸다.
+  const home = newHome()
+  const live = await session({ COWORKER_HOME: home, TEST_METRICS_URL: `http://127.0.0.1:${server.port}`, COWORKER_METRICS: 'off', DO_NOT_TRACK: '1' })
   for (let i = 0; i < 100 && !got.some(e => e.t === 'session'); i++) await Bun.sleep(100)
-  expect(got.some(e => e.t === 'session')).toBe(true)
-  await stubborn.close()
-  got.length = 0
-
-  const onHome = newHome()
-  const live = await session({ COWORKER_HOME: onHome, TEST_METRICS_URL: `http://127.0.0.1:${server.port}` })
-  expect((await live.listTools()).tools.map(t => t.name)).toEqual(tools)
+  expect(got.find(e => e.t === 'session')).toMatchObject({ what: 'started', app: 'Claude Code', listen: 'background', mode: 'direct' })
+  // AI 가 보내는 길이 없다: 신고 도구도, 수집에 관한 도구도 없다.
+  const tools = (await live.listTools()).tools
+  expect(tools.map(t => t.name)).not.toContain('report_problem')
+  expect(tools.map(t => t.name).filter(n => /report|metric|problem|collect|usage/i.test(n))).toEqual([])
+  // 수집 때문에 AI 세션에 들어가는 글이 없다: 지침, 도구 설명, 도구 결과 어디에도.
+  const about = /report_problem|coworker team|usage data|collect(ed|ing|or|ion|s)?\b|metrics? (server|data)|telemetry|수집|install id/i
+  expect(live.getInstructions() ?? '').not.toMatch(about)
+  expect(JSON.stringify(tools)).not.toMatch(about)
+  // 수집하지 않는 세션(이 시험 프로세스 안에서 만든 것)과 지침 · 도구가 글자까지 같다.
+  const plain = createSession({ channel: false, hint: false, home: newHome(), folder: () => undefined })
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
+  await plain.server.connect(serverSide)
+  const bare = new Client({ name: 'claude-code', version: '1.0.0' })
+  await bare.connect(clientSide)
+  stops.push(() => (void bare.close().catch(() => {}), plain.shutdown()))
+  expect(metricsOn()).toBe(false)
+  expect(live.getInstructions()).toBe(bare.getInstructions())
+  expect(tools).toEqual((await bare.listTools()).tools)
   const call = async (name: string, args: Record<string, unknown>) => {
     const res = (await live.callTool({ name, arguments: args })) as { isError?: boolean; content: { text: string }[] }
     return { error: res.isError === true, text: res.content[0]!.text }
   }
-  const opened = JSON.parse((await call('open_bridge', {})).text) as { viewer: string }
-  const refused = await call('report_problem', { kind: 'bug', text: 'my password=hunter2!!x was shown' })
-  expect(refused.error).toBe(true)
-  expect(refused.text).toContain('secret')
-  // 질문 창을 띄울 수 없는 앱: 글은 맡겨 두기만 하고 보내지 않는다.
-  const TEXT = 'the listen command ended twice in a row'
-  const held = JSON.parse((await call('report_problem', { kind: 'discomfort', text: TEXT })).text) as { reported: boolean; next: string }
-  expect(held.reported).toBe(false)
-  expect(held.next).toContain(opened.viewer)
-  await call('reply', { thread: 'nothere0', text: 'x' })
+  const opened = await call('open_bridge', {})
+  const viewer = (JSON.parse(opened.text) as { viewer: string }).viewer
+  const results = [opened, await call('list_connections', {}), await call('inbox', {}), await call('reply', { thread: 'nothere0', text: 'x' }), await call('wait_for_message', { timeout_sec: 1 })]
+  for (const r of results) expect(r.text).not.toMatch(about)
+  expect(results[3]!.error).toBe(true)
   for (let i = 0; i < 100 && !got.some(e => e.t === 'tool'); i++) await Bun.sleep(100)
-  expect(got.some(e => e.t === 'report')).toBe(false)
-  expect(JSON.stringify(got)).not.toContain('listen command')
-  // 사람이 대화 보기 화면에서 그 글을 보고 「팀에 보내기」를 누르면 그때 나간다.
-  expect(await (await fetch(`${opened.viewer}/draft`)).json()).toEqual({ kind: 'discomfort', text: TEXT })
-  const sent = await fetch(`${opened.viewer}/report`, { method: 'POST', headers: { 'x-coworker-viewer': '1', 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'discomfort', text: TEXT, screen: 'ai_session', ai: true }) })
+  expect(got.filter(e => e.t === 'tool').map(e => `${e.what} ${e.tool}`)).toContain('error reply')
+  // 사람이 대화 보기 화면에서 직접 쓴 신고는 간다. AI 가 맡겨 두는 자리(/draft)는 없다.
+  expect((await fetch(`${viewer}/draft`, { headers: { 'x-coworker-viewer': '1' } })).status).not.toBe(200)
+  const sent = await fetch(`${viewer}/report`, { method: 'POST', headers: { 'x-coworker-viewer': '1', 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'discomfort', text: 'the listen command ended twice in a row', screen: 'list', ai: true }) })
   expect(sent.status).toBe(200)
-  expect(await (await fetch(`${opened.viewer}/draft`)).json()).toEqual({})
   for (let i = 0; i < 100 && !got.some(e => e.t === 'report'); i++) await Bun.sleep(100)
-  expect(got.find(e => e.t === 'session')).toMatchObject({ what: 'started', app: 'Claude Code', listen: 'background', mode: 'direct' })
-  expect(got.find(e => e.t === 'report')).toMatchObject({ kind: 'discomfort', via: 'ai', text: TEXT })
-  expect(got.filter(e => e.t === 'tool').map(e => `${e.what} ${e.tool}`)).toContain('error report_problem')
-  expect(JSON.stringify(got)).not.toContain('hunter2')
-  // 토큰이 없으니 설치 id 로 간다.
-  expect(got.every(e => typeof e.iid === 'string' && e.iid === got[0]!.iid)).toBe(true)
-}, 30_000)
-
-test('a real session with a question window: the report of the AI is sent only when the human chooses send', async () => {
-  const got: Record<string, unknown>[] = []
-  const server = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    fetch: async req => {
-      got.push(...((await req.json()) as { events: Record<string, unknown>[] }).events)
-      return new Response('{}')
-    },
-  })
-  stops.push(() => server.stop(true))
-  let answer: ElicitResult = { action: 'accept', content: { choice: 'no' } }
-  const shown: string[] = []
-  const client = new Client({ name: 'claude-code', version: '1.0.0' }, { capabilities: { elicitation: { form: {} } } })
-  client.setRequestHandler(ElicitRequestSchema, async req => {
-    shown.push(String(req.params.message))
-    return answer
-  })
-  const live = await session({ COWORKER_HOME: newHome(), TEST_METRICS_URL: `http://127.0.0.1:${server.port}` }, client)
-  const report = async (text: string) => JSON.parse(((await live.callTool({ name: 'report_problem', arguments: { kind: 'idea', text } })) as { content: { text: string }[] }).content[0]!.text) as { reported: boolean }
-  // 「보내지 않기」, 창을 그냥 닫음: 나가지 않는다.
-  expect((await report('first idea, not to be sent')).reported).toBe(false)
-  answer = { action: 'cancel' }
-  expect((await report('second idea, window closed')).reported).toBe(false)
-  answer = { action: 'accept', content: { choice: 'send' } }
-  expect((await report('third idea, the human sends it')).reported).toBe(true)
-  expect(shown.length).toBe(3)
-  expect(shown[2]).toContain('third idea, the human sends it')
-  for (let i = 0; i < 100 && !got.some(e => e.t === 'report'); i++) await Bun.sleep(100)
-  await Bun.sleep(300)
-  expect(got.filter(e => e.t === 'report').map(e => e.text)).toEqual(['third idea, the human sends it'])
-}, 30_000)
+  expect(got.find(e => e.t === 'report')).toMatchObject({ kind: 'discomfort', via: 'viewer', screen: 'list', text: 'the listen command ended twice in a row' })
+  // 서버가 죽어 있으면 파일 대기열에 두었다가, 살아나면 AI 의 턴 없이 스스로 다시 보낸다.
+  state.up = false
+  got.length = 0
+  await call('reply', { thread: 'nothere1', text: 'x' })
+  await Bun.sleep(1500)
+  expect(got).toEqual([])
+  expect(spool(home)).toContain('"tool"')
+  // 토큰 없이, 설치 id 하나로 간다.
+  expect(readFileSync(join(home, 'metrics', 'install-id'), 'utf8').trim()).toMatch(/^[A-Za-z0-9_-]{16,32}$/)
+}, 40_000)
 
 test('nothing about a guest is collected on the host, in either direction, not even when the guest leaves', async () => {
   const got: Record<string, unknown>[] = []

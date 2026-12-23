@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
-import { Bridge, guestLimitsFrom, isRelayOnly, parsePorts, pathInside, routeId, type SavedBridge } from './bridge'
+import { Bridge, guestLimitsFrom, isRelayOnly, parsePorts, pathInside, routeId, timeOptions, type SavedBridge } from './bridge'
 import { LinkLog } from './linklog'
 import { fromLinkLog, metricsOn } from './metrics'
 import { osNotify } from './notify'
@@ -202,8 +202,7 @@ async function guard(home: string, id: string): Promise<number> {
         relayKey: process.env.COWORKER_RELAY_KEY || undefined,
         relayOnly: isRelayOnly(process.env.COWORKER_RELAY_ONLY),
         saveTo: path,
-        nudgeMs: Number(process.env.COWORKER_NUDGE_MS) || undefined,
-        tickMs: Number(process.env.COWORKER_TICK_MS) || undefined,
+        ...timeOptions(process.env),
         keeper: true,
         guestLimits: guestLimitsFrom(process.env),
       })
