@@ -70,13 +70,21 @@
 
   // ── 표와 칸 ──────────────────────────────────────────────────────────────
   var STARTERS = [
-    ['사건 종류마다 몇 건', "select type as 종류, fields->>'what' as 갈래, sum(n) as 건수\nfrom events\ngroup by 1, 2\norder by 건수 desc"],
-    ['날마다 사건 수와 설치 수', "select date_trunc('day', at)::date as 날, count(*) as 사건, count(distinct iid) as 설치\nfrom events\ngroup by 1\norder by 1"],
-    ['판 · OS 마다 설치 수', 'select v as 판, os, count(distinct iid) as 설치\nfrom events\ngroup by 1, 2\norder by 1, 2'],
-    ['읽기까지 걸린 시간(가운데값, 초)', "select fields->>'stage' as 단계,\n  round((percentile_cont(0.5) within group (order by (fields->>'ms')::int) / 1000)::numeric, 1) as 가운데값_초,\n  count(*) as 건수\nfrom events\nwhere type = 'delay'\ngroup by 1"],
-    ['질문과 그 답 붙이기(events 끼리)', "select q.id, q.at as 물은_때, a.at as 답한_때, a.fields->>'by' as 답한_쪽,\n  round(extract(epoch from a.at - q.at)) as 걸린_초\nfrom events q\njoin events a on a.fields->>'thread' = q.fields->>'thread' and a.sid = q.sid\n  and a.type = 'msg' and a.fields->>'kind' = 'answer' and a.fields->>'dir' = 'in' and a.at > q.at\nwhere q.type = 'msg' and q.fields->>'kind' = 'question' and q.fields->>'dir' = 'out'\norder by q.at desc"],
-    ['오류 묶음', 'select name as 오류, place as 난_곳, count as 횟수, first_v as 처음_판, last_v as 마지막_판, last_seen as 마지막\nfrom errors\norder by last_seen desc'],
-    ['신고 목록', 'select r.at as 때, r.kind as 종류, r.body as 글, r.screen as 화면, r.v as 판, e.iid as 설치\nfrom reports r join events e on e.id = r.event_id\norder by r.at desc'],
+    ["사건 종류마다 몇 건","select type as 종류, fields->>'what' as 갈래, sum(n) as 건수\nfrom events\ngroup by 1, 2\norder by 건수 desc",{"kind":"hbar","x":0,"ys":[2],"series":-1,"agg":"sum","sort":"desc","top":20,"log":false,"labels":false,"second":-1,"title":"","size":-1}],
+    ["날마다 사건 수와 설치 수","select date_trunc('day', at)::date as 날, count(*) as 사건, count(distinct iid) as 설치\nfrom events\ngroup by 1\norder by 1",{"kind":"line","x":0,"ys":[1],"series":-1,"agg":"sum","sort":"none","top":0,"log":false,"labels":false,"second":-1,"title":"","size":-1}],
+    ["PRD ① 하루 넘게 답하지 않은 결정 요청","-- 생긴 지 24시간이 지났거나 이미 답한 결정 요청 가운데, 24시간 안에 답하지 않은 것의 비율(%).\n-- 「답 안 함」은 답으로 치지 않고, 브릿지가 닫혀 끝난 것은 뺀다. 목표는 10% 이하.\nwith t as (\n  select iid, fields->>'task' as task,\n    min(at) filter (where fields->>'what' = 'created') as 생긴_때,\n    min(at) filter (where fields->>'what' = 'answered' and coalesce(fields->>'how', 'answered') = 'answered') as 답한_때,\n    bool_or(fields->>'what' = 'answered' and fields->>'opened_source' = 'true') as 원문_열음,\n    bool_or(fields->>'what' = 'ended') as 끝남\n  from events\n  where type = 'task' and fields ? 'task'\n  group by 1, 2\n)\nselect 생긴_때::date as 날,\n  round(100.0 * count(*) filter (where 답한_때 is null or 답한_때 - 생긴_때 > interval '24 hours') / count(*), 1) as 하루_넘긴_비율,\n  count(*) filter (where 답한_때 is null or 답한_때 - 생긴_때 > interval '24 hours') as 하루_넘김,\n  count(*) as 결정_요청\nfrom t\nwhere 생긴_때 is not null\n  and not (끝남 and 답한_때 is null)\n  and (답한_때 - 생긴_때 <= interval '24 hours' or now() - 생긴_때 >= interval '24 hours')\ngroup by 1\norder by 1",{"kind":"bar","x":0,"ys":[1],"series":-1,"agg":"sum","sort":"none","top":0,"log":false,"labels":false,"second":-1,"title":"","size":-1}],
+    ["PRD ② 상황 파악 시간","-- 대화 보기 화면을 연 때부터 첫 행동까지 걸린 시간(근사치). 목표는 가운데값 30초 이하.\nselect date_trunc('day', at)::date as 날,\n  round((percentile_cont(0.5) within group (order by (fields->>'ms')::numeric) / 1000)::numeric, 1) as 가운데값_초,\n  round(100.0 * count(*) filter (where (fields->>'ms')::numeric <= 30000) / count(*), 1) as 삼십초_안_비율,\n  count(*) as 건수\nfrom events\nwhere type = 'viewer' and fields->>'what' = 'first_action' and fields ? 'ms'\ngroup by 1\norder by 1",{"kind":"line","x":0,"ys":[1],"series":-1,"agg":"sum","sort":"none","top":0,"log":false,"labels":false,"second":-1,"title":"","size":-1}],
+    ["PRD ③ 답하기 전에 원문을 연 비율","-- 답한 결정 요청 가운데, 답하기 전에 대화 보기 화면에서 그 대화를 본 것의 비율(%). 목표는 30% 이하.\nwith t as (\n  select iid, fields->>'task' as task,\n    min(at) filter (where fields->>'what' = 'created') as 생긴_때,\n    min(at) filter (where fields->>'what' = 'answered' and coalesce(fields->>'how', 'answered') = 'answered') as 답한_때,\n    bool_or(fields->>'what' = 'answered' and fields->>'opened_source' = 'true') as 원문_열음,\n    bool_or(fields->>'what' = 'ended') as 끝남\n  from events\n  where type = 'task' and fields ? 'task'\n  group by 1, 2\n)\nselect 생긴_때::date as 날,\n  round(100.0 * count(*) filter (where 원문_열음) / count(*), 1) as 원문_연_비율,\n  count(*) filter (where 원문_열음) as 원문_열음,\n  count(*) as 답한_결정\nfrom t\nwhere 생긴_때 is not null and 답한_때 is not null\ngroup by 1\norder by 1",{"kind":"bar","x":0,"ys":[1],"series":-1,"agg":"sum","sort":"none","top":0,"log":false,"labels":false,"second":-1,"title":"","size":-1}],
+    ["PRD ④ 대신: 사람이 정한 답과 AI 가 스스로 한 답","-- ④(사람이 고친 비율)는 아직 모으지 않는다. 그 자리에, 보낸 답을 누가 정했는지를 본다.\nselect date_trunc('day', at)::date as 날, fields->>'by' as 정한_쪽, sum(n) as 답\nfrom events\nwhere type = 'msg' and fields->>'dir' = 'out' and fields->>'kind' = 'answer'\ngroup by 1, 2\norder by 1, 2",{"kind":"stack","x":0,"ys":[2],"series":1,"agg":"sum","sort":"none","top":0,"log":false,"labels":false,"second":-1,"title":"","size":-1}],
+    ["PRD ⑤ 설치마다 하루에 온 결정 요청","-- 설치마다 (생긴 결정 요청 수 ÷ 그 설치의 사건이 하나라도 있던 날 수).\nwith 쓴_날 as (\n  select iid, count(distinct at::date) as 날수 from events group by 1\n), 요청 as (\n  select iid, count(*) as 수 from events where type = 'task' and fields->>'what' = 'created' group by 1\n)\nselect d.iid as 설치, coalesce(r.수, 0) as 결정_요청, d.날수 as 쓴_날, round(coalesce(r.수, 0)::numeric / d.날수, 2) as 하루에\nfrom 쓴_날 d\nleft join 요청 r using (iid)\norder by 하루에 desc",{"kind":"hbar","x":0,"ys":[3],"series":-1,"agg":"sum","sort":"desc","top":20,"log":false,"labels":false,"second":-1,"title":"","size":-1}],
+    ["불편 신호: 무엇이 몇 번, 몇 설치에서","select type as 종류, coalesce(fields->>'what', fields->>'reason', fields->>'kind') as 갈래, sum(n) as 횟수, count(distinct iid) as 설치\nfrom events\nwhere type in ('link', 'blocked', 'tool', 'restore', 'spool', 'listen', 'update', 'keeper')\ngroup by 1, 2\norder by 횟수 desc",{"kind":"hbar","x":1,"ys":[2],"series":0,"agg":"sum","sort":"desc","top":20,"log":false,"labels":false,"second":-1,"title":"","size":-1}],
+    ["오류: 판 · OS 마다","select v as 판, os, fields->>'name' as 오류, sum(n) as 횟수, count(distinct iid) as 설치\nfrom events\nwhere type = 'error'\ngroup by 1, 2, 3\norder by 횟수 desc",{"kind":"stack","x":0,"ys":[3],"series":1,"agg":"sum","sort":"none","top":0,"log":false,"labels":false,"second":-1,"title":"","size":-1}],
+    ["오류 묶음","select name as 오류, place as 난_곳, count as 횟수, first_v as 처음_판, last_v as 마지막_판, last_seen as 마지막\nfrom errors\norder by last_seen desc"],
+    ["설치 추이: 쓴 설치와 새 설치","with 첫날 as (\n  select iid, min(at)::date as 날 from events group by 1\n)\nselect d.날, d.쓴_설치, coalesce(f.새_설치, 0) as 새_설치\nfrom (select at::date as 날, count(distinct iid) as 쓴_설치 from events group by 1) d\nleft join (select 날, count(*) as 새_설치 from 첫날 group by 1) f using (날)\norder by 1",{"kind":"line","x":0,"ys":[1,2],"series":-1,"agg":"sum","sort":"none","top":0,"log":false,"labels":false,"second":-1,"title":"","size":-1}],
+    ["판 · OS 마다 설치 수","select v as 판, os, count(distinct iid) as 설치\nfrom events\ngroup by 1, 2\norder by 1, 2",{"kind":"stack","x":0,"ys":[2],"series":1,"agg":"sum","sort":"none","top":0,"log":false,"labels":false,"second":-1,"title":"","size":-1}],
+    ["읽기까지 걸린 시간(가운데값, 초)","select fields->>'stage' as 단계,\n  round((percentile_cont(0.5) within group (order by (fields->>'ms')::int) / 1000)::numeric, 1) as 가운데값_초,\n  count(*) as 건수\nfrom events\nwhere type = 'delay'\ngroup by 1",{"kind":"bar","x":0,"ys":[1],"series":-1,"agg":"sum","sort":"none","top":0,"log":false,"labels":true,"second":-1,"title":"","size":-1}],
+    ["질문과 그 답 붙이기(events 끼리)","select q.id, q.at as 물은_때, a.at as 답한_때, a.fields->>'by' as 답한_쪽,\n  round(extract(epoch from a.at - q.at)) as 걸린_초\nfrom events q\njoin events a on a.fields->>'thread' = q.fields->>'thread' and a.sid = q.sid\n  and a.type = 'msg' and a.fields->>'kind' = 'answer' and a.fields->>'dir' = 'in' and a.at > q.at\nwhere q.type = 'msg' and q.fields->>'kind' = 'question' and q.fields->>'dir' = 'out'\norder by q.at desc"],
+    ["신고 목록","select r.at as 때, r.kind as 종류, r.body as 글, r.screen as 화면, r.v as 판, e.iid as 설치\nfrom reports r join events e on e.id = r.event_id\norder by r.at desc"]
   ]
   function fieldExpr(f) {
     if (f.kind === '수') return "(fields->>'" + f.name + "')::bigint as " + f.name
@@ -160,21 +168,28 @@
   }
 
   // ── 돌리기 ──────────────────────────────────────────────────────────────
-  function run() {
+  function run() { go(null) }
+  function go(build) {
     if (running) running.abort()
-    var sql = editor.get()
+    var sql = build ? '' : editor.get()
+    $('bstatus').textContent = ''
     var started = Date.now()
     $('error').hidden = true
     $('run').disabled = true
     $('status').textContent = '묻는 중…'
-    var mine = (running = api('/v1/query', { sql: sql, tz: $('tz').value, limit: Number($('limit').value), test: $('test').checked }))
+    var body = { tz: $('tz').value, limit: Number($('limit').value), test: $('test').checked }
+    if (build) body.build = build
+    else body.sql = sql
+    var mine = (running = api('/v1/query', body))
     mine.then(function (r) {
       if (running !== mine) return
       running = null
       $('run').disabled = false
       $('status').textContent = ''
-      if (r.status !== 200) return showError(r.body, sql)
+      if (r.status !== 200) return build ? builderError(r.body) : showError(r.body, sql)
       result = r.body
+      // 고른 것으로 만든 조회: 서버가 만든 SQL 이 함께 온다. 편집기에 넣어, 거기서 고쳐 다시 돌릴 수 있게 한다.
+      if (build) { sql = String(r.body.sql || ''); editor.set(sql) }
       result.sql = sql
       result.took = Date.now() - started
       view = { sort: null, hidden: {}, order: result.columns.map(function (_, i) { return i }), page: 0 }
@@ -745,10 +760,216 @@
     remember()
   }
 
+  // ── 고르기로 만들기 ─────────────────────────────────────────────────────
+  // 여기서 고른 것은 서버가 SQL 로 바꾼다(metrics/builder.ts). 이름은 서버가 가진 목록에서만 찾고, 넣은 값은 매개변수로 간다.
+  var OPS = [['eq', '같다'], ['ne', '다르다'], ['in', '이 중 하나 (쉼표로)'], ['contains', '글자를 품는다'], ['gt', '보다 크다'], ['ge', '이상'], ['lt', '보다 작다'], ['le', '이하'], ['last_days', '최근 며칠'], ['notnull', '값이 있다'], ['null', '비어 있다']]
+  var UNITS = [['', '그대로'], ['hour', '시'], ['day', '일'], ['week', '주'], ['month', '월']]
+  var FNS = [['count', '개수'], ['distinct', '고유 수'], ['sum', '합'], ['avg', '평균'], ['median', '중앙값'], ['percentile', '백분위'], ['min', '최소'], ['max', '최대']]
+  var ALIAS = ['a', 'b', 'c', 'd']
+  var fresh = function (from) { return { from: from, joins: [], where: [], group: [], measures: [{ fn: 'count', ref: '', p: '90' }], order: '', dir: 'desc', limit: '' } }
+  var bs = fresh('events')
+  var fieldList = null
+  function btables() { return [bs.from].concat(bs.joins.map(function (j) { return j.table })) }
+  function tableOf(name) { return schema.tables.filter(function (t) { return t.name === name })[0] }
+  // fields 안의 칸: 이름마다 하나. 수로 적힌 칸은 수로 읽는다.
+  function fields() {
+    if (fieldList) return fieldList
+    var seen = {}
+    fieldList = []
+    schema.events.forEach(function (e) { e.fields.forEach(function (f) { if (!seen[f.name]) { seen[f.name] = 1; fieldList.push({ name: f.name, num: f.kind === '수' }) } }) })
+    fieldList.sort(function (x, y) { return x.name < y.name ? -1 : 1 })
+    return fieldList
+  }
+  // 고를 수 있는 칸. upTo 앞의 표들에서, only 가 있으면 그 표에서만.
+  function refs(upTo, only) {
+    var out = [], names = btables()
+    names.forEach(function (name, t) {
+      if (t >= upTo || (only !== undefined && t !== only)) return
+      var table = tableOf(name)
+      if (!table) return
+      var pre = names.length > 1 ? ALIAS[t] + ' · ' : ''
+      var hasFields = false
+      table.columns.forEach(function (c) { if (/json/.test(c.type)) hasFields = true; else out.push({ value: t + '|c|' + c.name, label: pre + c.name, type: c.type }) })
+      if (hasFields) fields().forEach(function (f) { out.push({ value: t + '|f|' + f.name + (f.num ? '|n' : ''), label: pre + 'fields 안 ' + f.name + (f.num ? ' (수)' : ''), type: f.num ? 'numeric' : 'text' }) })
+    })
+    return out
+  }
+  function typeOfRef(value) { var r = refs(9).filter(function (x) { return x.value === value })[0]; return r ? r.type : '' }
+  function firstRef(upTo, only, want) { var list = refs(upTo, only); var r = (want && list.filter(function (x) { return want(x.type) })[0]) || list[0]; return r ? r.value : '' }
+  function toRef(v) { var p = String(v).split('|'); var r = { t: Number(p[0]) }; if (p[1] === 'f') { r.f = p[2]; if (p[3] === 'n') r.num = true } else r.c = p[2]; return r }
+  function refSelect(value, upTo, only, onChange, label, extra) {
+    var s = h('select')
+    s.setAttribute('aria-label', label)
+    if (extra) s.appendChild(option('', extra, value === ''))
+    refs(upTo, only).forEach(function (r) { s.appendChild(option(r.value, r.label, r.value === value)) })
+    s.addEventListener('change', function () { onChange(s.value) })
+    return s
+  }
+  function pick(list, value, onChange, label) {
+    var s = h('select')
+    s.setAttribute('aria-label', label)
+    list.forEach(function (o) { s.appendChild(option(o[0], o[1], o[0] === value)) })
+    s.addEventListener('change', function () { onChange(s.value) })
+    return s
+  }
+  function typed(value, onChange, label, placeholder, narrow) {
+    var i = h('input', narrow ? 'narrow' : null)
+    i.type = 'text'
+    i.value = value || ''
+    i.placeholder = placeholder || ''
+    i.setAttribute('aria-label', label)
+    i.addEventListener('input', function () { onChange(i.value) })
+    return i
+  }
+  function small(text, onClick) { var b = h('button', 'btn small', text); b.type = 'button'; b.addEventListener('click', onClick); return b }
+  // 표가 바뀌거나 빠지면 그 표의 칸을 고른 줄은 뺀다.
+  function dropRefs(t) {
+    var keep = function (x) { return String(x.ref).split('|')[0] !== String(t) }
+    bs.where = bs.where.filter(keep)
+    bs.group = bs.group.filter(keep)
+    bs.measures = bs.measures.filter(keep)
+    bs.order = ''
+  }
+  function section(box, label, rows, addLabel, onAdd) {
+    var sec = h('div', 'bsec')
+    sec.appendChild(h('span', 'blabel', label))
+    var list = h('div', 'brows')
+    rows.forEach(function (r) { list.appendChild(r) })
+    if (addLabel) { var add = h('div', 'brow'); add.appendChild(small(addLabel, onAdd)); list.appendChild(add) }
+    sec.appendChild(list)
+    box.appendChild(sec)
+  }
+  function outputs() {
+    var label = function (v) { var r = refs(9).filter(function (x) { return x.value === v })[0]; return r ? r.label : '' }
+    return bs.group.map(function (g) { return label(g.ref) + (g.unit ? ' (' + UNITS.filter(function (u) { return u[0] === g.unit })[0][1] + ')' : '') }).concat(bs.measures.map(function (m) { return FNS.filter(function (f) { return f[0] === m.fn })[0][1] + (m.ref ? ' ' + label(m.ref) : '') }))
+  }
+  function drawBuilder() {
+    if (!schema) return
+    var box = $('bbody')
+    box.textContent = ''
+    var n = btables().length
+    var again = drawBuilder
+    var r0 = h('div', 'brow')
+    r0.appendChild(pick(schema.tables.map(function (t) { return [t.name, t.name + ' — ' + t.about] }), bs.from, function (v) { bs = fresh(v); again() }, '표'))
+    section(box, '표', [r0])
+    section(box, '잇기', bs.joins.map(function (j, i) {
+      var k = i + 1, r = h('div', 'brow')
+      r.appendChild(pick([['inner', '양쪽에 다 있는 행만'], ['left', '앞 표의 행은 모두']], j.kind, function (v) { j.kind = v }, '잇는 방식'))
+      r.appendChild(pick(schema.tables.map(function (t) { return [t.name, ALIAS[k] + ' · ' + t.name] }), j.table, function (v) {
+        j.table = v
+        dropRefs(k)
+        j.right = firstRef(k + 1, k)
+        bs.joins.forEach(function (later, li) { if (li > i && String(later.left).split('|')[0] === String(k)) later.left = firstRef(li + 1) })
+        again()
+      }, '이을 표'))
+      r.appendChild(refSelect(j.left, k, undefined, function (v) { j.left = v }, '앞 표의 칸'))
+      r.appendChild(h('span', 'beq', '='))
+      r.appendChild(refSelect(j.right, k + 1, k, function (v) { j.right = v }, '이을 표의 칸'))
+      if (k === bs.joins.length) r.appendChild(small('빼기', function () { bs.joins.pop(); dropRefs(k); again() }))
+      return r
+    }), bs.joins.length < 3 ? '표 잇기' : '', function () {
+      var k = bs.joins.length + 1
+      var j = { kind: 'inner', table: bs.from === 'events' ? 'events' : 'events', left: '', right: '' }
+      bs.joins.push(j)
+      // 흔한 잇기를 먼저 골라 둔다: 신고는 실려 온 사건과, 오류는 지문으로, 사건끼리는 세션으로.
+      var guess = bs.from === 'reports' && k === 1 ? ['0|c|event_id', '1|c|id'] : bs.from === 'errors' && k === 1 ? ['0|c|fp', '1|f|fp'] : [(k - 1) + '|c|sid', k + '|c|sid']
+      var has = function (v, upTo, only) { return refs(upTo, only).some(function (x) { return x.value === v }) }
+      j.left = has(guess[0], k) ? guess[0] : firstRef(k)
+      j.right = has(guess[1], k + 1, k) ? guess[1] : firstRef(k + 1, k)
+      again()
+    })
+    section(box, '거르기', bs.where.map(function (w, i) {
+      var r = h('div', 'brow')
+      r.appendChild(refSelect(w.ref, n, undefined, function (v) { w.ref = v; again() }, '거를 칸'))
+      r.appendChild(pick(OPS, w.op, function (v) { w.op = v; again() }, '견주기'))
+      if (w.op !== 'null' && w.op !== 'notnull') r.appendChild(typed(w.value, function (v) { w.value = v }, '값', w.op === 'in' ? 'msg, task' : w.op === 'last_days' ? '14' : isTime(kindName(typeOfRef(w.ref))) ? '2026-12-23' : '값', w.op === 'last_days'))
+      r.appendChild(small('빼기', function () { bs.where.splice(i, 1); again() }))
+      return r
+    }), bs.where.length < 12 ? '조건 더하기' : '', function () { bs.where.push({ ref: firstRef(n), op: 'eq', value: '' }); again() })
+    section(box, '묶기', bs.group.map(function (g, i) {
+      var r = h('div', 'brow')
+      r.appendChild(refSelect(g.ref, n, undefined, function (v) { g.ref = v; if (!isTime(kindName(typeOfRef(v)))) g.unit = ''; again() }, '묶을 칸'))
+      if (isTime(kindName(typeOfRef(g.ref)))) r.appendChild(pick(UNITS, g.unit, function (v) { g.unit = v; again() }, '시간 단위'))
+      r.appendChild(small('빼기', function () { bs.group.splice(i, 1); bs.order = ''; again() }))
+      return r
+    }), bs.group.length < 4 ? '묶을 칸 더하기' : '', function () { var t = refs(n).some(function (x) { return x.value === '0|c|at' }) && !bs.group.length ? '0|c|at' : firstRef(n, undefined, function (type) { return isTime(kindName(type)) }); bs.group.push({ ref: t, unit: isTime(kindName(typeOfRef(t))) ? 'day' : '' }); again() })
+    section(box, '셈', bs.measures.map(function (m, i) {
+      var r = h('div', 'brow')
+      r.appendChild(pick(FNS, m.fn, function (v) {
+        m.fn = v
+        var needsNum = /^(sum|avg|median|percentile)$/.test(v)
+        if (v !== 'count' && (!m.ref || (needsNum && !isNum(kindName(typeOfRef(m.ref)))))) m.ref = firstRef(n, undefined, needsNum ? function (type) { return isNum(kindName(type)) } : null)
+        again()
+      }, '셈'))
+      r.appendChild(refSelect(m.ref, n, undefined, function (v) { m.ref = v; again() }, '셀 칸', m.fn === 'count' ? '행 수' : ''))
+      if (m.fn === 'percentile') r.appendChild(typed(m.p, function (v) { m.p = v }, '몇 번째 백분위', '90', true))
+      r.appendChild(small('빼기', function () { bs.measures.splice(i, 1); bs.order = ''; again() }))
+      return r
+    }), bs.measures.length < 6 ? '셈 더하기' : '', function () { bs.measures.push({ fn: 'count', ref: '', p: '90' }); again() })
+    var ro = h('div', 'brow')
+    var outs = outputs()
+    ro.appendChild(pick([['', outs.length ? '묶은 칸 차례로' : '정하지 않음']].concat(outs.map(function (o, i) { return [String(i + 1), (i + 1) + '번째 칸: ' + o] })), bs.order, function (v) { bs.order = v }, '정렬할 칸'))
+    ro.appendChild(pick([['desc', '큰 것부터'], ['asc', '작은 것부터']], bs.dir, function (v) { bs.dir = v }, '정렬 방향'))
+    ro.appendChild(typed(bs.limit, function (v) { bs.limit = v }, '행 수', '행 수 (비우면 전부)', false))
+    section(box, '정렬', [ro])
+  }
+  // 서버가 준 칸의 형을 화면이 쓰는 이름으로(isNum · isTime 이 아는 이름).
+  function kindName(type) { return /timestamp|date/.test(type) ? 'timestamptz' : /int|numeric|real|double/.test(type) ? 'numeric' : type }
+  function spec() {
+    var s = { from: bs.from }
+    if (bs.joins.length) s.joins = bs.joins.map(function (j) { return { table: j.table, kind: j.kind, on: [{ left: toRef(j.left), right: toRef(j.right) }] } })
+    if (bs.where.length) s.where = bs.where.map(function (w) {
+      var o = { ref: toRef(w.ref), op: w.op }
+      if (w.op === 'in') o.value = String(w.value || '').split(',').map(function (x) { return x.trim() }).filter(Boolean)
+      else if (w.op === 'last_days') o.value = Number(w.value)
+      else if (w.op !== 'null' && w.op !== 'notnull') o.value = String(w.value === undefined || w.value === null ? '' : w.value).trim()
+      return o
+    })
+    if (bs.group.length) s.group = bs.group.map(function (g) { var o = { ref: toRef(g.ref) }; if (g.unit) o.unit = g.unit; return o })
+    if (bs.measures.length) s.measures = bs.measures.map(function (m) { var o = { fn: m.fn }; if (m.ref) o.ref = toRef(m.ref); if (m.fn === 'percentile') o.p = Number(m.p || 90); return o })
+    if (bs.order) s.order = [{ i: Number(bs.order), dir: bs.dir }]
+    if (String(bs.limit).trim()) s.limit = Number(bs.limit)
+    return s
+  }
+  var BUILD_ERRORS = [
+    [/^value: not a number/, '수를 넣을 자리에 수가 아닌 값이 있습니다.'],
+    [/^value: a date like/, '날짜는 2026-12-23 또는 2026-12-23T09:00 처럼 넣어 주세요.'],
+    [/^value: not true or false/, '참 · 거짓 칸에는 true 나 false 를 넣어 주세요.'],
+    [/^where in: give at least one value/, '「이 중 하나」에는 값을 쉼표로 나눠 하나 이상 넣어 주세요.'],
+    [/^last days:/, '「최근 며칠」에는 1 에서 3650 사이의 수를 넣고, 때를 담은 칸에만 쓸 수 있습니다.'],
+    [/^contains:/, '「글자를 품는다」는 글 칸에만 쓸 수 있습니다.'],
+    [/^(sum|avg|median|percentile): only on a number/, '합 · 평균 · 중앙값 · 백분위는 수 칸에만 쓸 수 있습니다.'],
+    [/^percentile:/, '백분위는 0 과 100 사이의 수로 넣어 주세요(예: 90).'],
+    [/^limit:/, '행 수는 1 에서 5,000 사이의 수로 넣어 주세요.'],
+    [/^order:/, '정렬할 칸을 다시 골라 주세요.'],
+    [/^too many values/, '넣은 값이 너무 많습니다(모두 합쳐 50개까지).'],
+  ]
+  function builderError(body) {
+    var msg = String((body && body.error) || '')
+    var known = BUILD_ERRORS.filter(function (e) { return e[0].test(msg) })[0]
+    $('run').disabled = false
+    $('status').textContent = ''
+    if (body && (body.position !== undefined || body.code)) return showError(body, editor.get())
+    $('bstatus').textContent = known ? known[1] : '조회를 만들지 못했습니다: ' + msg
+  }
+
   // ── 시작 ────────────────────────────────────────────────────────────────
   editor = makeEditor()
   STARTERS.forEach(function (s, i) { $('starter').appendChild(option(i, s[0])) })
-  $('starter').addEventListener('change', function () { var s = STARTERS[Number($('starter').value)]; if (s) setSql(s[1], true); $('starter').value = '' })
+  $('starter').addEventListener('change', function () {
+    var s = STARTERS[Number($('starter').value)]
+    $('starter').value = ''
+    if (!s) return
+    // 예시에는 어울리는 그래프가 함께 있다.
+    pending = s[2] ? { chart: s[2], tab: 'chart' } : null
+    if (!s[2]) tab('table')
+    setSql(s[1], true)
+  })
+  $('brun').addEventListener('click', function () { go(spec()) })
+  $('bshow').addEventListener('click', function () {
+    $('bstatus').textContent = ''
+    api('/v1/query', { build: spec(), dry: true }).then(function (r) { if (r.status !== 200) return builderError(r.body); editor.set(String(r.body.sql || '')); editor.focus() }, function () { builderError({ error: '수집 서버에 닿지 않습니다.' }) })
+  })
   $('run').addEventListener('click', run)
   $('tabtable').addEventListener('click', function () { tab('table') })
   $('tabchart').addEventListener('click', function () { tab('chart') })
@@ -767,6 +988,7 @@
     if (r.status !== 200) { $('schema').textContent = ''; $('schema').appendChild(h('p', 'empty', r.status === 503 ? '이 서버에는 분석용 DB 계정이 아직 없습니다.' : '표 목록을 읽지 못했습니다(' + r.status + ').')); return }
     schema = r.body
     drawSchema()
+    drawBuilder()
   }, function () { $('schema').textContent = ''; $('schema').appendChild(h('p', 'empty', '수집 서버에 닿지 않습니다.')) })
   pending = fromAddress()
   if (pending) {
