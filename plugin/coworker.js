@@ -17043,7 +17043,7 @@ import { createHash as createHash4, randomBytes } from "crypto";
 import { appendFileSync as appendFileSync2, mkdirSync as mkdirSync4, readdirSync, readFileSync as readFileSync2, renameSync as renameSync2, statSync, unlinkSync, writeFileSync as writeFileSync3 } from "fs";
 import { join as join2 } from "path";
 // package.json
-var version2 = "0.27.0";
+var version2 = "0.28.0";
 
 // src/guest.ts
 import { realpathSync } from "fs";
