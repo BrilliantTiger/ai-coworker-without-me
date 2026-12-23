@@ -183,8 +183,12 @@ test.skipIf(!DB)('with PostgreSQL: the analysis role reads the three tables and 
     expect((await one('select count(*)::int from events')).rows).toEqual([[8]])
     expect((await one('select count(*)::int from events', { test: true })).rows).toEqual([[9]])
     expect((await one('select count(*)::int from events', { test: 'yes' })).rows).toEqual([[8]])
-    expect((await one("select set_config('coworker.show_test', 'on', false) is not null")).rows).toEqual([[true]])
-    expect((await one('select count(*)::int from events')).rows).toEqual([[8]])
+    // 조회가 세션에 남긴 설정은 같은 접속을 쓰는 다음 조회로 넘어가지 않는다(접속은 돌려 쓴다. 그래서 여러 번 본다).
+    for (let i = 0; i < 4; i++) expect((await one("select set_config('coworker.show_test', 'on', false) is not null, set_config('search_path', 'pg_catalog', false) is not null, set_config('timezone', 'UTC', false) is not null")).rows).toEqual([[true, true, true]])
+    for (let i = 0; i < 8; i++) {
+      expect((await one('select count(*)::int from events')).rows).toEqual([[8]])
+      expect((await one("select current_setting('coworker.show_test', true), current_setting('search_path'), current_setting('timezone'), current_setting('transaction_read_only')")).rows).toEqual([['off', 'coworker_metrics', 'Asia/Seoul', 'on']])
+    }
 
     // 행 수 한도: 넘으면 잘랐다고 알린다.
     const cut = await one('select g from generate_series(1, 1000) g')
@@ -256,6 +260,35 @@ test.skipIf(!DB)('with PostgreSQL: the analysis role reads the three tables and 
     expect(JSON.stringify(schema)).not.toMatch(/token|batches/)
     expect(schema.events.map(e => e.type)).toEqual(Object.keys(EVENTS))
     expect(schema.events.find(e => e.type === 'delay')!.fields.find(f => f.name === 'stage')!.values).toEqual(['ai_read', 'human_seen'])
+
+    // 고른 것으로 만든 조회(build): 손으로 쓴 조회와 같은 답이 나오고, 만든 SQL 이 함께 온다. 그 글을 그대로 다시 돌려도 같다.
+    const built = await one('', { build: { from: 'events', where: [{ ref: { t: 0, c: 'type' }, op: 'in', value: ['msg', 'delay', "x' or '1'='1"] }], group: [{ ref: { t: 0, c: 'type' } }, { ref: { t: 0, c: 'at' }, unit: 'day' }], measures: [{ fn: 'count' }, { fn: 'distinct', ref: { t: 0, c: 'iid' } }, { fn: 'median', ref: { t: 0, f: 'ms', num: true } }] } }) as unknown as Result & { sql: string }
+    expect(built.columns.map(c => c.name)).toEqual(['type', 'at_일', '개수', '고유_수_iid', '중앙값_ms'])
+    expect(built.columns[1]).toEqual({ name: 'at_일', type: 'date' })
+    expect(built.rows).toEqual([['delay', '2026-12-23T00:00:00.000Z', 2, 1, 5100], ['msg', '2026-12-23T00:00:00.000Z', 2, 2, null]])
+    expect(built.rows).toEqual((await one("select type, date_trunc('day', at)::date, count(*), count(distinct iid), percentile_cont(0.5) within group (order by (fields->>'ms')::numeric) from events where type in ('msg', 'delay') group by 1, 2 order by 1, 2")).rows)
+    expect(built.sql).toContain(`where a."type" in ('msg', 'delay', 'x'' or ''1''=''1')`)
+    expect((await one(built.sql)).rows).toEqual(built.rows)
+    // 날짜를 묶는 기준은 조회의 시간대를 따른다(02:20Z 는 한국의 11:20).
+    const hours = await one('', { build: { from: 'events', where: [{ ref: { t: 0, c: 'type' }, op: 'eq', value: 'session' }], group: [{ ref: { t: 0, c: 'at' }, unit: 'hour' }], measures: [{ fn: 'count' }] }, tz: 'UTC' })
+    expect(hours.rows).toEqual([['2026-12-23T02:00:00.000Z', 2]])
+    // 표끼리, events 끼리 잇기.
+    const joined = await one('', { build: { from: 'reports', joins: [{ table: 'events', on: [{ left: { t: 0, c: 'event_id' }, right: { c: 'id' } }] }], columns: [{ t: 0, c: 'kind' }, { t: 0, c: 'body' }, { t: 1, c: 'iid' }] } })
+    expect(joined.rows).toEqual([['bug', '창이 닫힌다', A]])
+    const selfJoin = await one('', { build: { from: 'events', joins: [{ table: 'events', kind: 'left', on: [{ left: { t: 0, f: 'thread' }, right: { f: 'thread' } }] }], where: [{ ref: { t: 0, c: 'type' }, op: 'eq', value: 'msg' }, { ref: { t: 0, f: 'dir' }, op: 'eq', value: 'out' }, { ref: { t: 1, c: 'type' }, op: 'eq', value: 'delay' }], group: [{ ref: { t: 1, f: 'stage' } }], measures: [{ fn: 'max', ref: { t: 1, f: 'ms', num: true } }] } })
+    expect(selfJoin.rows).toEqual([['ai_read', 1200], ['human_seen', 9000]])
+    // 시험 행은 만든 조회에서도 켰을 때만 보인다. 행 한도도 같다.
+    const listens = { build: { from: 'events', where: [{ ref: { t: 0, c: 'test' }, op: 'eq', value: true }], measures: [{ fn: 'count' }] } }
+    expect((await one('', listens)).rows).toEqual([[0]])
+    expect((await one('', { ...listens, test: true })).rows[0]![0]).toBeGreaterThan(0)
+    // 돌리지 않고 글만 받기.
+    const dry = await ask('', { build: { from: 'errors', columns: [{ t: 0, c: 'name' }], limit: 5 }, dry: true })
+    expect(dry.body).toEqual({ sql: 'select a."name" as "name"\nfrom "errors" as a\nlimit 5' } as never)
+    // 목록에 없는 표 · 칸은 만들지 않는다. 읽을 수 없는 표는 목록에 없다.
+    expect((await ask('', { build: { from: 'tokens' } })).body.error).toBe('no such table: tokens')
+    expect((await ask('', { build: { from: 'batches' } })).body.error).toBe('no such table: batches')
+    expect((await ask('', { build: { from: 'events', columns: [{ t: 0, c: 'token_id' }] } })).body.error).toBe('no such column: token_id')
+    expect((await ask('', { build: 'select 1' })).status).toBe(400)
 
     // 분석 역할로 읽히는 표는 셋뿐이다(시스템 카탈로그 말고).
     const direct = new SQL({ url: as('cm_test_analyst', 'analyst-pw'), max: 1 })

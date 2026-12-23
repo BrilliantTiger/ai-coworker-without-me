@@ -129,10 +129,13 @@ export class PgAnalyst implements Analyst {
     try {
       return await this.sql.begin('read only', async tx => {
         const [{ pid }] = (await tx`select pg_backend_pid() as pid`) as [{ pid: number }]
+        // 접속은 여러 조회가 돌려 쓴다. 앞선 조회가 set_config(…, false)로 세션에 남긴 설정(시험 행 보기, search_path 등)을
+        // 역할의 기본값으로 되돌린 뒤에 이 조회의 것을 건다. 읽기 전용은 RESET ALL 이 건드리지 않는다.
+        await tx.unsafe('reset all')
         await tx.unsafe(`set local statement_timeout = ${Math.round(timeoutMs)}`)
         await tx.unsafe(`set local timezone = '${tz}'`)
         // 시험으로 넣은 행은 켰을 때만 보인다(004_analysis.sql 의 행 단위 정책).
-        if (opts.test) await tx.unsafe("set local coworker.show_test = 'on'")
+        await tx.unsafe(`set local coworker.show_test = '${opts.test ? 'on' : 'off'}'`)
         // 벽시계: 문장 시간 한도가 어떤 까닭으로든 듣지 않아도 이 연결의 조회를 끊는다.
         const timer = setTimeout(() => void this.sql`select pg_cancel_backend(${pid})`.catch(() => {}), wallMs)
         try {

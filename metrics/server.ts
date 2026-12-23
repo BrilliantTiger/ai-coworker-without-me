@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { createHash } from 'node:crypto'
 import { cleanEvent } from '../src/metrics-schema'
+import { buildSql, type Built, type Catalog } from './builder'
 import { checkSql, describe, gate, PgAnalyst, QUERY, SqlError, type Analyst } from './query'
 import { PgStore, type RawQuery, type Store, type Stored, type Token } from './store'
 import { dayOf, summarize } from './summary'
@@ -209,6 +210,16 @@ export function createCollector(store: Store, opts: CollectorOptions = {}) {
   }
 
   // 분석: 표와 칸의 목록, 그리고 SELECT 한 문장.
+  // 분석 역할이 읽을 수 있는 표와 칸. 고른 것으로 조회를 만들 때 이름을 여기서만 찾는다. 1분 동안 기억한다.
+  let known: { at: number; value: Catalog } | undefined
+  async function catalog(analyst: Analyst): Promise<Catalog> {
+    if (known && now() - known.at < 60_000) return known.value
+    const value: Catalog = {}
+    for (const c of await analyst.columns()) (value[c.table] ??= {})[c.column] = c.type
+    known = { at: now(), value }
+    return value
+  }
+
   async function analysis(req: Request, url: URL): Promise<Response> {
     const headers = cors(req)
     const token = await auth(req)
@@ -218,7 +229,7 @@ export function createCollector(store: Store, opts: CollectorOptions = {}) {
     const analyst = opts.analyst
     if (!analyst) return json(503, { error: 'analysis is not set up on this server' }, headers)
     if (url.pathname === '/v1/schema') return json(200, await describe(analyst), headers)
-    let body: { sql?: unknown; params?: unknown; tz?: unknown; limit?: unknown; test?: unknown }
+    let body: { sql?: unknown; params?: unknown; tz?: unknown; limit?: unknown; test?: unknown; build?: unknown; dry?: unknown }
     try {
       const text = await req.text()
       if (text.length > MAX_BODY) return json(413, { error: 'too large' }, headers)
@@ -227,9 +238,17 @@ export function createCollector(store: Store, opts: CollectorOptions = {}) {
     } catch {
       return json(400, { error: 'send JSON: { "sql": "select …" }' }, headers)
     }
-    const checked = checkSql(body.sql)
+    // 고른 것으로 만든 조회(build): 서버가 목록에 있는 이름과 매개변수만으로 SQL 을 만든다. 만든 것도 손으로 쓴 것과 같은 검사와 같은 역할을 지난다.
+    let built: Extract<Built, { ok: true }> | undefined
+    if (body.build !== undefined) {
+      const made = buildSql(body.build, await catalog(analyst))
+      if (!made.ok) return json(400, { error: made.error }, headers)
+      if (body.dry === true) return json(200, { sql: made.text }, headers)
+      built = made
+    }
+    const checked = checkSql(built ? built.sql : body.sql)
     if (!checked.ok) return json(400, { error: checked.error }, headers)
-    const params = body.params === undefined ? [] : body.params
+    const params = built ? built.params : body.params === undefined ? [] : body.params
     if (!Array.isArray(params) || params.length > ql.maxParams || !params.every(p => p === null || typeof p === 'string' || typeof p === 'number' || typeof p === 'boolean')) return json(400, { error: 'params must be a short list of text, numbers, true/false or null' }, headers)
     const limit = Math.min(Math.max(Math.round(Number(body.limit)) || ql.defaultRows, 1), ql.maxRows)
     const tz = typeof body.tz === 'string' ? body.tz : 'Asia/Seoul'
@@ -244,7 +263,7 @@ export function createCollector(store: Store, opts: CollectorOptions = {}) {
       }
       const ms = now() - started
       log(`POST /v1/query 200 ${token.name} ms=${ms} rows=${got.rows.length}${got.truncated ? ` cut=${got.truncated}` : ''} sql=${head}`)
-      return json(200, { ...got, ms, limit }, headers)
+      return json(200, { ...got, ms, limit, ...(built ? { sql: built.text } : {}) }, headers)
     } catch (e) {
       if (!(e instanceof SqlError)) throw e
       log(`POST /v1/query 400 ${token.name} ms=${now() - started} code=${e.info.code ?? ''} sql=${head}`)
