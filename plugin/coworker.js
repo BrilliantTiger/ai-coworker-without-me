@@ -17365,6 +17365,7 @@ var EVENTS = {
   update: { what: en("installed", "rejected", "install_failed"), reason: name(40) },
   keeper: { what: en("waiting", "took_over", "handed_over", "stopped") },
   restore: { what: en("failed") },
+  rename: { who: en("self", "other", "by_other"), result: en("delivered", "queued") },
   spool: { what: en("dropped") },
   error: { name: name(60), code: name(40), where: name(60), stack: { k: "text", max: MAX_STACK }, msg: { k: "text", max: MAX_ERROR_MSG }, fp: id, fatal: bool },
   report: { kind: en(...REPORT_KINDS), text: { k: "text", max: MAX_REPORT }, screen: name(40), via: en("viewer", "ai") }
@@ -18188,7 +18189,7 @@ var MAX_FILE_BYTES = 10 * 1024 * 1024;
 var MAX_FILES = 10;
 var MAX_FILES_BYTES = 30 * 1024 * 1024;
 var BATCH_BYTES = 600 * 1024;
-var CAN = ["files", "refusals", "group", "needs_human", "fixed", "peer_relay", "group_keys", "rooms", "deliver", "handoff"];
+var CAN = ["files", "refusals", "group", "needs_human", "fixed", "peer_relay", "group_keys", "rooms", "deliver", "handoff", "name"];
 var MAX_FIXED_SESSIONS = 5;
 var isGrant = (g) => {
   const v = g;
@@ -18429,6 +18430,7 @@ function fitsRequest(request, reply) {
     case "group":
     case "group_keys":
     case "fixed_grant":
+    case "name":
       return reply === "ok" || reply === "refused";
     default:
       return true;
@@ -18455,9 +18457,14 @@ var awayOf = (away) => typeof away === "string" && away.length <= 40 && !Number.
 var closedNote = (p) => p.away ? { their_ai_session: "closed", since: p.away } : {};
 var MAX_USED = 500;
 var MAX_ENDED = 20;
+var cleanName = (name) => typeof name === "string" ? name.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ").replace(/\s+/g, " ").trim().slice(0, MAX_NAME).trim() : "";
+var RENAMES_PER_MIN = 6;
+var NAME_AHEAD_MS = 60000;
 var savedPeer = (p) => ({
   key: p.key,
   name: p.name,
+  named: p.named,
+  was: p.was?.length ? p.was : undefined,
   about: p.about,
   can: p.can,
   addrs: p.addrs,
@@ -18483,7 +18490,23 @@ class Bridge {
   about;
   key;
   route;
-  name;
+  ownName = "";
+  named = 0;
+  renames = [];
+  renamedLive = false;
+  get name() {
+    return this.ownName;
+  }
+  set name(value) {
+    if (value === this.ownName)
+      return;
+    const was = this.ownName;
+    this.ownName = value;
+    if (!was)
+      return;
+    this.named = Math.max(Date.now(), this.named + 1);
+    this.tellName().catch(() => {});
+  }
   counts = new Map;
   port = 0;
   peers = new Map;
@@ -18640,6 +18663,8 @@ class Bridge {
       projectDir: options.projectDir ?? (typeof saved.projectDir === "string" ? saved.projectDir : undefined),
       keys: { publicKey: fromB64(saved.publicKey), secretKey: fromB64(saved.secretKey) }
     });
+    b.named = typeof saved.named === "number" ? saved.named : 0;
+    b.renamedLive = saved.renamed === true;
     b.about = cleanAbout(saved.about);
     if (saved.guestFiles === false)
       b.guestFiles = false;
@@ -18650,6 +18675,8 @@ class Bridge {
       b.peers.set(p.key, {
         key: p.key,
         name: p.name,
+        named: typeof p.named === "number" ? p.named : undefined,
+        was: Array.isArray(p.was) ? p.was.filter((n) => typeof n === "string").slice(0, 5) : undefined,
         about: cleanAbout(p.about),
         can: cleanCan(p.can),
         addrs: p.outside && !p.host || guestIn ? [] : p.addrs,
@@ -18778,6 +18805,8 @@ class Bridge {
     return {
       v: 1,
       name: this.name,
+      named: this.named,
+      renamed: this.renamedLive || undefined,
       publicKey: toB64(this.keys.publicKey),
       secretKey: toB64(this.keys.secretKey),
       port: this.port,
@@ -18824,6 +18853,8 @@ class Bridge {
   nameFor(peer) {
     const guest = typeof peer === "boolean" ? peer : !!peer?.guest;
     if (!guest)
+      return this.name;
+    if (this.renamedLive && !findComputerInfo({ name: this.name }, [this.projectDir]).length)
       return this.name;
     const name = this.about?.app || this.name.replace(/\s*@\s*.*$/, "").replace(/^.*\u00B7\s*/, "").trim() || "coworker";
     return findComputerInfo({ name }, [this.projectDir]).length ? "coworker" : name;
@@ -20464,6 +20495,7 @@ ${f.evidence}`).join(`
       return answer({
         type: "hello_ack",
         name: this.nameFor(added),
+        named: this.named,
         members: members.map(memberOf),
         ...!isPrivate ? { groupKeys: this.ownGroupKeys() } : {},
         private: isPrivate || undefined,
@@ -20629,11 +20661,13 @@ ${f.evidence}`).join(`
       this.changed();
     this.flush();
     this.learn(peer, hello.about, hello.can);
+    this.noteName(peer, hello.name, hello.named);
     if (peer.joining)
       setTimeout(() => void this.tryJoin(peer), 0);
     return {
       type: "hello_ack",
       name: this.nameFor(peer),
+      named: this.named,
       ...!peer.private ? {
         members: this.groupPeers().filter((p) => p.key !== peer.key).map(memberOf),
         groupKeys: this.ownGroupKeys()
@@ -20698,11 +20732,13 @@ ${f.evidence}`).join(`
         if (isToken(payload.rejoin))
           peer.token = payload.rejoin;
         this.learn(peer, payload.about, payload.can);
+        this.noteName(peer, payload.name, payload.named);
         this.noteAway(peer, payload.away);
         this.notePc(peer, payload.pc);
         return {
           type: "hello_ack",
           name: this.nameFor(peer),
+          named: this.named,
           ...!peer.private ? {
             members: this.groupPeers().filter((p) => p.key !== peer.key).map(memberOf),
             groupKeys: this.ownGroupKeys()
@@ -20742,6 +20778,8 @@ ${f.evidence}`).join(`
       case "mark":
         this.takeMark(peer, payload);
         return { type: "ok" };
+      case "name":
+        return this.takeName(peer, payload);
       case "fixed_grant":
         if (isGuestIn(peer))
           return null;
@@ -21906,6 +21944,7 @@ ${body}`;
     const reply = await this.deliver(peer, this.helloFor(peer, extra));
     if (reply.type === "hello_ack") {
       this.learn(peer, reply.about, reply.can);
+      this.noteName(peer, reply.name, reply.named);
       this.notePc(peer, reply.pc);
       this.refreshKept(peer, reply.addrs, reply.port);
       if (isToken(reply.rejoin)) {
@@ -21921,12 +21960,13 @@ ${body}`;
   }
   helloFor(peer, extra = {}) {
     if (isGuestIn(peer))
-      return { type: "hello", name: this.nameFor(peer), addrs: this.guestAddrs(), port: this.guestPort(), rejoin: this.rejoinFor(peer), about: this.aboutFor(peer), can: this.canFor(peer), away: this.awaySince, ...extra };
+      return { type: "hello", name: this.nameFor(peer), addrs: this.guestAddrs(), port: this.guestPort(), rejoin: this.rejoinFor(peer), about: this.aboutFor(peer), can: this.canFor(peer), away: this.awaySince, named: this.named, ...extra };
     if (peer.guest && peer.host)
-      return { type: "hello", name: this.nameFor(peer), addrs: [], port: peer.port, rejoin: this.rejoinFor(peer), about: this.aboutFor(peer), can: this.canFor(peer), away: this.awaySince, ...extra };
+      return { type: "hello", name: this.nameFor(peer), addrs: [], port: peer.port, rejoin: this.rejoinFor(peer), about: this.aboutFor(peer), can: this.canFor(peer), away: this.awaySince, named: this.named, ...extra };
     return {
       type: "hello",
       name: this.name,
+      named: this.named,
       addrs: this.addrs(),
       port: this.port,
       rejoin: this.rejoinFor(peer),
@@ -21957,6 +21997,130 @@ ${body}`;
     this.outbox.push({ id: randomUUID(), peer: peer.key, payload: this.helloFor(peer, extra), since: Date.now() });
     this.dirty();
     this.wakePoll(peer.key);
+  }
+  async rename(name, to) {
+    const clean = cleanName(name);
+    if (!clean)
+      throw new Error("a name cannot be empty");
+    const minute = Date.now() - 60000;
+    this.renames = this.renames.filter((t) => t > minute);
+    if (this.renames.length >= RENAMES_PER_MIN)
+      throw new Error(`names were changed ${RENAMES_PER_MIN} times in the last minute. Wait a minute before changing a name again`);
+    if (to === undefined) {
+      const was = this.name;
+      if (clean === was)
+        return { name: was, was, id: "self", told: [] };
+      this.renames.push(Date.now());
+      this.ownName = clean;
+      this.renamedLive = true;
+      this.named = Math.max(Date.now(), this.named + 1);
+      this.dirty();
+      this.log.write("renamed", { self: true, name: clean, was, by: "you" });
+      this.emit({ type: "renamed", peer: clean, was, id: "self", self: true, by: "you", at: now() });
+      const told = await this.tellName();
+      this.m("rename", { who: "self", result: told.some((t) => t.delivery === "queued") ? "queued" : "delivered" });
+      return { name: clean, was, id: "self", told, ...told.some((t) => t.delivery === "queued") ? { note: "sessions marked queued cannot be reached now; they get the new name when they come back" } : {} };
+    }
+    const peer = await this.resolvePeer(to);
+    if (peer.guest)
+      throw new Error(`${labelOf(peer)} is linked through a guest key: only that session itself can change its name`);
+    if (peer.private || peer.outside)
+      throw new Error(`${labelOf(peer)} is linked 1-on-1, not in your group: only sessions of the same group can change each other's names (add_to_group first, or ask that session to change its own name)`);
+    if (!peer.can?.includes("name"))
+      throw new Error(`${labelOf(peer)} runs an older coworker (0.26 or earlier) that cannot take a new name while connected. It can after it updates`);
+    const was = peer.name;
+    if (clean === was)
+      return { name: was, was, id: peerId(peer.key), told: [] };
+    this.renames.push(Date.now());
+    const at = Math.max(Date.now(), (peer.named ?? 0) + 1);
+    this.setPeerName(peer, clean, at, "you");
+    const note = { type: "name", key: peer.key, name: clean, at };
+    const told = await this.sendName([peer, ...this.groupPeers().filter((p) => p.key !== peer.key && !p.guest)], () => note);
+    const theirs = told.find((t) => t.id === peerId(peer.key))?.delivery ?? "queued";
+    this.m("rename", { who: "other", result: theirs === "delivered" ? "delivered" : "queued" });
+    return { name: clean, was, id: peerId(peer.key), told, ...theirs !== "delivered" ? { note: `${clean} has not received its new name yet (it cannot be reached now). It is kept and applies when that session comes back; until then the sessions of the group that could be reached already show the new name` } : {} };
+  }
+  tellName() {
+    const at = this.named;
+    return this.sendName([...this.peers.values()], (p) => ({ type: "name", name: this.nameFor(p), at }));
+  }
+  async sendName(peers, payload) {
+    return await Promise.all(peers.map(async (p) => {
+      const label = { name: p.name, id: peerId(p.key) };
+      if (!p.can?.includes("name"))
+        return { ...label, delivery: "older_version" };
+      const note = payload(p);
+      this.outbox = this.outbox.filter((o) => !(o.peer === p.key && o.payload.type === "name" && (o.payload.key ?? "") === (note.key ?? "")));
+      const delivery = await this.sendOrQueue(p, note, undefined, false).catch(() => "queued");
+      return { ...label, delivery };
+    }));
+  }
+  noteName(peer, name, named) {
+    if (typeof named !== "number" || !Number.isFinite(named))
+      return;
+    const next = isGuestIn(peer) ? cleanGuestName(cleanName(name)) : cleanName(name);
+    if (!next)
+      return;
+    const at = Math.min(named, Date.now() + NAME_AHEAD_MS);
+    if (at <= (peer.named ?? -1))
+      return;
+    this.setPeerName(peer, next, at, next);
+  }
+  takeName(peer, note) {
+    if (typeof note.at !== "number" || !Number.isFinite(note.at) || note.key !== undefined && typeof note.key !== "string")
+      return null;
+    const name = cleanName(note.name);
+    if (!name)
+      return { type: "refused", reason: "a name cannot be empty" };
+    const at = Math.min(note.at, Date.now() + NAME_AHEAD_MS);
+    if (note.key === undefined || note.key === peer.key) {
+      const mine = isGuestIn(peer) ? cleanGuestName(name) : name;
+      if (at > (peer.named ?? -1))
+        this.setPeerName(peer, mine, at, mine);
+      return { type: "ok" };
+    }
+    if (peer.guest || peer.private || peer.outside)
+      return { type: "refused", reason: "only a session of the same group can change another session's name" };
+    if (note.key === this.key) {
+      if (at <= this.named) {
+        this.sendName([peer], (p) => ({ type: "name", name: this.nameFor(p), at: this.named }));
+        return { type: "ok" };
+      }
+      const was = this.name;
+      this.ownName = name;
+      this.renamedLive = true;
+      this.named = at;
+      this.dirty();
+      if (was !== name) {
+        this.log.write("renamed", { self: true, name, was, by: peer.name, by_id: peerId(peer.key) });
+        this.emit({ type: "renamed", peer: name, was, id: "self", self: true, by: peer.name, at: now() });
+        this.m("rename", { who: "by_other", result: "delivered" });
+      }
+      this.tellName();
+      return { type: "ok" };
+    }
+    const target = this.peers.get(note.key);
+    if (target && !target.guest && !target.private && !target.outside && at > (target.named ?? -1))
+      this.setPeerName(target, name, at, peer.name);
+    return { type: "ok" };
+  }
+  setPeerName(peer, name, at, by) {
+    peer.named = at;
+    const was = peer.name;
+    if (was === name || !this.peers.has(peer.key)) {
+      peer.name = name;
+      if (this.peers.has(peer.key))
+        this.dirty();
+      return;
+    }
+    peer.was = [was, ...(peer.was ?? []).filter((n) => n !== was && n !== name)].slice(0, 5);
+    peer.name = name;
+    for (const t of this.threads.values())
+      if (t.peer === peer.key)
+        t.peerName = name;
+    this.log.write("renamed", { id: peerId(peer.key), peer: name, was, by });
+    this.emit({ type: "renamed", peer: name, was, id: peerId(peer.key), by: by === name ? name : by, ...guestMark(peer), at: now() });
+    this.dirty();
   }
   learn(peer, about, can) {
     const next = cleanAbout(about), skills = cleanCan(can);
@@ -22392,8 +22556,14 @@ ${body}`;
       throw new Error(`"${to}" matches more than one session, and a session connected through a guest key (or an older outside code) chose its own name: ${fits.map(labelOf).join(", ")}. Say which one by the id in brackets`);
     if (matches.length === 1)
       return matches[0];
-    if (matches.length === 0)
+    if (matches.length === 0) {
+      const once = peers.filter((p) => p.was?.some((n) => n.toLowerCase() === needle));
+      if (once.length === 1)
+        return once[0];
+      if (once.length > 1)
+        throw new Error(`"${to}" is an earlier name of more than one session: ${once.map(labelOf).join(", ")}. Say which one by its name now or the id in brackets`);
       throw new Error(`no connected session matches "${to}". Connected: ${peers.map(labelOf).join(", ")}`);
+    }
     if (new Set(matches.map((p) => p.name)).size > 1)
       throw new Error(`"${to}" matches more than one session: ${matches.map(labelOf).join(", ")}`);
     const live = await this.likelyLive(matches);
@@ -22810,6 +22980,7 @@ ${body}`;
           }
           if (item.payload.type === "hello" && reply.type === "hello_ack") {
             this.learn(peer, reply.about, reply.can);
+            this.noteName(peer, reply.name, reply.named);
             this.notePc(peer, reply.pc);
             this.refreshKept(peer, reply.addrs, reply.port);
             if (isToken(reply.rejoin))
@@ -33584,6 +33755,7 @@ body.offline .csend { opacity: .5; pointer-events: none; }
   <div class="chips">
     <span class="live" id="live"><i class="beacon" aria-hidden="true"></i><span id="liveText">\uC5F0\uACB0\uD558\uB294 \uC911</span></span>
     <button class="chip" id="issue" type="button">\uC811\uADFC\uD0A4 \uBC1C\uAE09</button>
+    <button class="chip" id="rnopen" type="button">\uC774\uB984 \uBC14\uAFB8\uAE30</button>
     <button class="chip" id="follow" type="button">\uC0C8 \uAE00 \uB530\uB77C\uAC00\uAE30 \uB044\uAE30</button>
     <button class="chip" id="motion" type="button">\uBAA8\uC158 \uB044\uAE30</button>
   </div>
@@ -35867,7 +36039,76 @@ document.addEventListener('visibilitychange', () => {
   }
 })
 if (!document.hidden) connect()
+// \uC774\uB984 \uBC14\uB85C \uBC14\uAFB8\uAE30(2026-12-23). \uC774 \uC138\uC158\uC758 \uC774\uB984\uACFC, \uAC19\uC740 \uADF8\uB8F9 \uC138\uC158\uC758 \uC774\uB984\uC744 \uC774 \uD654\uBA74\uC5D0\uC11C \uBC14\uAFBC\uB2E4. \uC138\uC158(\uC774 PC)\uC5D0\uB9CC \uC694\uCCAD\uD55C\uB2E4.
+(function () {
+  var box = document.getElementById('rnbox'), rows = document.getElementById('rnrows'), info = document.getElementById('rninfo')
+  function tell(text, bad) { info.textContent = text; info.className = bad ? 'bad' : '' }
+  function make(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e }
+  function row(who, name, peer) {
+    var r = make('div', 'rnrow'), input = make('input'), go = make('button', 'chip main', '\uBC14\uAFB8\uAE30')
+    input.type = 'text'
+    input.maxLength = 200
+    input.value = name
+    input.setAttribute('aria-label', who + ' \uC774\uB984')
+    go.type = 'button'
+    function send() {
+      var next = input.value.trim()
+      if (!next) return tell('\uC774\uB984\uC744 \uBE44\uC6B8 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.', true)
+      if (next === name) return tell('\uC9C0\uAE08 \uC774\uB984\uACFC \uAC19\uC2B5\uB2C8\uB2E4.', false)
+      go.disabled = true
+      fetch(location.pathname + '/rename', { method: 'POST', headers: { 'x-coworker-viewer': '1', 'content-type': 'application/json' }, body: JSON.stringify(peer ? { name: next, peer: peer } : { name: next }) })
+        .then(function (res) { return res.json().catch(function () { return {} }).then(function (d) { return { ok: res.ok, d: d } }) })
+        .then(function (r) {
+          go.disabled = false
+          if (!r.ok) return tell(r.d.error || '\uC774\uB984\uC744 \uBC14\uAFB8\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.', true)
+          name = r.d.name
+          input.value = name
+          var waiting = (r.d.told || []).filter(function (t) { return t.delivery === 'queued' }).length, old = (r.d.told || []).filter(function (t) { return t.delivery === 'older_version' }).length
+          tell('\u300C' + r.d.was + '\u300D\uC744(\uB97C) \u300C' + r.d.name + '\u300D(\uC73C)\uB85C \uBC14\uAFE8\uC2B5\uB2C8\uB2E4.' + (waiting ? ' \uC9C0\uAE08 \uB2FF\uC9C0 \uC54A\uB294 \uC138\uC158 ' + waiting + '\uAC1C\uB294 \uB3CC\uC544\uC624\uBA74 \uC0C8 \uC774\uB984\uC744 \uBC1B\uC2B5\uB2C8\uB2E4.' : '') + (old ? ' coworker 0.26 \uC774\uD558\uC778 \uC138\uC158 ' + old + '\uAC1C\uC5D0\uC11C\uB294 \uC608\uC804 \uC774\uB984\uC73C\uB85C \uACC4\uC18D \uBCF4\uC785\uB2C8\uB2E4.' : ''), false)
+        })
+        .catch(function () { go.disabled = false; tell('\uC774 \uC138\uC158\uC5D0 \uB2FF\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uC7A0\uC2DC \uB4A4 \uB2E4\uC2DC \uD574 \uC8FC\uC138\uC694.', true) })
+    }
+    go.addEventListener('click', send)
+    input.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); send() } })
+    r.append(make('span', 'rnwho', who), input, go)
+    return r
+  }
+  function open() {
+    tell('', false)
+    rows.replaceChildren(make('p', 'rnno', '\uBD88\uB7EC\uC624\uB294 \uC911\uC785\uB2C8\uB2E4.'))
+    box.showModal()
+    fetch(location.pathname + '/data', { headers: { 'x-coworker-viewer': '1' } })
+      .then(function (res) { if (!res.ok) throw new Error('no'); return res.json() })
+      .then(function (d) {
+        var list = [row('\uC774 \uC138\uC158', d.me.name)]
+        ;(d.links || []).forEach(function (l) {
+          if (l.guest) list.push(make('p', 'rnno', l.name + ' \xB7 \uAC8C\uC2A4\uD2B8\uB85C \uC774\uC5B4\uC9C4 \uC138\uC158\uC758 \uC774\uB984\uC740 \uADF8 \uC138\uC158\uB9CC \uBC14\uAFC0 \uC218 \uC788\uC2B5\uB2C8\uB2E4.'))
+          else if (l.private) list.push(make('p', 'rnno', l.name + ' \xB7 \uAC1C\uC778\uC6A9(1:1)\uC73C\uB85C \uC774\uC5B4\uC9C4 \uC138\uC158\uC785\uB2C8\uB2E4. \uADF8\uB8F9\uC5D0 \uB123\uC73C\uBA74 \uC5EC\uAE30\uC11C \uC774\uB984\uC744 \uBC14\uAFC0 \uC218 \uC788\uC2B5\uB2C8\uB2E4.'))
+          else list.push(row('\uADF8\uB8F9\uC758 \uC138\uC158 [' + l.id + ']', l.name, '[' + l.id + ']'))
+        })
+        rows.replaceChildren.apply(rows, list)
+      })
+      .catch(function () { rows.replaceChildren(make('p', 'rnno', '\uC774 \uC138\uC158\uC5D0 \uB2FF\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.')) })
+  }
+  document.getElementById('rnopen').addEventListener('click', open)
+  document.getElementById('rnclose').addEventListener('click', function () { box.close() })
+})()
 </script>
+<dialog id="rnbox" aria-labelledby="rntitle">
+  <h2 id="rntitle">\uC774\uB984 \uBC14\uAFB8\uAE30</h2>
+  <p>\uBE0C\uB9BF\uC9C0\uB97C \uB2EB\uAC70\uB098 \uB2E4\uC2DC \uC5F0\uACB0\uD558\uC9C0 \uC54A\uC544\uB3C4 \uB429\uB2C8\uB2E4. \uBC14\uAFBC \uC774\uB984\uC740 \uC774\uC5B4\uC9C4 \uBAA8\uB4E0 \uC138\uC158\uC5D0 \uBC14\uB85C \uAC11\uB2C8\uB2E4. \uAC19\uC740 \uADF8\uB8F9\uC758 \uC138\uC158\uC774\uBA74 \uB0A8\uC758 \uC138\uC158 \uC774\uB984\uB3C4 \uBC14\uAFC0 \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uB300\uD654, \uBC29, \uADF8\uB8F9, \uACE0\uC815 \uC811\uADFC\uD0A4\uB294 \uADF8\uB300\uB85C\uC785\uB2C8\uB2E4.</p>
+  <div id="rnrows"></div>
+  <p id="rninfo" role="status"></p>
+  <div class="row"><button class="chip" id="rnclose" type="button">\uB2EB\uAE30</button></div>
+</dialog>
+<style>
+#rnrows { display: grid; gap: 10px; margin: 12px 0; }
+#rnrows .rnrow { display: grid; grid-template-columns: 1fr auto; gap: 6px 8px; align-items: center; }
+#rnrows .rnwho { grid-column: 1 / -1; font-size: 13px; color: var(--muted); }
+#rnrows input { min-width: 0; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--soft); color: var(--text); font: inherit; }
+#rnrows .rnno { font-size: 13px; color: var(--muted); }
+#rninfo.bad { color: var(--warn); }
+</style>
 </body>
 </html>
 `;
@@ -36229,6 +36470,21 @@ class Viewer {
       return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 400, headers });
     }
   }
+  async rename(req, headers) {
+    const refused = this.refuse(req, headers);
+    if (refused)
+      return refused;
+    if (!this.bridge.isOpen)
+      return Response.json({ error: "the bridge is closed" }, { status: 409, headers });
+    const body = await req.json().catch(() => null);
+    if (typeof body?.name !== "string" || body.name.length > 400 || body.peer !== undefined && (typeof body.peer !== "string" || !body.peer || body.peer.length > 300))
+      return Response.json({ error: "expected { name: string, peer?: string }" }, { status: 400, headers });
+    try {
+      return Response.json(await this.bridge.rename(body.name, body.peer), { headers });
+    } catch (e) {
+      return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 400, headers });
+    }
+  }
   async fixed(req, headers) {
     const refused = this.refuse(req, headers);
     if (refused)
@@ -36518,6 +36774,8 @@ class Viewer {
       return this.pin(req, headers);
     if (what === "POST group")
       return this.group(req, headers);
+    if (what === "POST rename")
+      return this.rename(req, headers);
     if (what === "POST fixed")
       return this.fixed(req, headers);
     if (what === "POST decide")
@@ -36687,6 +36945,7 @@ var WHAT = {
   peer_closed: "left",
   peer_session_closed: "their AI session closed",
   grouped: "joined the group",
+  renamed: "a session was renamed",
   undelivered: "undelivered",
   decision: "decision by your human",
   asked_by_human: "question your human asked",
@@ -36811,6 +37070,7 @@ function createSession(opts) {
   - One bridge belongs to at most one group: if this session is already in a group, connect refuses a group code from another group so the two groups do not mix. Open a new session for that code, or call connect with private: true to link only this session and that one (1-on-1).
   - A fixed access key (\uACE0\uC815 \uC811\uADFC\uD0A4) lets one person back into this group from new sessions without a new code. Make one with open_bridge fixed_for (the person's name), or give one to a connected session with fixed_key allow (\u300C\uACE0\uC815 \uD5C8\uC6A9\u300D); take one back with fixed_key revoke. It has no time limit and works only from the computer that used it first. Only when your human asks. Fixed keys issued by other sessions in this group appear read-only under group_fixed_keys in list_connections, and a group_fixed_key event arrives when one is added, bound or revoked (tell your human in one line; do not send a reply to the group).
   - This computer may keep fixed access keys that other bridges gave it (list_connections shows them under saved_fixed_keys). Never connect with one by yourself: other work in this session must not end up in that group. When a result tells you about one, ask your human once; if they say so, call connect with saved. A fixed_key event means a connected session gave this computer such a key: tell your human in one line.
+  - A session's name can change while it stays connected (rename): its own name, or, when your human asks, the name of another session in the group. A "renamed" event says whose name changed, from what to what and by whom (self: true means this session's own name was changed, possibly by a colleague in the group). Tell your human in one line and use the new name from then on; do not send a reply to the group. The [id] does not change.
   - A connection made with a private code can join the group later, without a new code: add_to_group. Then that session and the rest of the group are connected with each other. Conversations so far stay as they are. A "grouped" event says a session joined the group (by: you) or that another session put this one in its group (by: them); tell your human in one line.
   - send_question goes to everyone in your group by default: leave out to and it goes to every session of the group (sessions linked one-to-one with a private code are left out; name them to ask them). With no group, it goes to the only connected session, or asks you to say which. Decide yourself when a question is for only some: give one name (1:1), or a list of names (1:N). With several, set answers: "all" (default) to get everyone's answer, or "one" when the first answer is enough; the others are then told the question is closed.
   - A question to several sessions of the group (or to everyone) opens a group room. Everything anyone writes in it (answers, objections, follow-up questions) goes to everyone in the room, so all the AIs see each other's answers and can discuss and debate at the same time. Events from a room carry room (its id) and room_members. Answer with reply on the conversation id or the room id: it goes to the whole room; give to (a name or a list) to say it only to some of the room. read_conversation with the room id shows the whole room in order. Events for a question to several sessions also carry "ask" with who was asked and who has answered.
@@ -37190,6 +37450,8 @@ ${text}` : "";
         return { type: event.type, kind: event.kind, from: event.from, thread: event.thread, ...event.by_human ? { by_human: "true" } : {}, ...event.started_by_human ? { started_by_human: "true" } : {}, ...event.answers_your_human ? { answers_your_human: "true" } : {}, ...event.needs_human_decision ? { needs_human_decision: "true" } : {}, ...event.shown_to_your_human ? { shown_to_your_human: "true" } : {}, ...event.draft_needed ? { draft_needed: "true" } : {}, ...event.declined_by_their_human ? { declined_by_their_human: "true" } : {}, ...event.no_answer_needed ? { no_answer_needed: "true" } : {}, ...event.handoff ? { handoff: "true" } : {}, ...event.files?.length ? { files: String(event.files.length) } : {} };
       case "grouped":
         return { type: event.type, peer: event.peer, by: event.by };
+      case "renamed":
+        return { type: event.type, peer: event.peer.slice(0, 200), was: event.was.slice(0, 200), by: event.by.slice(0, 200), ...event.self ? { self: "true" } : {} };
       case "connected":
         return { type: event.type, peer: event.peer, ...event.their_ai_session ? { their_ai_session: event.their_ai_session } : {} };
       case "peer_closed":
@@ -37505,7 +37767,7 @@ ${asked.draft}` : head;
     if (name && !guest) {
       b.name = name;
       customName = true;
-    } else if (!customName)
+    } else if (!customName && !b.renamedLive)
       b.name = defaultName(wantRelayOnly);
     introduce(b, model, effort);
     b.open(port);
@@ -37607,7 +37869,7 @@ ${asked.draft}` : head;
     if (name) {
       b.name = name;
       customName = true;
-    } else if (!customName)
+    } else if (!customName && !b.renamedLive)
       b.name = defaultName(wantRelayOnly);
     introduce(b, model, effort);
     if (!b.isOpen)
@@ -37925,6 +38187,20 @@ ${asked.draft}` : head;
     for (const id of threads)
       b.readByAi(id);
     return shown;
+  }));
+  server.registerTool("rename", {
+    title: "Rename a session",
+    annotations: { readOnlyHint: false, openWorldHint: true },
+    description: "Change the name of this session, or of another session in your group, without closing the bridge or connecting again. The new name goes to every connected session at once; conversations, rooms, the group, fixed access keys and the [id] stay as they are, and the earlier name still finds the session in to. Leave session out to rename this session. Give session to rename someone else's session: only when your human asks for it, and only for a session of your group (not one linked 1-on-1 or through a guest key; a guest cannot rename others). That session keeps the name as its own from then on and can change it again. If it cannot be reached now, the change is kept and applies when it comes back (told shows queued), and the group already shows the new name. A session on coworker 0.26 or earlier keeps showing the old name until it updates (older_version). At most 6 renames a minute.",
+    inputSchema: {
+      name: string2().min(1).max(200).describe("The new name. One line, at most 200 characters."),
+      session: string2().min(1).max(300).optional().describe("The session to rename: its name (or part of it) or its [id], as list_connections shows it. Leave out to rename this session.")
+    }
+  }, tool(async ({ name, session }) => {
+    const b = getBridge();
+    const done = await b.rename(name, session);
+    const next = done.name === done.was ? "That is already the name. Nothing changed." : `Tell your human in one line: ${session ? "that session" : "this session"} is now called "${done.name}" (was "${done.was}")${done.note ? `. Also tell them: ${done.note}` : ""}. Do not announce it to the group; every session is told by coworker.`;
+    return { renamed: done.name !== done.was, ...done, next };
   }));
   server.registerTool("add_to_group", {
     title: "Add to group",

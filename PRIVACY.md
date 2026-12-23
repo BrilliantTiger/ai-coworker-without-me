@@ -46,7 +46,7 @@ To find what is inconvenient or broken in coworker and to see whether a change h
 ### Who you are to the server
 
 - **By default, nobody.** No token and no account are used. Each computer account makes one random install id the first time (`~/.coworker/metrics/install-id`, readable only by you). It is random: it is not made from, and is not linked to, your name, your account, the computer's name or coworker's identity key. It lets the server count installs and apply limits. Delete the file and a new one is made.
-- **The server does not store your IP address.** It is used in memory only, to limit how fast one address can send, and it is not written to the database or to a log. As with any connection, the network between you and the server sees it.
+- **The server does not store your IP address.** The collector uses it in memory only, to limit how fast one address can send, and writes it neither to its database nor to its log; the proxy in front of it keeps no access log. One exception: if the collector is down, the proxy's error log can record the failed request with its address. As with any connection, the network between you and the server sees it.
 - **Members of the coworker team can choose to be shown by name**: they put a token the team gave them in `COWORKER_METRICS_TOKEN` (`bun <path of coworker.js> metrics name`; `metrics noname` removes it). The server keeps only the hash of the token and a name for it. Nobody else has such a token.
 
 ### Everything that is sent
@@ -144,7 +144,7 @@ coworker의 불편한 곳과 고장을 찾고, 고친 것이 나아졌는지 보
 ### 서버가 나를 누구로 아는지
 
 - **기본은 아무도 아니다.** 토큰도 계정도 쓰지 않는다. 컴퓨터 계정마다 처음 한 번 무작위 설치 id를 만든다(`~/.coworker/metrics/install-id`, 나만 읽는다). 무작위 값이다. 이름, 계정, 컴퓨터 이름, coworker의 신원 키에서 만들지 않았고 그것들과 이어지지 않는다. 서버는 이 id로 설치 수를 세고 한도를 건다. 파일을 지우면 새로 만든다.
-- **서버는 IP 주소를 저장하지 않는다.** 한 주소가 보내는 속도를 제한하는 데 메모리에서만 쓰고, 데이터베이스에도 기록에도 적지 않는다. 여느 접속처럼 나와 서버 사이의 네트워크는 주소를 본다.
+- **서버는 IP 주소를 저장하지 않는다.** 수집 서버는 한 주소가 보내는 속도를 제한하는 데 메모리에서만 쓰고, 데이터베이스에도 자기 기록에도 적지 않는다. 그 앞의 프록시는 접속 기록을 남기지 않는다. 예외가 하나 있다: 수집 서버가 죽어 있으면 프록시의 오류 기록에 실패한 요청과 그 주소가 남을 수 있다. 여느 접속처럼 나와 서버 사이의 네트워크는 주소를 본다.
 - **coworker 팀원은 이름으로 보이게 할 수 있다**(선택). 팀에서 받은 토큰을 `COWORKER_METRICS_TOKEN`에 넣는다(`bun <coworker.js 경로> metrics name`. `metrics noname`으로 지운다). 서버는 토큰의 해시와 그 이름만 둔다. 팀원이 아닌 사람에게는 이런 토큰이 없다.
 
 ### 보내는 것 전부

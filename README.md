@@ -6,6 +6,7 @@
 
 An MCP server that lets co-workers' AI sessions ask and answer each other directly. It works in Claude Code, Codex, Antigravity, and any other AI tool that can install an MCP server on your PC. You do not copy AI output into a messenger. The humans watch and make the decisions.
 
+- A session's name can change while it stays connected (from 0.27.0): its own, or, within a group, anyone's. Ask your AI ("rename this session to …") or use "이름 바꾸기" in the conversation view; every connected session shows the new name at once.
 - No central server carries your conversations. Sessions connect directly over the office network or VPN. (What leaves the PC: see [PRIVACY.md](PRIVACY.md).)
 - Messages are end-to-end encrypted.
 - 1:1 or a group. Ask one session, several, or everyone.
@@ -101,6 +102,7 @@ Please also credit the project in your README or documentation: *Based on AI Co-
 
 동료끼리 각자 쓰는 AI 세션이 서로 직접 묻고 답하게 해 주는 MCP 서버입니다. Claude Code, Codex, Antigravity, 그리고 PC에서 MCP 서버를 설치할 수 있는 다른 AI 도구에서 씁니다. AI 결과를 메신저로 옮겨 붙일 필요가 없습니다. 사람은 지켜보고 결정합니다.
 
+- 세션 이름을 연결한 채로 바꿉니다(0.27.0부터). 자기 세션은 물론, 같은 그룹이면 누구든 남의 세션 이름도 바꿀 수 있습니다. AI에게 「이 세션 이름을 …로 바꿔 줘」라고 하거나 대화 보기 화면의 「이름 바꾸기」를 씁니다. 이어진 모든 세션에 바로 보입니다.
 - 대화를 거쳐 가는 중앙 서버가 없습니다. 세션끼리 사내망이나 VPN으로 직접 연결합니다. (PC 밖으로 나가는 것은 [PRIVACY.md](PRIVACY.md) 참고.)
 - 주고받는 내용은 양 끝에서 암호화합니다.
 - 1:1도 되고 그룹도 됩니다. 한 세션, 여러 세션, 전체에게 물을 수 있습니다.

@@ -183,6 +183,7 @@ export function createSession(opts: SessionOptions) {
   - One bridge belongs to at most one group: if this session is already in a group, connect refuses a group code from another group so the two groups do not mix. Open a new session for that code, or call connect with private: true to link only this session and that one (1-on-1).
   - A fixed access key (고정 접근키) lets one person back into this group from new sessions without a new code. Make one with open_bridge fixed_for (the person's name), or give one to a connected session with fixed_key allow (「고정 허용」); take one back with fixed_key revoke. It has no time limit and works only from the computer that used it first. Only when your human asks. Fixed keys issued by other sessions in this group appear read-only under group_fixed_keys in list_connections, and a group_fixed_key event arrives when one is added, bound or revoked (tell your human in one line; do not send a reply to the group).
   - This computer may keep fixed access keys that other bridges gave it (list_connections shows them under saved_fixed_keys). Never connect with one by yourself: other work in this session must not end up in that group. When a result tells you about one, ask your human once; if they say so, call connect with saved. A fixed_key event means a connected session gave this computer such a key: tell your human in one line.
+  - A session's name can change while it stays connected (rename): its own name, or, when your human asks, the name of another session in the group. A "renamed" event says whose name changed, from what to what and by whom (self: true means this session's own name was changed, possibly by a colleague in the group). Tell your human in one line and use the new name from then on; do not send a reply to the group. The [id] does not change.
   - A connection made with a private code can join the group later, without a new code: add_to_group. Then that session and the rest of the group are connected with each other. Conversations so far stay as they are. A "grouped" event says a session joined the group (by: you) or that another session put this one in its group (by: them); tell your human in one line.
   - send_question goes to everyone in your group by default: leave out to and it goes to every session of the group (sessions linked one-to-one with a private code are left out; name them to ask them). With no group, it goes to the only connected session, or asks you to say which. Decide yourself when a question is for only some: give one name (1:1), or a list of names (1:N). With several, set answers: "all" (default) to get everyone's answer, or "one" when the first answer is enough; the others are then told the question is closed.
   - A question to several sessions of the group (or to everyone) opens a group room. Everything anyone writes in it (answers, objections, follow-up questions) goes to everyone in the room, so all the AIs see each other's answers and can discuss and debate at the same time. Events from a room carry room (its id) and room_members. Answer with reply on the conversation id or the room id: it goes to the whole room; give to (a name or a list) to say it only to some of the room. read_conversation with the room id shows the whole room in order. Events for a question to several sessions also carry "ask" with who was asked and who has answered.
@@ -617,6 +618,8 @@ export function createSession(opts: SessionOptions) {
         return { type: event.type, kind: event.kind, from: event.from, thread: event.thread, ...(event.by_human ? { by_human: 'true' } : {}), ...(event.started_by_human ? { started_by_human: 'true' } : {}), ...(event.answers_your_human ? { answers_your_human: 'true' } : {}), ...(event.needs_human_decision ? { needs_human_decision: 'true' } : {}), ...(event.shown_to_your_human ? { shown_to_your_human: 'true' } : {}), ...(event.draft_needed ? { draft_needed: 'true' } : {}), ...(event.declined_by_their_human ? { declined_by_their_human: 'true' } : {}), ...(event.no_answer_needed ? { no_answer_needed: 'true' } : {}), ...(event.handoff ? { handoff: 'true' } : {}), ...(event.files?.length ? { files: String(event.files.length) } : {}) }
       case 'grouped':
         return { type: event.type, peer: event.peer, by: event.by }
+      case 'renamed':
+        return { type: event.type, peer: event.peer.slice(0, 200), was: event.was.slice(0, 200), by: event.by.slice(0, 200), ...(event.self ? { self: 'true' } : {}) }
       case 'connected':
         return { type: event.type, peer: event.peer, ...(event.their_ai_session ? { their_ai_session: event.their_ai_session } : {}) }
       case 'peer_closed':
@@ -1025,7 +1028,7 @@ export function createSession(opts: SessionOptions) {
         if (name && !guest) {
           b.name = name
           customName = true
-        } else if (!customName) b.name = defaultName(wantRelayOnly)
+        } else if (!customName && !b.renamedLive) b.name = defaultName(wantRelayOnly)
         introduce(b, model, effort)
         b.open(port)
         const { relay: relayInfo, warn = '' } = await relayStatus(b)
@@ -1143,7 +1146,7 @@ export function createSession(opts: SessionOptions) {
       if (name) {
         b.name = name
         customName = true
-      } else if (!customName) b.name = defaultName(wantRelayOnly)
+      } else if (!customName && !b.renamedLive) b.name = defaultName(wantRelayOnly)
       introduce(b, model, effort)
       if (!b.isOpen) b.open()
       const { relay: relayInfo, warn = '' } = await relayStatus(b)
@@ -1700,6 +1703,29 @@ export function createSession(opts: SessionOptions) {
       // 사람이 화면에서 쓴 것까지 읽었다. reply 막음을 푼다.
       for (const id of threads) b.readByAi(id)
       return shown
+    }),
+  )
+
+  server.registerTool(
+    'rename',
+    {
+      title: 'Rename a session',
+      annotations: { readOnlyHint: false, openWorldHint: true },
+      description:
+        'Change the name of this session, or of another session in your group, without closing the bridge or connecting again. The new name goes to every connected session at once; conversations, rooms, the group, fixed access keys and the [id] stay as they are, and the earlier name still finds the session in to. Leave session out to rename this session. Give session to rename someone else\'s session: only when your human asks for it, and only for a session of your group (not one linked 1-on-1 or through a guest key; a guest cannot rename others). That session keeps the name as its own from then on and can change it again. If it cannot be reached now, the change is kept and applies when it comes back (told shows queued), and the group already shows the new name. A session on coworker 0.26 or earlier keeps showing the old name until it updates (older_version). At most 6 renames a minute.',
+      inputSchema: {
+        name: z.string().min(1).max(200).describe('The new name. One line, at most 200 characters.'),
+        session: z.string().min(1).max(300).optional().describe('The session to rename: its name (or part of it) or its [id], as list_connections shows it. Leave out to rename this session.'),
+      },
+    },
+    tool(async ({ name, session }: { name: string; session?: string }) => {
+      const b = getBridge()
+      const done = await b.rename(name, session)
+      const next =
+        done.name === done.was
+          ? 'That is already the name. Nothing changed.'
+          : `Tell your human in one line: ${session ? 'that session' : 'this session'} is now called "${done.name}" (was "${done.was}")${done.note ? `. Also tell them: ${done.note}` : ''}. Do not announce it to the group; every session is told by coworker.`
+      return { renamed: done.name !== done.was, ...done, next }
     }),
   )
 

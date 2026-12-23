@@ -110,6 +110,8 @@ export const EVENTS: Record<string, Record<string, Spec>> = {
   keeper: { what: en('waiting', 'took_over', 'handed_over', 'stopped') },
   restore: { what: en('failed') },
   // 수집 자체: 보내지 못해 버린 사건 수.
+  // 이름 바로 바꾸기. 이름 글자는 보내지 않는다.
+  rename: { who: en('self', 'other', 'by_other'), result: en('delivered', 'queued') },
   spool: { what: en('dropped') },
   // 버그 · 오류. msg 는 가리기와 검사를 통과한 것만 있다. fp: 같은 오류를 묶는 지문.
   error: { name: name(60), code: name(40), where: name(60), stack: { k: 'text', max: MAX_STACK }, msg: { k: 'text', max: MAX_ERROR_MSG }, fp: id, fatal: bool },

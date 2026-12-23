@@ -139,7 +139,7 @@ test('the bundled server starts from a copy of the plugin folder with no package
     expect(client.getServerVersion()).toMatchObject({ name: 'coworker', version: json(join(root, 'package.json')).version })
     const { tools } = await client.listTools()
     expect(tools.map(t => t.name).sort()).toEqual(
-      ['add_to_group', 'check_with_human', 'close_bridge', 'connect', 'fixed_key', 'inbox', 'list_connections', 'open_bridge', 'read_conversation', 'reply', 'report_problem', 'send_question', 'wait_for_message', 'write_agreement', 'connection_log', 'partners', 'hand_off'].sort(),
+      ['add_to_group', 'check_with_human', 'close_bridge', 'connect', 'fixed_key', 'inbox', 'list_connections', 'open_bridge', 'read_conversation', 'rename', 'reply', 'report_problem', 'send_question', 'wait_for_message', 'write_agreement', 'connection_log', 'partners', 'hand_off'].sort(),
     )
     // 받는 쪽 사람의 확인을 청하는 표시는 질문과 답 글 모두에 있다(2026-12-11).
     const fields = (n: string) => Object.keys((tools.find(t => t.name === n)!.inputSchema as { properties: Record<string, unknown> }).properties)

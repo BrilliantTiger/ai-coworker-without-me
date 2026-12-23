@@ -321,6 +321,22 @@ export class Viewer {
     }
   }
 
+  // 사람이 화면에서 이름을 바꾼다(2026-12-23, 사람이 정함: 「이름 수정이 관리자나, 누구든 세션 재접속 안하고 바로 수정 될 수 있어야」).
+  // peer 가 없으면 이 세션의 이름, 있으면 같은 그룹의 그 세션의 이름이다. 이 화면에서 온 요청만 받는다.
+  private async rename(req: Request, headers: Record<string, string>): Promise<Response> {
+    const refused = this.refuse(req, headers)
+    if (refused) return refused
+    if (!this.bridge.isOpen) return Response.json({ error: 'the bridge is closed' }, { status: 409, headers })
+    const body = (await req.json().catch(() => null)) as { name?: unknown; peer?: unknown } | null
+    if (typeof body?.name !== 'string' || body.name.length > 400 || (body.peer !== undefined && (typeof body.peer !== 'string' || !body.peer || body.peer.length > 300)))
+      return Response.json({ error: 'expected { name: string, peer?: string }' }, { status: 400, headers })
+    try {
+      return Response.json(await this.bridge.rename(body.name, body.peer as string | undefined), { headers })
+    } catch (e) {
+      return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 400, headers })
+    }
+  }
+
   // 사람이 화면에서 고정 접근키를 다룬다(2026-12-07, 사람이 정함: 「특정 그룹에 들어오는 특정 사람이 세션이 바뀌어도 바로 접근 가능하게」).
   // make: 받을 사람의 이름으로 새 고정 키. allow: 이어진 세션에 「고정 허용」. revoke: 거두기(그 키로 이어진 연결도 끝난다).
   // join: 이 PC가 받아 둔 고정 키로 그 브릿지에 들어간다. 사람이 누를 때만 들어간다.
@@ -601,6 +617,7 @@ export class Viewer {
     if (what === 'POST code') return this.issue(req, headers)
     if (what === 'POST pin') return this.pin(req, headers)
     if (what === 'POST group') return this.group(req, headers)
+    if (what === 'POST rename') return this.rename(req, headers)
     if (what === 'POST fixed') return this.fixed(req, headers)
     if (what === 'POST decide') return this.decide(req, headers)
     if (what === 'POST seen') return this.seen(req, headers)
@@ -786,6 +803,7 @@ const WHAT: Record<Exclude<BridgeEvent['type'], 'message'>, string> = {
   peer_closed: 'left',
   peer_session_closed: 'their AI session closed',
   grouped: 'joined the group',
+  renamed: 'a session was renamed',
   undelivered: 'undelivered',
   decision: 'decision by your human',
   asked_by_human: 'question your human asked',
