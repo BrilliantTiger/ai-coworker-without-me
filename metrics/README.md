@@ -10,7 +10,7 @@ coworker 팀이 사용 · 불편 · 오류를 모아 보는 데 쓴다. 수집�
 | `summary.ts` | 대시보드가 그리는 집계. 지표마다의 정의가 이 계산이다 |
 | `store.ts` | PostgreSQL 저장소(와 시험용 메모리 저장소) |
 | `migrations/001_init.sql`, `002_anonymous.sql`, `003_common.sql`, `grants.sql` | 스키마 `coworker_metrics`, 익명 사건을 받는 바꿈, 이름(쓰기 토큰)을 거두고 쌓인 행에서 지우는 바꿈, 두 역할의 권한 |
-| `migrations/004_analysis.sql`, `grants_analysis.sql` | 토큰과 이어지던 칸을 없애고 거둔 토큰의 이름을 지우는 바꿈, 분석 전용 역할의 권한과 한도 |
+| `migrations/004_analysis.sql`, `grants_analysis.sql`, `role_analysis.sql` | 토큰과 이어지던 칸을 없애고 거둔 토큰의 이름을 지우는 바꿈, 분석 전용 역할의 권한과 한도 |
 | `token.ts` | 읽기 토큰(대시보드용)을 내고 거두고 본다 |
 | `deploy/` | systemd 유닛과 Caddy 블록 |
 | `dashboard/` | 대시보드. 현황(`index.html`: 숫자 · 그래프와 원본 데이터 표)과 분석(`analysis.html`: DB 조회와 그래프), 그것을 내주는 서버(`serve.ts`), 그래프 · 편집기 부품을 묶는 `build.ts` |
@@ -25,7 +25,7 @@ coworker 팀이 사용 · 불편 · 오류를 모아 보는 데 쓴다. 수집�
 3. 앞에 TLS를 끝내는 프록시(`deploy/Caddyfile.block`)를 둔다. 프록시는 접속 기록을 남기지 않게 두고(IP 를 어디에도 적지 않는다), 보낸 곳의 주소를 `X-Forwarded-For`로 넘긴다. 서버는 그 주소를 익명 쓰기의 속도 제한에만 메모리에서 쓴다.
 4. 토큰: `METRICS_DB_ADMIN_URL=… bun metrics/token.ts issue <이름> read --out <파일>`(대시보드가 읽는 데 쓴다. 쓰기에는 토큰이 없다). 토큰은 그 파일에 한 번만 나오고 화면에 찍히지 않는다. DB에는 해시만 들어간다. 거두기는 `revoke <이름>`, 보기는 `list`.
 5. 대시보드: `bun metrics/dashboard/build.ts`로 그래프 · 편집기 부품을 `dashboard/vendor/`에 묶고(저장소에 넣지 않는다), `METRICS_READ_TOKEN_FILE=<읽기 토큰 파일> bun metrics/dashboard/serve.ts`로 띄운다. 이 서버가 화면 파일을 주고, 화면 대신 수집 서버의 읽는 길 다섯(`summary` · `rows` · `changes` · `schema` · `query`)만 부른다. 읽기 토큰은 이 서버 안에만 있고 브라우저로 가지 않는다. 앞에는 로그인한 팀만 들이는 프록시를 둔다(이 서버는 누가 부르는지 가리지 않는다).
-6. 분석 역할: 분석 전용 역할을 만들고(비밀번호는 저장소에 두지 않는다) 주인 역할로 `004_analysis.sql`을, 이어서 `psql -v analyst=<분석 역할> -f migrations/grants_analysis.sql`을 돌린다. 서버에 `METRICS_DB_ANALYSIS_URL`을 주면 `/v1/schema` · `/v1/query`가 열린다(없으면 503).
+6. 분석 역할: 분석 전용 역할을 만들고(비밀번호는 저장소에 두지 않는다) 주인 역할로 `004_analysis.sql`과 `psql -v analyst=<분석 역할> -f migrations/grants_analysis.sql`을, 역할을 만든 계정으로 `psql -v analyst=<분석 역할> -f migrations/role_analysis.sql`을 돌린다. 서버에 `METRICS_DB_ANALYSIS_URL`을 주면 `/v1/schema` · `/v1/query`가 열린다(없으면 503).
 
 ## 시험으로 넣은 것
 

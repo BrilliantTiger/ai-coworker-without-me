@@ -126,7 +126,9 @@ test.skipIf(!DB)('with PostgreSQL: the analysis role reads the three tables and 
     create table public.cm_private (v text);
     revoke all on public.cm_private from public;`)
   await admin.unsafe((await file('grants.sql')).replaceAll(':writer', 'cm_test_writer').replaceAll(':reader', 'cm_test_reader'))
-  await admin.unsafe((await file('grants_analysis.sql')).replaceAll(':analyst', 'cm_test_analyst'))
+  // psql 이 넣어 주는 자리(:analyst, 지금 DB 의 이름 :"DBNAME")를 여기서 넣는다.
+  const [{ db }] = (await admin`select current_database() as db`) as [{ db: string }]
+  for (const name of ['grants_analysis.sql', 'role_analysis.sql']) await admin.unsafe((await file(name)).replaceAll(':"DBNAME"', `"${db}"`).replaceAll(':analyst', 'cm_test_analyst'))
   await admin`insert into coworker_metrics.tokens (name, kind, hash) values ('board', 'read', ${sha(READ)}), ('연규', 'write', 'x')`
   await admin.unsafe("update coworker_metrics.tokens set revoked_at = now() where kind = 'write'")
   await admin.unsafe(await file('004_analysis.sql'))
