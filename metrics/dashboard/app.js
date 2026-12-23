@@ -154,10 +154,17 @@
     t.appendChild(body)
     return h('div', 'scroll', null, t)
   }
-  function section(title, note) {
+  // ex: 분석 화면의 예시 이름. 있으면 같은 것을 분석 화면에서 여는 길을 단다(거기서 조회를 고치고 다른 그래프로 본다).
+  function section(title, note, ex) {
     var sec = h('section', 'block')
     sec.appendChild(h('h2', '', title))
     if (note) sec.appendChild(h('p', 'note', note))
+    if (ex) {
+      var a = h('a', 'tolink toan', '분석에서 열기')
+      a.href = 'analysis.html#ex=' + encodeURIComponent(ex)
+      a.setAttribute('aria-label', title + ' 을(를) 분석에서 열기')
+      sec.appendChild(a)
+    }
     return sec
   }
   // 목표와 견준 상태. 색이 아니라 모양과 말로 보인다.
@@ -194,30 +201,30 @@
     app.appendChild(hero)
 
     var grid = h('div', 'two')
-    var a = section('① 하루 넘게 답하지 않은 결정', DEFS.stale)
+    var a = section('① 하루 넘게 답하지 않은 결정', DEFS.stale, 'PRD ① 하루 넘게 답하지 않은 결정 요청')
     a.appendChild(chart(d.days.map(function (day) { var x = p.stale.daily[day]; return { day: day, value: x.den ? x.num / x.den : null, label: [x.den ? pct(x.num / x.den) + ' (' + x.num + '/' + x.den + ')' : '해당하는 결정 요청 없음'] } }), { max: 1, target: 0.1, targetLabel: '목표 10%', fmt: pct, zero: true, pick: { type: 'task' }, title: '날마다 하루 넘게 답하지 않은 결정의 비율' }))
     grid.appendChild(a)
-    var b = section('② 상황 파악 시간 (근사치)', DEFS.grasp)
+    var b = section('② 상황 파악 시간 (근사치)', DEFS.grasp, 'PRD ② 상황 파악 시간')
     b.appendChild(chart(d.days.map(function (day) { var v = p.grasp.daily[day]; return { day: day, value: v === null ? null : v / 1000, label: [v === null ? '잰 것 없음' : '가운데값 ' + dur(v)] } }), { target: 30, targetLabel: '목표 30초', fmt: function (v) { return Math.round(v) + '초' }, zero: true, pick: { type: 'viewer', what: 'first_action' }, title: '날마다 상황 파악 시간의 가운데값' }))
     b.appendChild(h('p', 'note', '30초 안에 첫 행동을 한 비율: ' + pct(p.grasp.within)))
     grid.appendChild(b)
-    var c = section('③ 답하기 전에 원문을 연 비율', DEFS.opened)
+    var c = section('③ 답하기 전에 원문을 연 비율', DEFS.opened, 'PRD ③ 답하기 전에 원문을 연 비율')
     c.appendChild(chart(d.days.map(function (day) { var x = p.opened.daily[day]; return { day: day, value: x.den ? x.num / x.den : null, label: [x.den ? pct(x.num / x.den) + ' (' + x.num + '/' + x.den + ')' : '답한 결정 요청 없음'] } }), { max: 1, target: 0.3, targetLabel: '목표 30%', fmt: pct, zero: true, pick: { type: 'task', what: 'answered' }, title: '날마다 답하기 전에 원문을 연 비율' }))
     grid.appendChild(c)
-    var e = section('⑤ 하루에 사람에게 온 할 일 수', DEFS.perDay)
+    var e = section('⑤ 하루에 사람에게 온 할 일 수', DEFS.perDay, 'PRD ⑤ 설치마다 하루에 온 결정 요청')
     e.appendChild(chart(d.days.map(function (day) { var v = p.perDay.daily[day]; return { day: day, value: v, label: ['생긴 결정 요청 ' + v + '개'] } }), { fmt: function (v) { return String(Math.round(v)) }, pick: { type: 'task', what: 'created' }, title: '날마다 생긴 결정 요청 수' }))
     grid.appendChild(e)
-    var f = section('④ 종류 · 차례를 사람이 고친 비율', DEFS.edited)
+    var f = section('④ 종류 · 차례를 사람이 고친 비율', DEFS.edited, 'PRD ④ 대신: 사람이 정한 답과 AI 가 스스로 한 답')
     f.appendChild(h('p', 'none', '○ 아직 수집 불가(기능 없음)'))
     grid.appendChild(f)
-    var g = section('사람이 정함과 AI가 스스로 답함', DEFS.decided)
+    var g = section('사람이 정함과 AI가 스스로 답함', DEFS.decided, 'PRD ④ 대신: 사람이 정한 답과 AI 가 스스로 한 답')
     g.appendChild(h('p', 'legend', null, h('span', 'key navy', ''), h('span', '', '사람이 정함 ' + p.decided.human + '개'), h('span', 'key coral', ''), h('span', '', 'AI가 스스로 답함 ' + p.decided.ai + '개'), h('span', 'ratio', '사람이 정한 비율 ' + pct(p.decided.value))))
     g.appendChild(chart(d.days.map(function (day) { var x = p.decided.daily[day]; return { day: day, value: x.human, second: x.ai, label: ['사람이 정함 ' + x.human + '개', 'AI가 스스로 답함 ' + x.ai + '개'] } }), { fmt: function (v) { return String(Math.round(v)) }, pick: { type: 'msg' }, title: '날마다 사람이 정한 답과 AI가 스스로 답한 수' }))
     grid.appendChild(g)
     app.appendChild(grid)
 
     // ── 사용량 ──
-    var u = section('사용량', '기간 안의 합과 날마다의 흐름. 결정 요청에 답하기까지 가운데값 ' + dur(d.usage.decide_ms) + ', AI가 받은 글을 읽기까지 ' + dur(d.usage.ai_read_ms) + ', 사람이 화면에서 보기까지 ' + dur(d.usage.human_seen_ms) + ', 끊겼다가 다시 이어지기까지 ' + dur(d.usage.down_ms) + '.')
+    var u = section('사용량', '기간 안의 합과 날마다의 흐름. 결정 요청에 답하기까지 가운데값 ' + dur(d.usage.decide_ms) + ', AI가 받은 글을 읽기까지 ' + dur(d.usage.ai_read_ms) + ', 사람이 화면에서 보기까지 ' + dur(d.usage.human_seen_ms) + ', 끊겼다가 다시 이어지기까지 ' + dur(d.usage.down_ms) + '.', '날마다 사건 수와 설치 수')
     u.appendChild(table(['무엇', '합', '날마다 (' + md(d.days[0]) + ' ~ ' + md(d.days[d.days.length - 1]) + ')', ''], USAGE.map(function (k) {
       return [k[1], num(d.usage.totals[k[0]]), spark(d.days.map(function (day) { return d.usage.daily[day][k[0]] }), k[1] + '의 날마다 흐름'), rawLink(k[1], k[2])]
     }), 'wide'))
@@ -225,7 +232,7 @@
     app.appendChild(u)
 
     // ── 불편 신호 ──
-    var pn = section('불편 신호', '사람이 쓰다가 막히거나 다시 해야 했던 일을 coworker 가 스스로 센 것. 많은 것부터.')
+    var pn = section('불편 신호', '사람이 쓰다가 막히거나 다시 해야 했던 일을 coworker 가 스스로 센 것. 많은 것부터.', '불편 신호: 무엇이 몇 번, 몇 설치에서')
     if (!d.pain.length) pn.appendChild(h('p', 'none', '○ 기간 안에 없음'))
     else pn.appendChild(table(['신호', '횟수', '겪은 설치', '갈래', '날마다', ''], d.pain.map(function (x) {
       var key = x.key.split('.')
@@ -235,7 +242,7 @@
     app.appendChild(pn)
 
     // ── 신고 ──
-    var rp = section('직접 남긴 신고', '사람이 대화 보기 화면의 「불편 · 버그 알리기」에서 직접 써서 보낸 글. 새 것부터.')
+    var rp = section('직접 남긴 신고', '사람이 대화 보기 화면의 「불편 · 버그 알리기」에서 직접 써서 보낸 글. 새 것부터.', '신고 목록')
     rp.appendChild(h('p', 'note', null, rawLink('직접 남긴 신고', { type: 'report' })))
     if (!d.reports.length) rp.appendChild(h('p', 'none', '○ 기간 안에 없음'))
     else {
@@ -250,7 +257,7 @@
     app.appendChild(rp)
 
     // ── 오류 ──
-    var er = section('버그 · 오류', '같은 지문(오류 이름 + coworker 코드의 줄)끼리 묶었습니다. 「새 오류」는 처음 본 지 3일이 안 된 것.')
+    var er = section('버그 · 오류', '같은 지문(오류 이름 + coworker 코드의 줄)끼리 묶었습니다. 「새 오류」는 처음 본 지 3일이 안 된 것.', '오류: 판 · OS 마다')
     if (!d.errors.groups.length) er.appendChild(h('p', 'none', '○ 기간 안에 없음'))
     else {
       er.appendChild(chart(d.days.map(function (day) { var v = d.errors.daily[day]; return { day: day, value: v, label: ['오류 ' + v + '번'] } }), { fmt: function (v) { return String(Math.round(v)) }, pick: { type: 'error' }, title: '날마다 오류 수' }))
@@ -271,11 +278,11 @@
     app.appendChild(er)
 
     // ── 기록(05절), 보낸 사람 ──
-    var rc = section('할 일의 기록 (PRD 05절)', '결정 요청마다 담당 · 책임자 · 공개 범위 · 출처가 함께 기록됐는지. 담당은 사람, 책임자는 이 세션의 사람인지 상대인지, 공개 범위는 둘 · 그룹 · 방 가운데 하나, 출처는 그 대화의 알아볼 수 없는 id 입니다.')
+    var rc = section('할 일의 기록 (PRD 05절)', '결정 요청마다 담당 · 책임자 · 공개 범위 · 출처가 함께 기록됐는지. 담당은 사람, 책임자는 이 세션의 사람인지 상대인지, 공개 범위는 둘 · 그룹 · 방 가운데 하나, 출처는 그 대화의 알아볼 수 없는 id 입니다.', '할 일의 기록: 칸이 채워진 수')
     rc.appendChild(table(['기록', '채워진 것 / 결정 요청'], [['담당', d.records.assignee], ['책임자', d.records.owner], ['공개 범위', d.records.visibility], ['출처', d.records.source]].map(function (r) { return [r[0], r[1] + ' / ' + d.records.tasks] })))
     app.appendChild(rc)
     // ── 설치와 판 ──
-    var ins = section('설치와 판', '설치는 컴퓨터마다 만든 무작위 id 로 셉니다(이름 · 계정 · 컴퓨터 이름과 이어지지 않습니다). 판은 그 설치가 마지막으로 보낸 사건의 coworker 판입니다.')
+    var ins = section('설치와 판', '설치는 컴퓨터마다 만든 무작위 id 로 셉니다(이름 · 계정 · 컴퓨터 이름과 이어지지 않습니다). 판은 그 설치가 마지막으로 보낸 사건의 coworker 판입니다.', '판 · OS 마다 설치 수')
     var vs = Object.keys(d.installs.byVersion).sort(function (x, y) { return d.installs.byVersion[y] - d.installs.byVersion[x] || (x < y ? 1 : -1) })
     var most = vs.reduce(function (m, v) { return Math.max(m, d.installs.byVersion[v]) }, 1)
     ins.appendChild(table(['coworker 판', '설치', '', ''], vs.map(function (v) { return [v, num(d.installs.byVersion[v]), bar(d.installs.byVersion[v] / most, v + ' ' + d.installs.byVersion[v] + '개'), rawLink(v + ' 판', { v: v })] })))
@@ -458,7 +465,7 @@
   }
 
   function get(path) {
-    return fetch(cfg.url + path, { headers: { authorization: 'Bearer ' + cfg.token }, cache: 'no-store' }).then(function (r) {
+    return fetch(cfg.url + path, { headers: { 'x-coworker-dash': '1' }, cache: 'no-store' }).then(function (r) {
       if (!r.ok) throw new Error(String(r.status))
       return r.json()
     })
@@ -487,7 +494,7 @@
   }
   function start() {
     var mine = ++round
-    if (!cfg.url || !cfg.token) return fail('config.js 에 수집 서버 주소와 읽기 토큰이 없습니다.')
+    if (!cfg.url) return fail('config.js 에 수집 서버를 부를 주소가 없습니다.')
     load().then(function () { watch(mine) }, function (e) {
       live.textContent = '○ 끊김'
       fail(e.message === '401' ? '읽기 토큰이 맞지 않습니다(401).' : '수집 서버에 닿지 않습니다. 잠시 뒤 다시 겁니다.')

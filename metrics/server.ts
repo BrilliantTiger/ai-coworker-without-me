@@ -1,6 +1,8 @@
 #!/usr/bin/env bun
 import { createHash } from 'node:crypto'
 import { cleanEvent } from '../src/metrics-schema'
+import { buildSql, type Built, type Catalog } from './builder'
+import { checkSql, describe, gate, PgAnalyst, QUERY, SqlError, type Analyst } from './query'
 import { PgStore, type RawQuery, type Store, type Stored, type Token } from './store'
 import { dayOf, summarize } from './summary'
 
@@ -10,6 +12,8 @@ import { dayOf, summarize } from './summary'
 //                     예전 판(0.27.0)이 토큰을 달고 보내도 거절하지 않고 똑같이 받는다(토큰은 읽지도 않는다).
 //   GET  /v1/summary  읽기 토큰. 대시보드가 그리는 집계.
 //   GET  /v1/rows     읽기 토큰. 원본 행(저장된 칸 그대로)을 새 것부터 쪽으로 나눠 준다.
+//   GET  /v1/schema   읽기 토큰. 분석에 쓰는 표 · 칸과 사건 종류의 목록.
+//   POST /v1/query    읽기 토큰. 분석 화면이 쓴 SELECT 한 문장을 분석 전용 역할로, 읽기만 되는 트랜잭션에서 돌린다(metrics/query.ts).
 //   GET  /v1/changes  읽기 토큰. 새 사건이 올 때까지 기다렸다가 답한다(대시보드의 실시간 갱신).
 //   GET  /health
 // 토큰은 헤더로만 받는다(Authorization: Bearer …). DB 에는 토큰의 해시만 있다.
@@ -17,6 +21,27 @@ import { dayOf, summarize } from './summary'
 // IP 는 쓰기의 속도 제한에만, 메모리에서만 쓴다(앞의 프록시가 X-Forwarded-For 로 넘긴 것). DB 에도 기록에도 넣지 않는다.
 
 export const MAX_BODY = 256 * 1024
+// 저장한 조회 · 보드의 한도.
+// items: 살아 있는 것. total: 지운 것까지(지운 것은 때가 지나도 없애지 않으므로, 표가 끝없이 자라지 않게 여기서 막는다). writes: 1분에 받는 저장 · 지우기 · 되살리기.
+export const SAVED = { bytes: 64 * 1024, name: 80, items: 500, total: 5000, board: 24, writes: 30 }
+// PostgreSQL 의 jsonb 는 글 안의 NUL 을 받지 않는다.
+const hasNul = (v: unknown): boolean => (typeof v === 'string' ? v.includes('\0') : Array.isArray(v) ? v.some(hasNul) : v !== null && typeof v === 'object' ? Object.entries(v).some(([k, x]) => k.includes('\0') || hasNul(x)) : false)
+// 저장할 것의 꼴을 본다. 아는 칸만 남긴다. 틀리면 까닭을 글로 돌려준다.
+export function savedBody(kind: 'query' | 'board', input: unknown): Record<string, unknown> | string {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return 'body: not an object'
+  if (hasNul(input)) return 'body: a NUL character cannot be stored'
+  const b = input as Record<string, unknown>
+  if (kind === 'board') {
+    const items = b.items
+    if (!Array.isArray(items) || items.length > SAVED.board || !items.every(i => Number.isSafeInteger(i) && (i as number) > 0)) return `board: items is a list of at most ${SAVED.board} saved query ids`
+    return { items: [...new Set(items as number[])] }
+  }
+  // 조회 글은 여기서 돌리지 않는다. 열 때 /v1/query 가 다른 조회와 똑같이 검사하고 분석 역할로 돌린다.
+  if (typeof b.sql !== 'string' || !b.sql.trim() || b.sql.length > QUERY.maxSql) return 'query: sql is missing or too long'
+  const chart = b.chart
+  if (chart !== undefined && chart !== null && (typeof chart !== 'object' || Array.isArray(chart) || JSON.stringify(chart).length > 2000)) return 'query: chart is not a small object'
+  return { sql: b.sql, tz: b.tz === 'UTC' ? 'UTC' : 'Asia/Seoul', test: b.test === true, tab: b.tab === 'chart' ? 'chart' : 'table', ...(chart ? { chart } : {}) }
+}
 // 읽기 토큰 하나가 1분에 보낼 수 있는 요청 수.
 const MAX_REQUESTS = 120
 // 원본 행을 한 번에 주는 수(기본, 상한).
@@ -32,7 +57,7 @@ const WAIT_MS = 25_000
 // 시각은 클라이언트가 적은 것을 쓰되, 앞으로 5분 넘게 간 것과 없는 것은 받은 때로 바꾼다.
 const AHEAD_MS = 5 * 60_000
 
-export type CollectorOptions = { origin?: string; log?: (line: string) => void; now?: () => number; anon?: Partial<typeof ANON> }
+export type CollectorOptions = { origin?: string; log?: (line: string) => void; now?: () => number; anon?: Partial<typeof ANON>; analyst?: Analyst; query?: Partial<typeof QUERY> }
 
 export function createCollector(store: Store, opts: CollectorOptions = {}) {
   const origin = opts.origin ?? 'https://coworker-dash.brillianttiger.io'
@@ -43,6 +68,8 @@ export function createCollector(store: Store, opts: CollectorOptions = {}) {
   const waiters = new Set<() => void>()
   let last = -1
   const lim = { ...ANON, ...opts.anon }
+  const ql = { ...QUERY, ...opts.query }
+  const oneOf = gate(ql.concurrent)
   // 익명 쓰기를 세는 칸. 분이 바뀌면 분 단위 칸을, 날이 바뀌면 날 단위 칸을 비운다. 열쇠가 너무 많아지면 통째로 비운다.
   const perMin = new Map<string, number>()
   const perDay = new Map<string, number>()
@@ -187,7 +214,7 @@ export function createCollector(store: Store, opts: CollectorOptions = {}) {
         v: p('v', /^[0-9A-Za-z.+-]{1,40}$/),
         iid: p('iid', /^[A-Za-z0-9_-]{1,64}$/),
         fp: p('fp', /^[A-Za-z0-9_-]{1,64}$/),
-        ...(Number.isInteger(before) && before > 0 ? { before } : {}),
+        ...(Number.isSafeInteger(before) && before > 0 ? { before } : {}),
         limit: limit + 1,
       }
       const got = await store.raw(q)
@@ -203,6 +230,118 @@ export function createCollector(store: Store, opts: CollectorOptions = {}) {
     return json(200, summarize(all, groups, { days, now: now(), lastId: id }), headers)
   }
 
+  // 분석: 표와 칸의 목록, 그리고 SELECT 한 문장.
+  // 분석 역할이 읽을 수 있는 표와 칸. 고른 것으로 조회를 만들 때 이름을 여기서만 찾는다. 1분 동안 기억한다.
+  let known: { at: number; value: Catalog } | undefined
+  async function catalog(analyst: Analyst): Promise<Catalog> {
+    if (known && now() - known.at < 60_000) return known.value
+    const value: Catalog = {}
+    for (const c of await analyst.columns()) (value[c.table] ??= {})[c.column] = c.type
+    known = { at: now(), value }
+    return value
+  }
+
+  async function analysis(req: Request, url: URL): Promise<Response> {
+    const headers = cors(req)
+    const token = await auth(req)
+    if (!token) return json(401, { error: 'unauthorized' }, headers)
+    if (token.kind !== 'read') return json(403, { error: 'this token cannot read' }, headers)
+    if (limited(token)) return json(429, { error: 'too many requests' }, headers)
+    const analyst = opts.analyst
+    if (!analyst) return json(503, { error: 'analysis is not set up on this server' }, headers)
+    if (url.pathname === '/v1/schema') return json(200, await describe(analyst), headers)
+    let body: { sql?: unknown; params?: unknown; tz?: unknown; limit?: unknown; test?: unknown; build?: unknown; dry?: unknown }
+    try {
+      const text = await req.text()
+      if (Buffer.byteLength(text) > MAX_BODY) return json(413, { error: 'too large' }, headers)
+      body = JSON.parse(text) as typeof body
+      if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('shape')
+    } catch {
+      return json(400, { error: 'send JSON: { "sql": "select …" }' }, headers)
+    }
+    // 고른 것으로 만든 조회(build): 서버가 목록에 있는 이름과 매개변수만으로 SQL 을 만든다. 만든 것도 손으로 쓴 것과 같은 검사와 같은 역할을 지난다.
+    let built: Extract<Built, { ok: true }> | undefined
+    if (body.build !== undefined) {
+      const made = buildSql(body.build, await catalog(analyst))
+      if (!made.ok) return json(400, { error: made.error }, headers)
+      if (body.dry === true) return json(200, { sql: made.text }, headers)
+      built = made
+    }
+    const checked = checkSql(built ? built.sql : body.sql)
+    if (!checked.ok) return json(400, { error: checked.error }, headers)
+    const params = built ? built.params : body.params === undefined ? [] : body.params
+    if (!Array.isArray(params) || params.length > ql.maxParams || !params.every(p => p === null || typeof p === 'string' || typeof p === 'number' || typeof p === 'boolean')) return json(400, { error: 'params must be a short list of text, numbers, true/false or null' }, headers)
+    const limit = Math.min(Math.max(Math.round(Number(body.limit)) || ql.defaultRows, 1), ql.maxRows)
+    const tz = typeof body.tz === 'string' ? body.tz : 'Asia/Seoul'
+    const started = now()
+    // 기록: 때(로그가 붙인다), 걸린 시간, 행 수, SQL 의 앞부분. 값(매개변수)은 적지 않는다.
+    const head = checked.sql.replace(/\s+/g, ' ').trim().slice(0, 200)
+    try {
+      const got = await oneOf(() => analyst.run(checked, params, { tz, limit, test: body.test === true }))
+      if (got === 'busy') {
+        log(`POST /v1/query 429 ${token.name} busy`)
+        return json(429, { error: 'other queries are running. Try again in a moment.' }, headers)
+      }
+      const ms = now() - started
+      log(`POST /v1/query 200 ${token.name} ms=${ms} rows=${got.rows.length}${got.truncated ? ` cut=${got.truncated}` : ''} sql=${head}`)
+      return json(200, { ...got, ms, limit, ...(built ? { sql: built.text } : {}) }, headers)
+    } catch (e) {
+      if (!(e instanceof SqlError)) throw e
+      log(`POST /v1/query 400 ${token.name} ms=${now() - started} code=${e.info.code ?? ''} sql=${head}`)
+      return json(400, e.info, headers)
+    }
+  }
+
+  // 팀이 이름 붙여 저장한 조회와 보드. 읽기 토큰으로 읽고 쓴다(대시보드에 로그인한 팀이 쓴다). 조회 글과 그래프 설정만 두고 결과는 두지 않는다.
+  // 지우기는 표시만 한다: 되살릴 수 있고, 때가 지났다고 없애지 않는다.
+  let savedWrites: number[] = []
+  async function savedItems(req: Request): Promise<Response> {
+    const headers = cors(req)
+    const token = await auth(req)
+    if (!token) return json(401, { error: 'unauthorized' }, headers)
+    if (token.kind !== 'read') return json(403, { error: 'this token cannot read' }, headers)
+    if (limited(token)) return json(429, { error: 'too many requests' }, headers)
+    if (req.method === 'GET') return json(200, { items: await store.saved() }, headers)
+    let body: { op?: unknown; id?: unknown; kind?: unknown; name?: unknown; body?: unknown }
+    try {
+      const text = await req.text()
+      if (Buffer.byteLength(text) > SAVED.bytes) return json(413, { error: 'too large' }, headers)
+      body = JSON.parse(text) as typeof body
+      if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('shape')
+    } catch {
+      return json(400, { error: 'send JSON: { "op": "save", "kind": "query", "name": "…", "body": { … } }' }, headers)
+    }
+    const id = body.id === undefined ? undefined : Number(body.id)
+    if (id !== undefined && !(Number.isSafeInteger(id) && id > 0)) return json(400, { error: 'bad id' }, headers)
+    const at = now()
+    savedWrites = savedWrites.filter(t => at - t < 60_000)
+    if (savedWrites.length >= SAVED.writes) return json(429, { error: 'too many requests' }, headers)
+    savedWrites.push(at)
+    const full = async () => ((await store.saved()).filter(i => !i.deleted_at && i.id !== id).length >= SAVED.items ? json(400, { error: `at most ${SAVED.items} saved items: delete some first` }, headers) : undefined)
+    if (body.op === 'delete' || body.op === 'restore') {
+      if (id === undefined) return json(400, { error: 'bad id' }, headers)
+      // 되살리는 것도 살아 있는 것의 수에 든다.
+      const over = body.op === 'restore' ? await full() : undefined
+      if (over) return over
+      const item = await store.markSaved(id, body.op === 'delete')
+      return item ? json(200, { item }, headers) : json(404, { error: 'no such saved item' }, headers)
+    }
+    if (body.op !== 'save') return json(400, { error: 'op: save, delete or restore' }, headers)
+    const kind = body.kind === 'query' || body.kind === 'board' ? body.kind : undefined
+    const name = typeof body.name === 'string' ? body.name.trim() : ''
+    if (!kind) return json(400, { error: 'kind: query or board' }, headers)
+    if (!name || name.length > SAVED.name || /[\u0000-\u001f]/.test(name)) return json(400, { error: `name: 1 to ${SAVED.name} characters` }, headers)
+    const content = savedBody(kind, body.body)
+    if (typeof content === 'string') return json(400, { error: content }, headers)
+    if (id === undefined) {
+      const over = await full()
+      if (over) return over
+      if ((await store.saved()).length >= SAVED.total) return json(400, { error: `at most ${SAVED.total} saved items in all, deleted ones included: restore and reuse a deleted one` }, headers)
+    }
+    const item = await store.saveItem({ id, kind, name, body: content })
+    return item ? json(200, { item }, headers) : json(404, { error: 'no such saved item' }, headers)
+  }
+
   return async function handle(req: Request): Promise<Response> {
     try {
       const url = new URL(req.url)
@@ -211,6 +350,14 @@ export function createCollector(store: Store, opts: CollectorOptions = {}) {
       if (url.pathname === '/v1/summary' || url.pathname === '/v1/changes' || url.pathname === '/v1/rows') {
         if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(req) })
         if (req.method === 'GET') return await read(req, url)
+      }
+      if (url.pathname === '/v1/saved') {
+        if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(req) })
+        if (req.method === 'GET' || req.method === 'POST') return await savedItems(req)
+      }
+      if (url.pathname === '/v1/schema' || url.pathname === '/v1/query') {
+        if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(req) })
+        if (req.method === (url.pathname === '/v1/query' ? 'POST' : 'GET')) return await analysis(req, url)
       }
       return json(404, { error: 'not found' })
     } catch (e) {
@@ -229,8 +376,12 @@ if (import.meta.main) {
   }
   // DB 접속은 TLS 다. METRICS_DB_CA 에 인증서 묶음(PEM) 경로를 주면 그것으로 서버를 확인하고, 없으면 암호화만 한다.
   const ca = process.env.METRICS_DB_CA ? await Bun.file(process.env.METRICS_DB_CA).text() : undefined
-  const store = new PgStore(need('METRICS_DB_WRITE_URL'), need('METRICS_DB_READ_URL'), ca ? { rejectUnauthorized: true, ca } : { rejectUnauthorized: false })
-  const handle = createCollector(store, { origin: process.env.METRICS_ORIGIN || undefined, log: line => console.log(line) })
+  // METRICS_DB_TLS=off: TLS 없는 DB(이 PC 에 띄운 개발용)에 붙을 때만 쓴다.
+  const tls = process.env.METRICS_DB_TLS === 'off' ? false : ca ? { rejectUnauthorized: true, ca } : { rejectUnauthorized: false }
+  const store = new PgStore(need('METRICS_DB_WRITE_URL'), need('METRICS_DB_READ_URL'), tls)
+  // 분석 조회는 따로 둔 분석 전용 역할로만 돈다. 주소가 없으면 그 길은 503 으로 답한다.
+  const analyst = process.env.METRICS_DB_ANALYSIS_URL ? new PgAnalyst(process.env.METRICS_DB_ANALYSIS_URL, tls) : undefined
+  const handle = createCollector(store, { origin: process.env.METRICS_ORIGIN || undefined, log: line => console.log(line), analyst })
   const server = Bun.serve({ hostname: '127.0.0.1', port: Number(process.env.PORT) || 8788, idleTimeout: 60, maxRequestBodySize: MAX_BODY, fetch: handle })
   console.log(`coworker metrics listening at 127.0.0.1:${server.port}`)
 }

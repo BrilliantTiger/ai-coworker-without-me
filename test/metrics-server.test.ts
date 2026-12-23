@@ -323,7 +323,8 @@ test('the dashboard puts what it received in as text only, runs no inline script
   expect(csp).toContain("default-src 'none'")
   expect(csp).toContain("script-src 'self'")
   expect(csp).not.toContain('unsafe')
-  expect(csp).toContain('connect-src https://coworker-metrics.brillianttiger.io;')
+  // 화면은 자기 출처만 부른다: 수집 서버는 대시보드 서버(metrics/dashboard/serve.ts)가 대신 부르고, 읽기 토큰은 그 서버 안에만 있다.
+  expect(csp).toContain("connect-src 'self';")
   // 스크립트는 모두 따로 둔 파일이고, 글 안에 넣은 스크립트와 이벤트 속성과 style 속성이 없다.
   expect(html.match(/<script(?![^>]*\bsrc="[\w.-]+")[^>]*>/g)).toBeNull()
   expect(html).not.toMatch(/\son\w+=|\sstyle=|<style|javascript:/i)
@@ -338,7 +339,8 @@ test('the dashboard puts what it received in as text only, runs no inline script
   expect(js).toContain('/v1/rows')
   // 토큰이 든 파일은 저장소에 없다.
   expect(await Bun.file(new URL('config.js', dir)).exists() && process.env.CI === 'true').toBe(false)
-  expect(await read('config.example.js')).toContain("token: ''")
+  expect(await read('config.example.js')).not.toMatch(/token/i)
+  expect(js).not.toMatch(/Bearer|cfg\.token/)
 })
 
 // CI 는 PostgreSQL 을 띄우고 METRICS_TEST_DB 를 준다. 저장소에 있는 스키마 파일을 그대로 넣고, 쓰기 · 읽기 역할을 나눠 본다.
