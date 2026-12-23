@@ -38,7 +38,7 @@ If the collection server cannot be reached (for example because your network blo
 
 ### Where it goes, and who runs it
 
-To `https://coworker-metrics.brillianttiger.io`, over HTTPS. The server is run by the coworker team at Brilliant Tiger Corp., the authors of this project, on a virtual server in AWS's Seoul region, and it keeps the events in a PostgreSQL database there. Only the coworker team can read the database, and the numbers are shown on a page only the team can open. The data is not sold and not given to anyone else. The server's code is in this repository (`metrics/`).
+To `https://coworker-metrics.brillianttiger.io`, over HTTPS. The server is run by the coworker team at Brilliant Tiger Corp., the authors of this project, on a virtual server in AWS's Seoul region, and it keeps the events in a PostgreSQL database there. Only the coworker team can read the database. A page only the team can open (company account login) shows the numbers and charts and, under them, each stored event as it is (the fields listed in "Everything that is sent" below: time, install id, version, kind of AI tool and OS, kind of event and its fields); the team can download them as a file. The coworker process sends by itself in the background, on its own timer, whether or not the AI is doing anything: the AI does not send it, has no tool for it, and nothing is put into the AI session because of it. The data is not sold and not given to anyone else. The server's code is in this repository (`metrics/`).
 
 ### Why
 
@@ -46,9 +46,9 @@ To find what is inconvenient or broken in coworker and to see whether a change h
 
 ### Who you are to the server
 
-- **By default, nobody.** No token and no account are used. Each computer account makes one random install id the first time (`~/.coworker/metrics/install-id`, readable only by you). It is random: it is not made from, and is not linked to, your name, your account, the computer's name or coworker's identity key. It lets the server count installs and apply limits. Delete the file and a new one is made.
+- **Nobody, and the same for everyone.** No token, no account and no name are used, for the coworker team as for anyone else. Each computer account makes one random install id the first time (`~/.coworker/metrics/install-id`, readable only by you). It is random: it is not made from, and is not linked to, your name, your account, the computer's name or coworker's identity key. It lets the server count installs and apply limits. Delete the file and a new one is made.
 - **The server does not store your IP address.** The collector uses it in memory only, to limit how fast one address can send, and writes it neither to its database nor to its log; the proxy in front of it keeps no access log. One exception: if the collector is down, the proxy's error log can record the failed request with its address. As with any connection, the network between you and the server sees it.
-- **Members of the coworker team can choose to be shown by name**: they put a token the team gave them in `COWORKER_METRICS_TOKEN` (`bun <path of coworker.js> metrics name`; `metrics noname` removes it). The server keeps only the hash of the token and a name for it. Nobody else has such a token.
+- **There is no way to be shown by name.** Version 0.27.0 let members of the coworker team attach a name with a token (`COWORKER_METRICS_TOKEN`). That was removed on 2026-12-23: coworker no longer reads or sends such a token, the server ignores one that a 0.27.0 install still sends and stores those events under the install id only, and the names were erased from the events already stored.
 
 ### Everything that is sent
 
@@ -59,7 +59,7 @@ The full list of fields is one file, `src/metrics-schema.ts`; the client sends n
 - Errors: the error's name and code, where in coworker it was caught, and a stack that keeps only coworker's own function names, file names without folders and line numbers. The error's message is sent only after paths, addresses, URLs and quoted text are masked, and only if what is left passes the secret check and the "about this computer" check; otherwise only the name and a fingerprint go. The same error repeating is sent as one event with a count.
 - Opaque ids: a hash of this session's bridge public key, of the two keys and id of a conversation, and of the connected session's key. The same conversation and session get the same id on both computers, so the two sides can be counted as one; the keys and ids themselves are not sent.
 - With every event: the install id, coworker's version, the kind of OS (`darwin`, `win32`, `linux`), the Bun version, which AI tool the session is, and how coworker was started (plugin, direct, app, keeper).
-- **Reports you send.** This is the only text that is sent, and only when a person sends it. The 「불편 · 버그 알리기」 button in the viewer sends what you wrote there when you press send (it says there that the text goes to the coworker team's server). What the AI writes with its `report_problem` tool is **not sent by the AI**: you are shown the text, in a question window or in that same viewer window, and it goes only if you choose to send it. With the text go its kind (discomfort, bug, idea) and which screen it came from. A report is refused, with the reason, if it holds something that looks like a secret or something about this computer (computer name, account name, full path, network address), or is longer than 2,000 characters.
+- **Reports you send.** This is the only text that is sent, and only when a person sends it. The 「불편 · 버그 알리기」 button in the viewer sends what you wrote there when you press send (it says there that the text goes to the coworker team's server). The AI cannot send a report and has no tool for it: only a person, in the viewer, can. With the text go its kind (discomfort, bug, idea) and which screen it came from. A report is refused, with the reason, if it holds something that looks like a secret or something about this computer (computer name, account name, full path, network address), or is longer than 2,000 characters.
 
 ### What is never sent
 
@@ -137,7 +137,7 @@ Open an issue at https://github.com/BrilliantTiger/ai-coworker-without-me/issues
 
 ### 어디로 가는지, 누가 운영하는지
 
-`https://coworker-metrics.brillianttiger.io`로 HTTPS로 간다. 이 서버는 이 프로젝트를 만든 Brilliant Tiger Corp.의 coworker 팀이 AWS 서울 리전의 가상 서버에서 운영하고, 사건을 그곳의 PostgreSQL 데이터베이스에 둔다. 데이터베이스는 coworker 팀만 읽을 수 있고, 숫자는 팀만 열 수 있는 화면에 보인다. 팔지 않고 다른 누구에게도 주지 않는다. 서버 코드는 이 저장소(`metrics/`)에 있다.
+`https://coworker-metrics.brillianttiger.io`로 HTTPS로 간다. 이 서버는 이 프로젝트를 만든 Brilliant Tiger Corp.의 coworker 팀이 AWS 서울 리전의 가상 서버에서 운영하고, 사건을 그곳의 PostgreSQL 데이터베이스에 둔다. 데이터베이스는 coworker 팀만 읽을 수 있다. 팀만 열 수 있는 화면(회사 계정 로그인)에 숫자와 그래프, 그리고 그 바탕인 사건 하나하나(아래 「보내는 것 전부」의 칸 그대로: 때, 설치 id, 판, AI 도구 · OS 종류, 사건의 종류와 칸)가 보이고, 팀은 그것을 파일로 내려받을 수 있다. 보내는 일은 coworker 프로세스가 자기 타이머로 뒤에서 스스로 한다. AI가 일하고 있든 아니든 같다. AI가 보내지 않고, AI에게는 그런 도구가 없고, 수집 때문에 AI 세션에 들어가는 글도 없다. 팔지 않고 다른 누구에게도 주지 않는다. 서버 코드는 이 저장소(`metrics/`)에 있다.
 
 ### 왜 모으는지
 
@@ -145,9 +145,9 @@ coworker의 불편한 곳과 고장을 찾고, 고친 것이 나아졌는지 보
 
 ### 서버가 나를 누구로 아는지
 
-- **기본은 아무도 아니다.** 토큰도 계정도 쓰지 않는다. 컴퓨터 계정마다 처음 한 번 무작위 설치 id를 만든다(`~/.coworker/metrics/install-id`, 나만 읽는다). 무작위 값이다. 이름, 계정, 컴퓨터 이름, coworker의 신원 키에서 만들지 않았고 그것들과 이어지지 않는다. 서버는 이 id로 설치 수를 세고 한도를 건다. 파일을 지우면 새로 만든다.
+- **아무도 아니고, 모두가 같다.** 토큰도 계정도 이름도 쓰지 않는다. coworker 팀원도 다른 사람과 똑같다. 컴퓨터 계정마다 처음 한 번 무작위 설치 id를 만든다(`~/.coworker/metrics/install-id`, 나만 읽는다). 무작위 값이다. 이름, 계정, 컴퓨터 이름, coworker의 신원 키에서 만들지 않았고 그것들과 이어지지 않는다. 서버는 이 id로 설치 수를 세고 한도를 건다. 파일을 지우면 새로 만든다.
 - **서버는 IP 주소를 저장하지 않는다.** 수집 서버는 한 주소가 보내는 속도를 제한하는 데 메모리에서만 쓰고, 데이터베이스에도 자기 기록에도 적지 않는다. 그 앞의 프록시는 접속 기록을 남기지 않는다. 예외가 하나 있다: 수집 서버가 죽어 있으면 프록시의 오류 기록에 실패한 요청과 그 주소가 남을 수 있다. 여느 접속처럼 나와 서버 사이의 네트워크는 주소를 본다.
-- **coworker 팀원은 이름으로 보이게 할 수 있다**(선택). 팀에서 받은 토큰을 `COWORKER_METRICS_TOKEN`에 넣는다(`bun <coworker.js 경로> metrics name`. `metrics noname`으로 지운다). 서버는 토큰의 해시와 그 이름만 둔다. 팀원이 아닌 사람에게는 이런 토큰이 없다.
+- **이름으로 보이게 하는 길은 없다.** 0.27.0에는 coworker 팀원이 토큰(`COWORKER_METRICS_TOKEN`)으로 이름을 붙이는 길이 있었다. 2026-12-23에 없앴다: coworker는 그 토큰을 읽지도 보내지도 않고, 0.27.0인 설치가 아직 보내는 토큰은 서버가 보지 않고 설치 id로만 받으며, 이미 쌓인 사건에서도 이름을 지웠다.
 
 ### 보내는 것 전부
 
@@ -158,7 +158,7 @@ coworker의 불편한 곳과 고장을 찾고, 고친 것이 나아졌는지 보
 - 오류: 오류 이름과 코드, coworker의 어디에서 잡혔는지, coworker 자신의 함수 이름·폴더를 뺀 파일 이름·줄 번호만 남긴 스택. 오류 글은 경로, 주소, URL, 따옴표 안의 글을 가린 뒤, 남은 것이 비밀값 검사와 「이 컴퓨터에 관한 것」 검사를 지날 때만 보낸다. 아니면 이름과 지문만 간다. 같은 오류가 되풀이되면 횟수를 단 사건 하나로 보낸다.
 - 알아볼 수 없는 id: 이 세션의 브릿지 공개키, 대화의 두 키와 id, 연결된 세션의 키를 해시한 것. 같은 대화와 같은 세션은 두 PC에서 같은 id가 되어 양쪽을 하나로 셀 수 있다. 키와 id 자체는 보내지 않는다.
 - 모든 사건에 함께: 설치 id, coworker 판, OS 종류(`darwin`, `win32`, `linux`), Bun 판, 어떤 AI 도구의 세션인지, coworker를 어떻게 띄웠는지(플러그인, 직접, 앱, 지킴이).
-- **내가 보낸 신고.** 글 내용이 가는 것은 이것뿐이고, 사람이 보낼 때만 간다. 대화 보기 화면의 「불편 · 버그 알리기」 단추는 거기에 쓴 글을 「팀에 보내기」를 누를 때 보낸다(그 창에 coworker 팀 수집 서버로 간다고 적혀 있다). AI가 `report_problem` 도구로 쓴 글은 **AI가 보내지 못한다**. 그 글을 질문 창이나 같은 「불편 · 버그 알리기」 창에서 내게 보여 주고, 내가 보내기를 골라야 간다. 글과 함께 종류(불편, 버그, 제안)와 어느 화면에서 썼는지가 간다. 비밀값으로 보이는 것이나 이 컴퓨터에 관한 것(컴퓨터 이름, 계정 이름, 전체 경로, 네트워크 주소)이 들었거나 2,000자를 넘으면 이유를 알리고 받지 않는다.
+- **내가 보낸 신고.** 글 내용이 가는 것은 이것뿐이고, 사람이 보낼 때만 간다. 대화 보기 화면의 「불편 · 버그 알리기」 단추는 거기에 쓴 글을 「팀에 보내기」를 누를 때 보낸다(그 창에 coworker 팀 수집 서버로 간다고 적혀 있다). AI는 신고를 보내지 못하고 그런 도구도 없다. 대화 보기 화면에서 사람만 보낸다. 글과 함께 종류(불편, 버그, 제안)와 어느 화면에서 썼는지가 간다. 비밀값으로 보이는 것이나 이 컴퓨터에 관한 것(컴퓨터 이름, 계정 이름, 전체 경로, 네트워크 주소)이 들었거나 2,000자를 넘으면 이유를 알리고 받지 않는다.
 
 ### 보내지 않는 것
 

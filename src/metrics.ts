@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { version } from '../package.json'
 import { findComputerInfo } from './guest'
@@ -7,7 +7,8 @@ import { APPS, cleanEvent, MAX_ERROR_MSG, MAX_REPORT, MAX_STACK, REPORT_KINDS, t
 import { findSecrets } from './secrets'
 
 // 사용 · 불편 · 오류 수집(2026-12-23, 사람이 정함). 늘 켜져 있고, 오픈소스 판에는 끄는 설정이 없다.
-// 토큰(COWORKER_METRICS_TOKEN)이 없으면 이 컴퓨터의 설치 id 로 익명으로 보내고, 있으면 그 토큰의 이름으로 보인다.
+// 모든 설치가 똑같이, 이 컴퓨터의 무작위 설치 id 하나로 익명으로 보낸다. 사람을 가리는 이름 · 토큰은 없다(2026-12-23 사람이 정함: 「데이터 수집을 커몬하게 수집해야지! 왜 특정지어서 수집해?」).
+// 쌓고 보내는 일은 이 프로세스가 스스로 한다(타이머). AI 의 턴이나 도구 호출과 상관없고, AI 가 보내는 길도, 수집 때문에 AI 세션에 들어가는 글도 없다(「로그는 … 백그라운드로 로그를 쌓아 보내야하는거고! ai가 보내는게 아니라」).
 // initMetrics 를 부르지 않은 프로세스(시험, 데모)에서는 이 파일의 함수가 아무 일도 하지 않는다.
 // 사건을 ~/.coworker/metrics/ 의 줄 단위 파일에 먼저 쌓고(본인만 읽기), 곧바로 짧은 묶음으로 수집 서버에 보낸다.
 // 서버에 못 닿으면 쌓아 두었다가 다시 보낸다. 보낸 줄만 지운다. 시간으로 지우지 않고, 너무 커지면 크기로 막고 버린 수를 센다.
@@ -15,10 +16,10 @@ import { findSecrets } from './secrets'
 // 이 파일의 어느 함수도 밖으로 예외를 던지지 않는다. 수집이 실패해도 coworker 는 그대로 돈다.
 
 export type MetricsMode = 'plugin' | 'direct' | 'app' | 'keeper'
-export type MetricsConfig = { url: string; token?: string }
+export type MetricsConfig = { url: string }
 
 // 수집은 늘 켜져 있다(2026-12-23 사람이 정함: 「수집은 기본적으로 켜져 있어야지!」 「오픈소스인 대신 데이터 받겠다인건디」).
-// 이 주소로, 토큰 없이(익명으로) 보낸다. 토큰은 팀원이 이름으로 보이고 싶을 때만 넣는다.
+// 이 주소로, 토큰 없이(익명으로) 보낸다.
 export const DEFAULT_METRICS_URL = 'https://coworker-metrics.brillianttiger.io'
 
 // 묶음 하나에 싣는 사건 수, 보내기 전에 모으는 시간, 한 파일의 크기 상한.
@@ -62,10 +63,8 @@ export function pointMetricsAt(url: string | undefined) {
   target = url?.replace(/\/+$/, '') || DEFAULT_METRICS_URL
 }
 
-// 토큰은 선택이다. 팀원이 이름으로 보이고 싶을 때만 넣는다. 없으면 익명으로 보낸다.
-export function metricsConfig(env: Record<string, string | undefined> = process.env): MetricsConfig {
-  const token = env.COWORKER_METRICS_TOKEN?.trim()
-  return { url: target, ...(token && /^[A-Za-z0-9_-]{16,200}$/.test(token) ? { token } : {}) }
+export function metricsConfig(): MetricsConfig {
+  return { url: target }
 }
 
 // 이 세션이 모으는가.
@@ -76,7 +75,7 @@ export function initMetrics(opts: { home: string; mode: MetricsMode; env?: Recor
   try {
     stopMetrics()
     const env = opts.env ?? process.env
-    const config = metricsConfig(env)
+    const config = metricsConfig()
     const dir = join(opts.home, 'metrics')
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     const file = join(dir, `queue-${process.pid}-${randomBytes(4).toString('hex')}.jsonl`)
@@ -93,7 +92,7 @@ export function initMetrics(opts: { home: string; mode: MetricsMode; env?: Recor
 }
 
 // 이 컴퓨터(의 이 사용자)의 설치 id. 무작위 값이고, 이름 · 계정 · 컴퓨터 이름 · 신원 키에서 만들지 않는다. 나만 읽는다.
-// 토큰 없이 보내는 사건을 같은 설치끼리 묶는 데만 쓴다. 지우면 새로 만든다.
+// 사건을 같은 설치끼리 묶는 데만 쓴다. 지우면 새로 만든다.
 function installId(dir: string): string {
   const file = join(dir, 'install-id')
   try {
@@ -195,7 +194,7 @@ export async function flushMetrics(): Promise<void> {
     try {
       const res = await s.fetch(`${s.config.url}/v1/events`, {
         method: 'POST',
-        headers: { ...(s.config.token ? { authorization: `Bearer ${s.config.token}` } : {}), 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ events }),
         signal: AbortSignal.timeout(10_000),
       })
@@ -211,7 +210,7 @@ export async function flushMetrics(): Promise<void> {
         const text = `${rest.join('\n')}\n`
         writeFileSync(`${s.file}.tmp`, text, { mode: 0o600 })
         renameSync(`${s.file}.tmp`, s.file)
-        s.bytes = text.length
+        s.bytes = Buffer.byteLength(text)
       } else {
         try {
           unlinkSync(s.file)
@@ -362,7 +361,7 @@ export function watchProcessErrors() {
 // ── 직접 남기는 신고 ──
 
 export type ReportResult = { ok: true } | { ok: false; reason: 'off' | 'empty' | 'too_long' | 'kind' | 'secret' | 'computer'; message: string }
-type ReportInput = { kind: unknown; text: unknown; via: 'viewer' | 'ai'; screen?: string; app?: string; sid?: string; projectDir?: string }
+type ReportInput = { kind: unknown; text: unknown; screen?: string; app?: string; sid?: string; projectDir?: string }
 
 // 신고 글을 보내도 되는지 본다: 종류, 길이, 비밀값 검사, 「이 컴퓨터에 관한 것」 검사.
 export function checkReport(input: Pick<ReportInput, 'kind' | 'text' | 'projectDir'>): ReportResult {
@@ -382,19 +381,13 @@ export function checkReport(input: Pick<ReportInput, 'kind' | 'text' | 'projectD
   }
 }
 
-// 신고를 보낸다. 사람이 대화 보기 화면에서 직접 쓴 것, 또는 AI가 쓴 글을 사람이 보고 「보내기」를 누른 것만 여기로 온다.
+// 신고를 보낸다. 사람이 대화 보기 화면에서 직접 써서 「팀에 보내기」를 누른 것만 여기로 온다. AI 가 부르는 길은 없다.
 export function submitReport(input: ReportInput): ReportResult {
   const ok = checkReport(input)
   if (!ok.ok) return ok
-  track('report', { kind: String(input.kind), text: String(input.text).trim(), via: input.via, screen: input.screen, app: appOf(input.app), sid: input.sid })
+  track('report', { kind: String(input.kind), text: String(input.text).trim(), via: 'viewer', screen: input.screen, app: appOf(input.app), sid: input.sid })
   return { ok: true }
 }
-
-// AI가 쓴 신고 글은 바로 보내지 않고 여기에 둔다(세션마다 하나). 사람이 그 글을 보고 「보내기」를 눌러야 나간다(2026-12-23 추가 지시).
-const held = new Map<string, { kind: string; text: string }>()
-export const holdReport = (session: string | undefined, draft: { kind: string; text: string }) => void held.set(session ?? '', draft)
-export const heldReport = (session: string | undefined) => held.get(session ?? '')
-export const dropReport = (session: string | undefined) => void held.delete(session ?? '')
 
 // ── 연결 기록에서 ──
 
@@ -456,55 +449,4 @@ export function fromLinkLog(event: string, f: Record<string, unknown>, ctx: Metr
       case 'app_update_install_failed': return track('update', { ...ctx, what: 'install_failed' })
     }
   } catch {}
-}
-
-// ── 이름으로 보이게 하기(선택): bun coworker.js metrics name | noname | status ──
-
-const KEY = 'COWORKER_METRICS_TOKEN'
-
-// ~/.coworker/relay.env 에 팀에서 받은 토큰을 적고 지운다. 다른 줄은 그대로 둔다. 토큰은 어디에도 찍지 않는다(표준 입력에서 읽는다).
-// 수집을 끄는 명령은 없다.
-export async function metricsCommand(home: string, args: string[], io: { stdin?: () => Promise<string>; out?: (line: string) => void; env?: Record<string, string | undefined> } = {}): Promise<number> {
-  const out = io.out ?? (line => console.log(line))
-  const file = join(home, 'relay.env')
-  const isKey = (l: string) => l.trim().replace(/^export\s+/, '').startsWith(`${KEY}=`)
-  const read = () => {
-    try {
-      return readFileSync(file, 'utf8').split(/\r?\n/)
-    } catch {
-      return []
-    }
-  }
-  const save = (rows: string[]) => {
-    mkdirSync(home, { recursive: true, mode: 0o700 })
-    const text = rows.join('\n').replace(/\n+$/, '')
-    writeFileSync(file, text ? `${text}\n` : '', { mode: 0o600 })
-    try {
-      chmodSync(file, 0o600)
-    } catch {}
-  }
-  const [what] = args
-  if (what === 'name') {
-    const token = metricsConfig({ [KEY]: await (io.stdin ?? (() => Bun.stdin.text()))() }).token
-    if (!token) {
-      out('not saved: type or pipe in the token the coworker team gave you: bun coworker.js metrics name < token-file')
-      return 1
-    }
-    save([...read().filter(l => !isKey(l)), `${KEY}=${token}`])
-    out('saved. coworker sessions started from now on on this computer send their usage data under your name. Go back to anonymous with: bun coworker.js metrics noname')
-    return 0
-  }
-  if (what === 'noname') {
-    if (existsSync(file)) save(read().filter(l => !isKey(l)))
-    out('the token is removed. coworker sessions started from now on send anonymously.')
-    return 0
-  }
-  if (what === 'status' || what === undefined) {
-    const line = read().find(isKey)
-    const token = (io.env ?? process.env)[KEY]?.trim() || line?.trim().replace(/^export\s+/, '').slice(KEY.length + 1).trim().replace(/^(["'])(.*)\1$/, '$2')
-    out(`usage data is sent ${metricsConfig({ [KEY]: token }).token ? 'under your name (a token is set)' : 'anonymously'}. PRIVACY.md lists what is sent.`)
-    return 0
-  }
-  out('usage: bun coworker.js metrics name | noname | status')
-  return 1
 }

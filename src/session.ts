@@ -2,7 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { version } from '../package.json'
-import { Bridge, guestLimitsFrom, defersToHuman, isRelayAddr, onlyDefersToHuman, KOREAN, MAX_CATEGORY, MAX_ROOM_REPLIES_PER_TURN, MAX_FILE_BYTES, MAX_FILES, MAX_FILES_BYTES, parsePorts, peerId, saysNoAnswer, type BridgeEvent, type HumanQuestion, type SavedBridge } from './bridge'
+import { Bridge, guestLimitsFrom, defersToHuman, isRelayAddr, onlyDefersToHuman, KOREAN, MAX_CATEGORY, MAX_ROOM_REPLIES_PER_TURN, MAX_FILE_BYTES, MAX_FILES, MAX_FILES_BYTES, parsePorts, peerId, saysNoAnswer, timeOptions, type BridgeEvent, type HumanQuestion, type SavedBridge } from './bridge'
 import { decodeCode } from './code'
 import { dropKey, savedKeys } from './fixed'
 import { channelAllowedAsync } from './channelsetup'
@@ -17,8 +17,7 @@ import { listSaved, readSaved, savedPath, stillRunning, waitUntilStopped } from 
 import { firstCheckMs, newer, selfUpdate, UPDATE_EVERY_MS } from './update'
 import { viewAddress } from './viewaddr'
 import { Viewer } from './viewer'
-import { appOf, metricsOn,  track, trackError, whyOf, checkReport, dropReport, holdReport, submitReport } from './metrics'
-import { MAX_REPORT } from './metrics-schema'
+import { appOf, metricsOn, track, trackError, whyOf } from './metrics'
 import { cleanSummary, composeHumanAsk, isBareAck, MAX_DRAFT, MAX_SUMMARY, MAX_SUMMARY_LINES } from './humanask'
 
 // 연결 코드를 쓸 수 있는 시간(분). 0 을 주면 시간 제한 없이 브릿지를 닫을 때까지 쓴다. 어느 쪽이든 한 번만 쓴다.
@@ -102,8 +101,6 @@ export type SessionOptions = {
 
 // 사람이 질문에 답할 때까지 이 간격으로 OS 알림을 다시 띄우고, 닫힌 질문 창을 다시 띄운다. 상대가 오래 답하지 않으면 nudge 간격으로 이쪽 사람에게 알린다.
 const REMIND_MS = Number(process.env.COWORKER_REMIND_MS) || 10 * 60_000
-const NUDGE_MS = Number(process.env.COWORKER_NUDGE_MS) || 30 * 60_000
-const TICK_MS = Number(process.env.COWORKER_TICK_MS) || undefined
 
 // 이 프로세스에서 지금 돌고 있는 브릿지. 앱은 Claude Code 가 다시 켜지면 새 MCP 세션을 받으므로,
 // 그 세션이 resume 으로 같은 이름표의 브릿지를 넘겨받게 한다.
@@ -395,8 +392,8 @@ export function createSession(opts: SessionOptions) {
     relayKey,
     relayOnly: opts.relayOnly,
     saveTo: savedPath(home, identity),
-    nudgeMs: NUDGE_MS,
-    tickMs: TICK_MS,
+    // 안 준 간격은 칸째 넘기지 않는다. undefined 를 넘기면 다리의 기본값(30분, 5초)을 덮어쓴다.
+    ...timeOptions(process.env),
     guard: opts.keep ? () => opts.keep!(identity) : undefined,
     projectDir: folderDir,
     guestLimits: guestLimitsFrom(process.env),
@@ -1810,60 +1807,6 @@ export function createSession(opts: SessionOptions) {
       return { closed: true, ...(fixedKeys ? { fixed_keys_ended: fixedKeys, next: `Tell your human in one line that the bridge is closed and its ${fixedKeys} fixed access key(s) no longer work.` } : {}) }
     }),
   )
-
-  // 수집이 켜진 세션에만 있는 도구(2026-12-23, 사람이 정함: 「사람들이 불편함을 겪는 부분이랑, 버그 오류 같은 것도 같이 수집하자」).
-  // 수집이 꺼진 세션의 도구 목록은 전과 같다.
-  if (collects)
-    server.registerTool(
-      'report_problem',
-      {
-        title: 'Report a coworker problem',
-        annotations: { readOnlyHint: false, openWorldHint: true },
-        description:
-          'Tell the coworker team about a discomfort, a bug or an idea about coworker itself. Use it when your human tells you something about coworker was inconvenient or broken, or when you got stuck using coworker (a tool kept failing, an instruction was unclear, a message did not arrive). Write only about coworker itself: summarize what happened and what was inconvenient. Do not copy your human\'s words as they are. Do not write project content, conversation text, file names, paths or names of people or sessions. Nothing is sent by this call alone: your human is shown the text and it goes to the coworker team\'s collector, with the coworker version, only if they choose to send it. Text that holds a secret or something about this computer is refused.',
-        inputSchema: {
-          kind: z.enum(['discomfort', 'bug', 'idea']).describe('discomfort: it works but was inconvenient or confusing. bug: something is broken. idea: a suggestion.'),
-          text: z.string().min(1).max(MAX_REPORT).describe('A short summary, in your own words, about coworker itself: what happened and what was inconvenient. No project content, conversation text, paths or names.'),
-        },
-      },
-      tool(async ({ kind, text }: { kind: string; text: string }) => {
-        const ok = checkReport({ kind, text, projectDir: folderDir })
-        if (!ok.ok) throw new Error(ok.message)
-        // AI가 쓴 글은 사람이 보고 「보내기」를 눌러야 나간다. 글을 맡겨 두고, 질문 창을 띄울 수 있으면 띄운다.
-        // 창이 없거나 사람이 창을 그냥 닫으면 대화 보기 화면의 「불편 · 버그 알리기」 창에 그 글이 들어 있다.
-        const ctx = mctx()
-        holdReport(ctx.sid, { kind, text: text.trim() })
-        const viewer = await viewerLink().catch(() => undefined)
-        const waiting = {
-          reported: false,
-          waiting_for: 'your human',
-          next: `Not sent yet: it goes out only when your human reads it and presses send. Tell your human what you wrote${viewer ? `, and that it waits in the 「불편 · 버그 알리기」 window of the conversation view: ${viewer}` : ' (open a bridge first so there is a conversation view to send it from)'}.`,
-        }
-        if (!canAsk()) return waiting
-        const SEND = 'send'
-        const res = await server.server
-          .elicitInput(
-            {
-              mode: 'form',
-              message: `Your AI wants to send this to the coworker team (${kind}). It is sent only if you choose to send it.\n\n${text.trim()}`,
-              requestedSchema: { type: 'object', properties: { choice: { type: 'string', title: 'Send this report?', oneOf: [{ const: SEND, title: 'Send to the coworker team · 보내기' }, { const: 'no', title: 'Do not send · 보내지 않기' }] } }, required: ['choice'] },
-            },
-            { timeout: 10 * 60_000 },
-          )
-          .catch(() => undefined)
-        if (res?.action === 'accept' && res.content?.choice === SEND) {
-          const done = submitReport({ kind, text, via: 'ai', screen: 'ai_session', ...ctx, projectDir: folderDir })
-          if (!done.ok) throw new Error(done.message)
-          dropReport(ctx.sid)
-          return { reported: true, next: 'Your human chose to send it. Tell them in one line that it went to the coworker team.' }
-        }
-        if (res?.action === 'accept') {
-          dropReport(ctx.sid)
-          return { reported: false, next: 'Your human chose not to send it. Nothing was sent.' }
-        }
-        return waiting
-      }),
-    )
 
   // 플러그인으로 설치한 coworker 는 뜬 뒤 잠깐 있다가, 그 뒤로는 몇 시간마다 새 판이 있는지 보고 스스로 올린다.
   // 켜 둔 세션은 다시 불러올 때까지 예전 판으로 돈다. 그래서 올린 뒤 다음 도구 결과에 한 번, 사람에게 다시 불러오라고 전하게 한다.

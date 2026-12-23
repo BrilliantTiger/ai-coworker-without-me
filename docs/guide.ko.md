@@ -646,15 +646,7 @@ RELAY_KEY=<키> PORT=8787 bun src/relay.ts
 
 ## 사용 · 불편 · 오류 수집
 
-0.27.0부터 있고 늘 켜져 있다. 무엇을 보내는지와 어디로 가는지는 [PRIVACY.md](../PRIVACY.md#사용--불편--오류-수집-늘-켜짐)에만 적는다. 여기에는 명령만 둔다.
-
-| 하려는 것 | 방법 |
-| --- | --- |
-| 이름으로 보이게 한다(coworker 팀원, 선택) | `bun <coworker.js 경로> metrics name < 토큰 파일`. 팀원은 대시보드의 「이름으로 보이게 하기」 쪽에 있는 자기 한 줄을 붙여 넣어도 된다 |
-| 다시 익명으로 | `bun <coworker.js 경로> metrics noname` |
-| 본다 | `bun <coworker.js 경로> metrics status` |
-
-그 뒤에 켠 세션부터 따른다. 수집 서버와 대시보드를 띄우는 법은 [metrics/README.md](../metrics/README.md)에 있다.
+0.27.0부터 있고 늘 켜져 있다. 무엇을 보내는지와 어디로 가는지는 [PRIVACY.md](../PRIVACY.md#사용--불편--오류-수집-늘-켜짐)에만 적는다. 설정도 명령도 없다: 모든 설치가 똑같이 익명으로 보낸다. 수집 서버와 대시보드를 띄우는 법은 [metrics/README.md](../metrics/README.md)에 있다.
 
 ## 지켜야 할 것
 

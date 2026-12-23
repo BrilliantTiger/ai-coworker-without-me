@@ -12,16 +12,40 @@
 <header class="top">
   <div>
     <h1>coworker 수집 현황</h1>
-    <p class="sub">coworker 세션이 보낸 사건으로 센 숫자입니다. 수집은 늘 켜져 있고, 토큰이 없는 설치는 익명으로 옵니다. 대화 내용은 여기에 오지 않습니다. <a href="setup.html">이름으로 보이게 하기 · 수집하는 것</a></p>
+    <p class="sub">coworker 를 쓰는 모든 설치가 똑같이 보낸 사건으로 센 숫자와 그 원본 행입니다. 설치는 무작위 id 로만 구분하고, 사람을 가리는 이름은 없습니다. 대화 내용은 여기에 오지 않습니다.</p>
   </div>
   <div class="tools">
     <label>기간 <select id="days"><option value="7">7일</option><option value="14" selected>14일</option><option value="30">30일</option><option value="90">90일</option></select></label>
-    <label>누구 <select id="who"><option value="all" selected>전체</option><option value="named">이름 붙은 사람</option><option value="anon">익명 설치</option></select></label>
     <label class="check"><input type="checkbox" id="test"> 시험으로 넣은 것 보기</label>
     <span id="live" class="live" role="status">○ 불러오는 중</span>
   </div>
 </header>
-<main id="app"><p class="empty">불러오는 중입니다.</p></main>
+<main>
+<div id="app"><p class="empty">불러오는 중입니다.</p></div>
+<section id="raw" class="block" hidden>
+  <h2 id="rawtitle" tabindex="-1">원본 데이터</h2>
+  <p class="note">수집 서버에 저장된 행 그대로입니다. 받은 순서로 새 것부터 보이고, 새 행이 오면 바로 위에 끼웁니다. 위 그래프의 막대나 표의 「원본」을 누르면 그 숫자를 이루는 행만 걸러 보입니다. 기간은 맨 위의 「기간」을 따릅니다.</p>
+  <div class="filters">
+    <label>종류 <select id="rtype"></select></label>
+    <label>갈래 <input id="rwhat" type="text" size="14" placeholder="예: connected" autocomplete="off" spellcheck="false"></label>
+    <label>판 <select id="rv"><option value="">전체</option></select></label>
+    <label>설치 ID <input id="riid" type="text" size="18" autocomplete="off" spellcheck="false"></label>
+    <label>날 <input id="rday" type="date"></label>
+    <button id="rclear" type="button" class="btn">거르기 풀기</button>
+    <span class="grow"></span>
+    <button id="rcsv" type="button" class="btn">CSV 내려받기</button>
+    <button id="rjson" type="button" class="btn">JSON 내려받기</button>
+  </div>
+  <p id="rinfo" class="note" role="status"></p>
+  <div class="scroll">
+    <table class="rawtable">
+      <thead><tr><th>때</th><th>설치 ID</th><th>판</th><th>앱 · OS</th><th>종류 · 갈래</th><th>칸 (누르면 전부)</th></tr></thead>
+      <tbody id="rbody"></tbody>
+    </table>
+  </div>
+  <button id="rmore" type="button" class="btn more" hidden>더 보기</button>
+</section>
+</main>
 <div id="tip" class="tip" hidden></div>
 <script src="config.js"></script>
 <script src="app.js"></script>

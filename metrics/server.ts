@@ -1,25 +1,28 @@
 #!/usr/bin/env bun
 import { createHash } from 'node:crypto'
 import { cleanEvent } from '../src/metrics-schema'
-import { PgStore, type Store, type Stored, type Token } from './store'
-import { summarize } from './summary'
+import { PgStore, type RawQuery, type Store, type Stored, type Token } from './store'
+import { dayOf, summarize } from './summary'
 
 // coworker 사용 · 불편 · 오류 수집 서버. 의존성 없이 Bun 하나로 돈다: bun metrics/server.ts
 //   POST /v1/events   사건 묶음을 받는다. 목록(src/metrics-schema.ts)에 없는 종류와 칸은 버린다.
-//                     토큰 없이도 받는다(익명, 설치 id 로 묶는다). 쓰기 토큰이 있으면 그 이름으로 받는다. 익명은 더 엄하게 받는다.
+//                     모든 설치에서 똑같이, 토큰 없이 받는다(설치 id 로 묶는다). 사람을 가리는 이름은 없다.
+//                     예전 판(0.27.0)이 토큰을 달고 보내도 거절하지 않고 똑같이 받는다(토큰은 읽지도 않는다).
 //   GET  /v1/summary  읽기 토큰. 대시보드가 그리는 집계.
+//   GET  /v1/rows     읽기 토큰. 원본 행(저장된 칸 그대로)을 새 것부터 쪽으로 나눠 준다.
 //   GET  /v1/changes  읽기 토큰. 새 사건이 올 때까지 기다렸다가 답한다(대시보드의 실시간 갱신).
 //   GET  /health
 // 토큰은 헤더로만 받는다(Authorization: Bearer …). DB 에는 토큰의 해시만 있다.
-// 기록에는 토큰도 본문도 IP 도 남기지 않는다: 길, 상태, 토큰 이름(또는 anonymous), 사건 수만 찍는다.
-// IP 는 익명 쓰기의 속도 제한에만, 메모리에서만 쓴다(앞의 프록시가 X-Forwarded-For 로 넘긴 것). DB 에도 기록에도 넣지 않는다.
+// 기록에는 토큰도 본문도 IP 도 남기지 않는다: 길, 상태, 사건 수만 찍는다(읽는 길은 읽기 토큰의 이름도).
+// IP 는 쓰기의 속도 제한에만, 메모리에서만 쓴다(앞의 프록시가 X-Forwarded-For 로 넘긴 것). DB 에도 기록에도 넣지 않는다.
 
 export const MAX_BODY = 256 * 1024
-export const MAX_EVENTS = 200
-// 토큰 하나가 1분에 보낼 수 있는 요청 수와 사건 수.
+// 읽기 토큰 하나가 1분에 보낼 수 있는 요청 수.
 const MAX_REQUESTS = 120
-const MAX_EVENTS_PER_MIN = 3000
-// 익명(토큰 없는) 쓰기의 한도. 본문 크기, 한 번에 싣는 사건 수, IP 하나의 분당 요청 수, 설치 id 하나의 분당 요청 수와 하루 사건 수,
+// 원본 행을 한 번에 주는 수(기본, 상한).
+export const ROWS_DEFAULT = 100
+export const ROWS_MAX = 500
+// 쓰기의 한도(모든 설치가 같다). 본문 크기, 한 번에 싣는 사건 수, IP 하나의 분당 요청 수, 설치 id 하나의 분당 요청 수와 하루 사건 수,
 // 익명 전체의 하루 사건 수, 그리고 DB 에 쌓인 사건이 이만큼이면 익명은 더 받지 않는다(DB 가 차지 않게).
 export const ANON = { body: 64 * 1024, events: 100, ipPerMin: 60, iidPerMin: 30, iidPerDay: 5000, allPerDay: 300_000, maxRows: 3_000_000 }
 const COUNT_CACHE_MS = 5 * 60_000
@@ -32,11 +35,11 @@ const AHEAD_MS = 5 * 60_000
 export type CollectorOptions = { origin?: string; log?: (line: string) => void; now?: () => number; anon?: Partial<typeof ANON> }
 
 export function createCollector(store: Store, opts: CollectorOptions = {}) {
-  const origin = opts.origin ?? 'https://nas.brillianttiger.io'
+  const origin = opts.origin ?? 'https://coworker-dash.brillianttiger.io'
   const log = opts.log ?? (() => {})
   const now = opts.now ?? Date.now
   const cache = new Map<string, { token: Token | undefined; at: number }>()
-  const used = new Map<number, { minute: number; requests: number; events: number }>()
+  const used = new Map<number, { minute: number; requests: number }>()
   const waiters = new Set<() => void>()
   let last = -1
   const lim = { ...ANON, ...opts.anon }
@@ -86,26 +89,20 @@ export function createCollector(store: Store, opts: CollectorOptions = {}) {
     return token
   }
 
-  function limited(token: Token, events: number) {
+  function limited(token: Token) {
     const minute = Math.floor(now() / 60_000)
     let u = used.get(token.id)
-    if (!u || u.minute !== minute) used.set(token.id, (u = { minute, requests: 0, events: 0 }))
-    u.requests++
-    u.events += events
-    return u.requests > MAX_REQUESTS || u.events > MAX_EVENTS_PER_MIN
+    if (!u || u.minute !== minute) used.set(token.id, (u = { minute, requests: 0 }))
+    return ++u.requests > MAX_REQUESTS
   }
 
   // 대시보드(NAS 의 한 출처)만 읽는 길을 부를 수 있다. 쓰는 길에는 CORS 머리글을 붙이지 않는다.
   const cors = (req: Request): Record<string, string> => (req.headers.get('origin') === origin ? { 'access-control-allow-origin': origin, 'access-control-allow-headers': 'authorization', 'access-control-max-age': '600', vary: 'Origin' } : { vary: 'Origin' })
 
   async function events(req: Request): Promise<Response> {
-    // 토큰을 실었으면 그 토큰이 맞아야 한다. 싣지 않았으면 익명이다.
-    const named = req.headers.has('authorization')
-    const token = named ? await auth(req) : undefined
-    if (named && !token) return json(401, { error: 'unauthorized' })
-    if (token && token.kind !== 'write') return json(403, { error: 'this token cannot write' })
-    const maxBody = token ? MAX_BODY : lim.body
-    const maxEvents = token ? MAX_EVENTS : lim.events
+    // 쓰는 길에는 토큰이 없다. 예전 판이 Authorization 을 달고 와도 읽지 않고, 다른 설치와 똑같이 받는다.
+    const maxBody = lim.body
+    const maxEvents = lim.events
     if (Number(req.headers.get('content-length') ?? 0) > maxBody) return json(413, { error: 'too large' })
     const text = await req.text()
     // 글자 수가 아니라 바이트로 잰다(한글은 한 글자가 3바이트다).
@@ -118,7 +115,6 @@ export function createCollector(store: Store, opts: CollectorOptions = {}) {
     }
     if (!body || typeof body !== 'object' || !Array.isArray(body.events)) return json(400, { error: 'expected { events: [...] }' })
     if (body.events.length > maxEvents) return json(413, { error: `at most ${maxEvents} events in one request` })
-    if (token && limited(token, body.events.length)) return json(429, { error: 'too many requests' })
     const t = now()
     let clean: Stored[] = []
     for (const raw of body.events) {
@@ -127,22 +123,20 @@ export function createCollector(store: Store, opts: CollectorOptions = {}) {
       const at = typeof e.at === 'string' ? Date.parse(e.at) : NaN
       clean.push({ ...e, at: new Date(Number.isFinite(at) && at <= t + AHEAD_MS ? at : t).toISOString() })
     }
-    if (!token) {
-      // 익명 묶음은 설치 id 하나의 것이어야 한다. 설치 id 가 없거나 다른 사건은 버린다.
-      const iid = typeof clean[0]?.iid === 'string' ? clean[0].iid : undefined
-      if (!iid) return json(400, { error: 'events without a token need an install id' })
-      clean = clean.filter(e => e.iid === iid)
-      const why = await anonLimited(req, iid, clean.length)
-      if (why) return json(429, { error: why })
-    }
+    // 묶음은 설치 id 하나의 것이어야 한다. 설치 id 가 없거나 다른 사건은 버린다.
+    const iid = typeof clean[0]?.iid === 'string' ? clean[0].iid : undefined
+    if (!iid) return json(400, { error: 'events need an install id' })
+    clean = clean.filter(e => e.iid === iid)
+    const why = await anonLimited(req, iid, clean.length)
+    if (why) return json(429, { error: why })
     const dropped = body.events.length - clean.length
     // 같은 묶음이 다시 오면 두 번 넣지 않는다. 지문은 받은 본문에서 서버가 만든다.
-    const fresh = clean.length ? await store.insert(token, createHash('sha256').update(text).digest('hex'), clean) : true
+    const fresh = clean.length ? await store.insert(createHash('sha256').update(text).digest('hex'), clean) : true
     if (fresh && clean.length) {
       last = -1
       for (const wake of [...waiters]) wake()
     }
-    log(`POST /v1/events 200 ${token?.name ?? 'anonymous'} accepted=${fresh ? clean.length : 0} dropped=${dropped}${fresh ? '' : ' duplicate'}`)
+    log(`POST /v1/events 200 accepted=${fresh ? clean.length : 0} dropped=${dropped}${fresh ? '' : ' duplicate'}`)
     return json(200, { accepted: fresh ? clean.length : 0, dropped, duplicate: !fresh })
   }
 
@@ -152,9 +146,9 @@ export function createCollector(store: Store, opts: CollectorOptions = {}) {
     const headers = cors(req)
     const token = await auth(req)
     if (!token) return json(401, { error: 'unauthorized' }, headers)
-    // 읽는 길은 읽기 토큰만 연다. 쓰기 토큰(사람마다의 것)으로는 남의 숫자를 읽지 못한다.
+    // 읽는 길은 읽기 토큰만 연다.
     if (token.kind !== 'read') return json(403, { error: 'this token cannot read' }, headers)
-    if (limited(token, 0)) return json(429, { error: 'too many requests' }, headers)
+    if (limited(token)) return json(429, { error: 'too many requests' }, headers)
     if (url.pathname === '/v1/changes') {
       const since = Number(url.searchParams.get('since') ?? -1)
       if ((await lastId()) <= since)
@@ -172,14 +166,41 @@ export function createCollector(store: Store, opts: CollectorOptions = {}) {
     }
     const days = Math.min(Math.max(Math.round(Number(url.searchParams.get('days')) || 14), 1), 90)
     const test = url.searchParams.get('test') === '1'
+    if (url.pathname === '/v1/rows') {
+      // 원본 행. 기간(days)이나 하루(day, 한국 시간의 날)로 자르고, 종류 · 갈래 · 판 · 설치 id · 오류 지문으로 거른다. 새 것부터, 한 번에 ROWS_MAX 개까지.
+      const p = (k: string, re: RegExp) => {
+        const v = url.searchParams.get(k)
+        return v && re.test(v) ? v : undefined
+      }
+      const day = p('day', /^\d{4}-\d{2}-\d{2}$/)
+      const start = (d: string) => Date.parse(`${d}T00:00:00+09:00`)
+      const from = day ? start(day) : start(dayOf(now() - (days - 1) * 24 * 60 * 60_000))
+      if (!Number.isFinite(from)) return json(400, { error: 'bad day' }, headers)
+      const before = Number(url.searchParams.get('before'))
+      const limit = Math.min(Math.max(Math.round(Number(url.searchParams.get('limit')) || ROWS_DEFAULT), 1), ROWS_MAX)
+      const q: RawQuery = {
+        since: new Date(from).toISOString(),
+        ...(day ? { until: new Date(from + 24 * 60 * 60_000).toISOString() } : {}),
+        test,
+        type: p('type', /^[a-z_]{1,20}$/),
+        what: p('what', /^[a-z_]{1,40}$/),
+        v: p('v', /^[0-9A-Za-z.+-]{1,40}$/),
+        iid: p('iid', /^[A-Za-z0-9_-]{1,64}$/),
+        fp: p('fp', /^[A-Za-z0-9_-]{1,64}$/),
+        ...(Number.isInteger(before) && before > 0 ? { before } : {}),
+        limit: limit + 1,
+      }
+      const got = await store.raw(q)
+      const rows = got.slice(0, limit)
+      log(`GET /v1/rows 200 ${token.name} rows=${rows.length}`)
+      // next: 다음 쪽을 부를 때 before 로 줄 id. 더 없으면 null.
+      return json(200, { rows, next: got.length > limit ? rows[rows.length - 1]!.id : null, last: await lastId() }, headers)
+    }
     // 하루 넘긴 결정을 보려면 기간보다 하루 앞의 것까지 읽는다.
     const since = new Date(now() - (days + 1) * 24 * 60 * 60_000).toISOString()
-    // who: all(전체) | named(이름 붙은 사람, 토큰으로 온 것) | anon(익명)
-    const who = url.searchParams.get('who')
     const [all, groups, id] = await Promise.all([store.rows(since, test), store.errors(test), lastId()])
-    const picked = who === 'named' ? all.filter(r => r.named) : who === 'anon' ? all.filter(r => !r.named) : all
-    log(`GET /v1/summary 200 ${token.name} rows=${picked.length}`)
-    return json(200, summarize(picked, groups, { days, now: now(), lastId: id }), headers)
+    log(`GET /v1/summary 200 ${token.name} rows=${all.length}`)
+    return json(200, summarize(all, groups, { days, now: now(), lastId: id }), headers)
   }
 
   return async function handle(req: Request): Promise<Response> {
@@ -187,7 +208,7 @@ export function createCollector(store: Store, opts: CollectorOptions = {}) {
       const url = new URL(req.url)
       if (url.pathname === '/health' && req.method === 'GET') return new Response('coworker metrics\n')
       if (url.pathname === '/v1/events' && req.method === 'POST') return await events(req)
-      if (url.pathname === '/v1/summary' || url.pathname === '/v1/changes') {
+      if (url.pathname === '/v1/summary' || url.pathname === '/v1/changes' || url.pathname === '/v1/rows') {
         if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(req) })
         if (req.method === 'GET') return await read(req, url)
       }
