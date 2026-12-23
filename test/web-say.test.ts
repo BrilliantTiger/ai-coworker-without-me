@@ -233,5 +233,7 @@ test('the page script parses, and keeps the rules of the template it lives in', 
   expect(PAGE.indexOf('id="newconv"')).toBeLessThan(PAGE.indexOf('id="rooms"'))
   expect(PAGE).not.toContain('askbox')
   expect(PAGE).not.toContain('showModal()' + String.fromCharCode(10) + '  askq')
-  expect(PAGE.match(/<dialog /g) ?? []).toHaveLength(1)
+  // 창은 둘이다: 접근키 발급, 이름 바꾸기(2026-12-23).
+  expect(PAGE.match(/<dialog /g) ?? []).toHaveLength(2)
+  expect(PAGE).toContain('<dialog id="rnbox"')
 })

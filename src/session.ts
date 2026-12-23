@@ -17,6 +17,8 @@ import { listSaved, readSaved, savedPath, stillRunning, waitUntilStopped } from 
 import { firstCheckMs, newer, selfUpdate, UPDATE_EVERY_MS } from './update'
 import { viewAddress } from './viewaddr'
 import { Viewer } from './viewer'
+import { appOf, metricsOn,  track, trackError, whyOf, checkReport, dropReport, holdReport, submitReport } from './metrics'
+import { MAX_REPORT } from './metrics-schema'
 import { cleanSummary, composeHumanAsk, isBareAck, MAX_DRAFT, MAX_SUMMARY, MAX_SUMMARY_LINES } from './humanask'
 
 // 연결 코드를 쓸 수 있는 시간(분). 0 을 주면 시간 제한 없이 브릿지를 닫을 때까지 쓴다. 어느 쪽이든 한 번만 쓴다.
@@ -181,6 +183,7 @@ export function createSession(opts: SessionOptions) {
   - One bridge belongs to at most one group: if this session is already in a group, connect refuses a group code from another group so the two groups do not mix. Open a new session for that code, or call connect with private: true to link only this session and that one (1-on-1).
   - A fixed access key (고정 접근키) lets one person back into this group from new sessions without a new code. Make one with open_bridge fixed_for (the person's name), or give one to a connected session with fixed_key allow (「고정 허용」); take one back with fixed_key revoke. It has no time limit and works only from the computer that used it first. Only when your human asks. Fixed keys issued by other sessions in this group appear read-only under group_fixed_keys in list_connections, and a group_fixed_key event arrives when one is added, bound or revoked (tell your human in one line; do not send a reply to the group).
   - This computer may keep fixed access keys that other bridges gave it (list_connections shows them under saved_fixed_keys). Never connect with one by yourself: other work in this session must not end up in that group. When a result tells you about one, ask your human once; if they say so, call connect with saved. A fixed_key event means a connected session gave this computer such a key: tell your human in one line.
+  - A session's name can change while it stays connected (rename): its own name, or, when your human asks, the name of another session in the group. A "renamed" event says whose name changed, from what to what and by whom (self: true means this session's own name was changed, possibly by a colleague in the group). Tell your human in one line and use the new name from then on; do not send a reply to the group. The [id] does not change.
   - A connection made with a private code can join the group later, without a new code: add_to_group. Then that session and the rest of the group are connected with each other. Conversations so far stay as they are. A "grouped" event says a session joined the group (by: you) or that another session put this one in its group (by: them); tell your human in one line.
   - send_question goes to everyone in your group by default: leave out to and it goes to every session of the group (sessions linked one-to-one with a private code are left out; name them to ask them). With no group, it goes to the only connected session, or asks you to say which. Decide yourself when a question is for only some: give one name (1:1), or a list of names (1:N). With several, set answers: "all" (default) to get everyone's answer, or "one" when the first answer is enough; the others are then told the question is closed.
   - A question to several sessions of the group (or to everyone) opens a group room. Everything anyone writes in it (answers, objections, follow-up questions) goes to everyone in the room, so all the AIs see each other's answers and can discuss and debate at the same time. Events from a room carry room (its id) and room_members. Answer with reply on the conversation id or the room id: it goes to the whole room; give to (a name or a list) to say it only to some of the room. read_conversation with the room id shows the whole room in order. Events for a question to several sessions also carry "ask" with who was asked and who has answered.
@@ -245,6 +248,40 @@ export function createSession(opts: SessionOptions) {
 
   const { home, portsText, relay, relayKey } = opts
 
+  // 수집이 켜진 세션에서만(metrics.ts): 도구 호출이 오류로 끝난 횟수와 종류, 같은 도구를 곧바로 다시 부른 횟수를 센다.
+  // 도구에 준 값과 오류 글은 세지 않는다. 일부러 던진 거절(Error)이 아닌 예외는 버그로 보고 이름과 정리한 스택을 남긴다.
+  const collects = metricsOn()
+  const mctx = () => ({ app: appOf(server.server.getClientVersion()?.name ? clientLabel() : undefined), sid: bridge?.metricsId })
+  let lastToolError: unknown
+  const failedAt = new Map<string, number>()
+  if (collects) {
+    type Handler = (...args: unknown[]) => Promise<{ isError?: boolean; content?: { type: string; text: string }[] }>
+    const register = server.registerTool.bind(server) as unknown as (name: string, config: unknown, handler: Handler) => unknown
+    ;(server as unknown as { registerTool: unknown }).registerTool = (name: string, config: unknown, handler: Handler) =>
+      register(name, config, async (...args: unknown[]) => {
+        const started = Date.now()
+        lastToolError = undefined
+        const out = await handler(...args)
+        try {
+          const before = failedAt.get(name)
+          if (before !== undefined && started - before < 60_000) track('tool', { ...mctx(), what: 'retry', tool: name, ms: started - before })
+          failedAt.delete(name)
+          if (out?.isError) {
+            failedAt.set(name, Date.now())
+            const e = lastToolError
+            const text = e instanceof Error ? e.message : ''
+            const plain = e instanceof Error && e.name === 'Error'
+            const kind = !plain ? 'internal' : /secret|information about this computer|conversation view link/.test(text) ? 'blocked' : /^(?:nothing was sent|not sent|not asked)/i.test(text) ? 'not_sent' : /not open|is closed/.test(text) ? 'not_open' : /no session|more than one|not connected|no connection/.test(text) ? 'no_peer' : /needs |give either|must be|give the/.test(text) ? 'bad_input' : 'other'
+            track('tool', { ...mctx(), what: 'error', tool: name, kind, ms: Date.now() - started })
+            if (!plain) trackError(e, `tool.${name}`, mctx())
+            // 연결하려다 거절됐다. 까닭의 종류만 센다(만료된 코드, 다른 그룹의 코드, 다른 컴퓨터의 고정키 등).
+            if (name === 'connect' && plain) track('link', { ...mctx(), what: 'refused_out', why: whyOf(text) })
+          }
+        } catch {}
+        return out
+      })
+  }
+
   // 채널 없이 켠 Claude Code 세션이면, 처음 브릿지를 열거나 연결할 때 한 번 채널로 켜는 법을 사람에게 전하게 한다.
   // 이 PC 가 coworker 를 허용 목록에 넣었는지는 미리 따로 알아 둔다(도구 응답을 막지 않게). 모르면 개발용 옵션 줄을 알려 준다.
   let allowedHere = false
@@ -256,9 +293,11 @@ export function createSession(opts: SessionOptions) {
     if (allowedHere && opts.claudeSessionId) {
       if (resumeTold) return ''
       resumeTold = true
+      track('listen', { ...mctx(), what: 'hint' })
       return ` Also pass this on to your human once, word for word:\n${resumeHint(opts.claudeSessionId)}`
     }
     const text = firstTimeHint(home, () => allowedHere)
+    if (text) track('listen', { ...mctx(), what: 'hint' })
     return text ? ` Also pass this on to your human once, word for word:\n${text}` : ''
   }
   let bridge: Bridge | undefined
@@ -327,6 +366,7 @@ export function createSession(opts: SessionOptions) {
   // 듣기 명령이 시간 상한에 끊겨 기다림을 줄였으면, AI에게 한 번 알린다. 끊긴 것이 고장이 아니고 다시 걸면 된다는 것을 알아야 다시 건다.
   function cutNote() {
     const cut = viewer?.takeCut()
+    if (cut) track('listen', { ...mctx(), what: 'cut' })
     return cut
       ? `Your last listen command was stopped after ${span(cut.waitedMs)}, before it ended by itself. That looks like a time limit of Claude Code. It is not an error. From now on the listen command ends by itself after ${span(cut.limitMs)}, before that limit. `
       : ''
@@ -424,7 +464,10 @@ export function createSession(opts: SessionOptions) {
         windows.delete(asked.thread)
       }
       if (canAsk()) openWindow(b, asked)
-      else alert(asked, KOREAN.test(asked.question))
+      else {
+        alert(asked, KOREAN.test(asked.question))
+        b.noteShown(asked.thread, 'os')
+      }
       startReminders(b, asked.thread)
     }
     // 사람이 질문 창이나 대화 보기 화면에서 정해 보냈다. 그 대화의 창을 닫고 다시 알리기를 멈춘다.
@@ -575,6 +618,8 @@ export function createSession(opts: SessionOptions) {
         return { type: event.type, kind: event.kind, from: event.from, thread: event.thread, ...(event.by_human ? { by_human: 'true' } : {}), ...(event.started_by_human ? { started_by_human: 'true' } : {}), ...(event.answers_your_human ? { answers_your_human: 'true' } : {}), ...(event.needs_human_decision ? { needs_human_decision: 'true' } : {}), ...(event.shown_to_your_human ? { shown_to_your_human: 'true' } : {}), ...(event.draft_needed ? { draft_needed: 'true' } : {}), ...(event.declined_by_their_human ? { declined_by_their_human: 'true' } : {}), ...(event.no_answer_needed ? { no_answer_needed: 'true' } : {}), ...(event.handoff ? { handoff: 'true' } : {}), ...(event.files?.length ? { files: String(event.files.length) } : {}) }
       case 'grouped':
         return { type: event.type, peer: event.peer, by: event.by }
+      case 'renamed':
+        return { type: event.type, peer: event.peer.slice(0, 200), was: event.was.slice(0, 200), by: event.by.slice(0, 200), ...(event.self ? { self: 'true' } : {}) }
       case 'connected':
         return { type: event.type, peer: event.peer, ...(event.their_ai_session ? { their_ai_session: event.their_ai_session } : {}) }
       case 'peer_closed':
@@ -778,12 +823,12 @@ export function createSession(opts: SessionOptions) {
   function closeWindows(forget: boolean) {
     for (const [thread, stop] of windows) {
       stop.abort()
-      if (forget) bridge?.humanDone(thread)
+      if (forget) bridge?.humanDone(thread, 'closed')
     }
     windows.clear()
     for (const thread of [...reminders.keys()]) {
       stopReminders(thread)
-      if (forget) bridge?.humanDone(thread)
+      if (forget) bridge?.humanDone(thread, 'closed')
     }
   }
 
@@ -849,6 +894,7 @@ export function createSession(opts: SessionOptions) {
         }
         return result(value)
       } catch (e) {
+        lastToolError = e
         return { isError: true, content: [{ type: 'text' as const, text: e instanceof Error ? e.message : String(e) }] }
       }
     }
@@ -982,7 +1028,7 @@ export function createSession(opts: SessionOptions) {
         if (name && !guest) {
           b.name = name
           customName = true
-        } else if (!customName) b.name = defaultName(wantRelayOnly)
+        } else if (!customName && !b.renamedLive) b.name = defaultName(wantRelayOnly)
         introduce(b, model, effort)
         b.open(port)
         const { relay: relayInfo, warn = '' } = await relayStatus(b)
@@ -1100,7 +1146,7 @@ export function createSession(opts: SessionOptions) {
       if (name) {
         b.name = name
         customName = true
-      } else if (!customName) b.name = defaultName(wantRelayOnly)
+      } else if (!customName && !b.renamedLive) b.name = defaultName(wantRelayOnly)
       introduce(b, model, effort)
       if (!b.isOpen) b.open()
       const { relay: relayInfo, warn = '' } = await relayStatus(b)
@@ -1661,6 +1707,29 @@ export function createSession(opts: SessionOptions) {
   )
 
   server.registerTool(
+    'rename',
+    {
+      title: 'Rename a session',
+      annotations: { readOnlyHint: false, openWorldHint: true },
+      description:
+        'Change the name of this session, or of another session in your group, without closing the bridge or connecting again. The new name goes to every connected session at once; conversations, rooms, the group, fixed access keys and the [id] stay as they are, and the earlier name still finds the session in to. Leave session out to rename this session. Give session to rename someone else\'s session: only when your human asks for it, and only for a session of your group (not one linked 1-on-1 or through a guest key; a guest cannot rename others). That session keeps the name as its own from then on and can change it again. If it cannot be reached now, the change is kept and applies when it comes back (told shows queued), and the group already shows the new name. A session on coworker 0.26 or earlier keeps showing the old name until it updates (older_version). At most 6 renames a minute.',
+      inputSchema: {
+        name: z.string().min(1).max(200).describe('The new name. One line, at most 200 characters.'),
+        session: z.string().min(1).max(300).optional().describe('The session to rename: its name (or part of it) or its [id], as list_connections shows it. Leave out to rename this session.'),
+      },
+    },
+    tool(async ({ name, session }: { name: string; session?: string }) => {
+      const b = getBridge()
+      const done = await b.rename(name, session)
+      const next =
+        done.name === done.was
+          ? 'That is already the name. Nothing changed.'
+          : `Tell your human in one line: ${session ? 'that session' : 'this session'} is now called "${done.name}" (was "${done.was}")${done.note ? `. Also tell them: ${done.note}` : ''}. Do not announce it to the group; every session is told by coworker.`
+      return { renamed: done.name !== done.was, ...done, next }
+    }),
+  )
+
+  server.registerTool(
     'add_to_group',
     {
       title: 'Add to group',
@@ -1742,6 +1811,60 @@ export function createSession(opts: SessionOptions) {
     }),
   )
 
+  // 수집이 켜진 세션에만 있는 도구(2026-12-23, 사람이 정함: 「사람들이 불편함을 겪는 부분이랑, 버그 오류 같은 것도 같이 수집하자」).
+  // 수집이 꺼진 세션의 도구 목록은 전과 같다.
+  if (collects)
+    server.registerTool(
+      'report_problem',
+      {
+        title: 'Report a coworker problem',
+        annotations: { readOnlyHint: false, openWorldHint: true },
+        description:
+          'Tell the coworker team about a discomfort, a bug or an idea about coworker itself. Use it when your human tells you something about coworker was inconvenient or broken, or when you got stuck using coworker (a tool kept failing, an instruction was unclear, a message did not arrive). Write only about coworker itself: summarize what happened and what was inconvenient. Do not copy your human\'s words as they are. Do not write project content, conversation text, file names, paths or names of people or sessions. Nothing is sent by this call alone: your human is shown the text and it goes to the coworker team\'s collector, with the coworker version, only if they choose to send it. Text that holds a secret or something about this computer is refused.',
+        inputSchema: {
+          kind: z.enum(['discomfort', 'bug', 'idea']).describe('discomfort: it works but was inconvenient or confusing. bug: something is broken. idea: a suggestion.'),
+          text: z.string().min(1).max(MAX_REPORT).describe('A short summary, in your own words, about coworker itself: what happened and what was inconvenient. No project content, conversation text, paths or names.'),
+        },
+      },
+      tool(async ({ kind, text }: { kind: string; text: string }) => {
+        const ok = checkReport({ kind, text, projectDir: folderDir })
+        if (!ok.ok) throw new Error(ok.message)
+        // AI가 쓴 글은 사람이 보고 「보내기」를 눌러야 나간다. 글을 맡겨 두고, 질문 창을 띄울 수 있으면 띄운다.
+        // 창이 없거나 사람이 창을 그냥 닫으면 대화 보기 화면의 「불편 · 버그 알리기」 창에 그 글이 들어 있다.
+        const ctx = mctx()
+        holdReport(ctx.sid, { kind, text: text.trim() })
+        const viewer = await viewerLink().catch(() => undefined)
+        const waiting = {
+          reported: false,
+          waiting_for: 'your human',
+          next: `Not sent yet: it goes out only when your human reads it and presses send. Tell your human what you wrote${viewer ? `, and that it waits in the 「불편 · 버그 알리기」 window of the conversation view: ${viewer}` : ' (open a bridge first so there is a conversation view to send it from)'}.`,
+        }
+        if (!canAsk()) return waiting
+        const SEND = 'send'
+        const res = await server.server
+          .elicitInput(
+            {
+              mode: 'form',
+              message: `Your AI wants to send this to the coworker team (${kind}). It is sent only if you choose to send it.\n\n${text.trim()}`,
+              requestedSchema: { type: 'object', properties: { choice: { type: 'string', title: 'Send this report?', oneOf: [{ const: SEND, title: 'Send to the coworker team · 보내기' }, { const: 'no', title: 'Do not send · 보내지 않기' }] } }, required: ['choice'] },
+            },
+            { timeout: 10 * 60_000 },
+          )
+          .catch(() => undefined)
+        if (res?.action === 'accept' && res.content?.choice === SEND) {
+          const done = submitReport({ kind, text, via: 'ai', screen: 'ai_session', ...ctx, projectDir: folderDir })
+          if (!done.ok) throw new Error(done.message)
+          dropReport(ctx.sid)
+          return { reported: true, next: 'Your human chose to send it. Tell them in one line that it went to the coworker team.' }
+        }
+        if (res?.action === 'accept') {
+          dropReport(ctx.sid)
+          return { reported: false, next: 'Your human chose not to send it. Nothing was sent.' }
+        }
+        return waiting
+      }),
+    )
+
   // 플러그인으로 설치한 coworker 는 뜬 뒤 잠깐 있다가, 그 뒤로는 몇 시간마다 새 판이 있는지 보고 스스로 올린다.
   // 켜 둔 세션은 다시 불러올 때까지 예전 판으로 돈다. 그래서 올린 뒤 다음 도구 결과에 한 번, 사람에게 다시 불러오라고 전하게 한다.
   let installedUpdate: string | undefined
@@ -1752,7 +1875,7 @@ export function createSession(opts: SessionOptions) {
     const app = label === 'Claude Code' ? 'claude' : label === 'Codex' ? 'codex' : label === 'Antigravity' ? 'antigravity' : undefined
     if (!app) return
     const check = async () => {
-      const done = await (opts.updater ?? selfUpdate)(app, version, home).catch(() => undefined)
+      const done = await (opts.updater ?? selfUpdate)(app, version, home).catch(e => void trackError(e, 'update.self', mctx()))
       if (done && (!installedUpdate || newer(done.to, installedUpdate))) installedUpdate = done.to
     }
     setTimeout(() => void check(), firstCheckMs()).unref?.()
@@ -1794,6 +1917,12 @@ export function createSession(opts: SessionOptions) {
 
   // 클라이언트가 초기화를 마치면(창을 띄울 수 있는지 알게 되면), 다시 켠 세션이 사람에게 묻던 창을 다시 띄운다.
   server.server.oninitialized = () => {
+    if (collects) {
+      const listens = channel ? 'channel' : background() ? 'background' : 'wait'
+      track('session', { ...mctx(), what: 'started', listen: listens, restored: !!opts.restore })
+      // 채널 없이 켜져 듣기 명령으로 기다리는 Claude Code 세션.
+      if (opts.hint) track('listen', { ...mctx(), what: 'no_channel' })
+    }
     if (bridge) reopenWindows(bridge)
     // 되살린 브릿지도 게스트에게 보내는 글에서 이 프로젝트 경로를 찾게, 프로젝트 폴더를 알아 둔다.
     if (bridge) void resolveFolder().then(() => {
@@ -1812,7 +1941,11 @@ export function createSession(opts: SessionOptions) {
       restored = viewerOf()
         .ready()
         .catch(() => {})
-    } catch {}
+    } catch (e) {
+      // 다시 켠 뒤 저장해 둔 브릿지를 되살리지 못했다.
+      track('restore', { what: 'failed' })
+      trackError(e, 'session.restore')
+    }
   }
 
   return {

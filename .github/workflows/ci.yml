@@ -84,6 +84,43 @@ jobs:
           if bun scripts/verify-release.ts plugin/coworker.js "$RUNNER_TEMP/coworker.js.sig" "$v"; then echo "::error::a throwaway key passed the app's check"; exit 1; fi
           if COWORKER_RELEASE_SIGNING_KEY="" bun scripts/sign-release.ts plugin/coworker.js "$v" "$RUNNER_TEMP/none.sig"; then echo "::error::signing went on without a key"; exit 1; fi
 
+  metrics-db:
+    name: metrics collector with PostgreSQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The collector's store (metrics/store.ts) against a real PostgreSQL 17, the version of the team's database:
+    # the schema file as committed, the writer and reader roles with the grants file, the same numbers as the in-memory store.
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - name: Check out
+        # actions/checkout v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install bun
+        # oven-sh/setup-bun v2.2.0
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.4
+      - name: Install packages
+        run: bun install --frozen-lockfile
+      - name: Test the collector with PostgreSQL
+        env:
+          METRICS_TEST_DB: postgres://postgres:ci-only@127.0.0.1:5432/postgres
+          METRICS_TEST_DB_REQUIRED: '1'
+        run: bun test --timeout=20000 test/metrics-server.test.ts
+
   plugin:
     name: plugin checks
     runs-on: ubuntu-latest

@@ -7,6 +7,8 @@ import { randomToken } from './crypto'
 import { hostForUrl } from './net'
 import { limitAfterCut, listenLimit } from './limits'
 import { PAGE, QUIET_AFTER_MS } from './page'
+import { PAGE_WITH_REPORT } from './page-report'
+import { appOf, dropReport, heldReport, metricsOn, submitReport, track, trackError } from './metrics'
 import { viewAddress, type ViewAddressDeps, type ViewAddressSetting } from './viewaddr'
 
 // 사람이 브라우저로 대화를 지켜보는 화면. 이 PC 안(127.0.0.1)에서만 열리고, 주소에 든 토큰을 알아야 볼 수 있다.
@@ -319,6 +321,22 @@ export class Viewer {
     }
   }
 
+  // 사람이 화면에서 이름을 바꾼다(2026-12-23, 사람이 정함: 「이름 수정이 관리자나, 누구든 세션 재접속 안하고 바로 수정 될 수 있어야」).
+  // peer 가 없으면 이 세션의 이름, 있으면 같은 그룹의 그 세션의 이름이다. 이 화면에서 온 요청만 받는다.
+  private async rename(req: Request, headers: Record<string, string>): Promise<Response> {
+    const refused = this.refuse(req, headers)
+    if (refused) return refused
+    if (!this.bridge.isOpen) return Response.json({ error: 'the bridge is closed' }, { status: 409, headers })
+    const body = (await req.json().catch(() => null)) as { name?: unknown; peer?: unknown } | null
+    if (typeof body?.name !== 'string' || body.name.length > 400 || (body.peer !== undefined && (typeof body.peer !== 'string' || !body.peer || body.peer.length > 300)))
+      return Response.json({ error: 'expected { name: string, peer?: string }' }, { status: 400, headers })
+    try {
+      return Response.json(await this.bridge.rename(body.name, body.peer as string | undefined), { headers })
+    } catch (e) {
+      return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 400, headers })
+    }
+  }
+
   // 사람이 화면에서 고정 접근키를 다룬다(2026-12-07, 사람이 정함: 「특정 그룹에 들어오는 특정 사람이 세션이 바뀌어도 바로 접근 가능하게」).
   // make: 받을 사람의 이름으로 새 고정 키. allow: 이어진 세션에 「고정 허용」. revoke: 거두기(그 키로 이어진 연결도 끝난다).
   // join: 이 PC가 받아 둔 고정 키로 그 브릿지에 들어간다. 사람이 누를 때만 들어간다.
@@ -520,17 +538,75 @@ export class Viewer {
     return `${platform === 'win32' ? 'curl.exe' : 'curl'} -s ${this.localUrl}/next`
   }
 
+  // 수집이 켜진 세션에서만: 화면을 연 때, 첫 행동까지 걸린 시간(PRD 07절 ②의 근사치), 화면이 받은 오류 응답, 처리기 안의 오류를 센다.
+  // 주소, 본문, 대화 내용은 세지 않는다. 수집이 꺼져 있으면 handle 은 route 를 그대로 부른다.
+  private openedAt?: number
+  private handle(req: Request, outside = false): Response | Promise<Response> {
+    if (!metricsOn()) return this.route(req, outside)
+    return this.measured(req, outside)
+  }
+  private async measured(req: Request, outside: boolean): Promise<Response> {
+    const name = /^\/[A-Za-z0-9_-]{1,128}(?:\/([a-z]{1,12}))?$/.exec(req.url.replace(/^[a-z]+:\/\/[^/]*/i, ''))?.[1]
+    const action = name && ['decide', 'seen', 'say', 'ask', 'code', 'pin', 'group', 'fixed', 'report'].includes(name) ? name : 'other'
+    const ctx = { sid: this.bridge.metricsId, app: appOf(this.bridge.describe().about?.app) }
+    let res: Response
+    try {
+      res = await this.route(req, outside)
+    } catch (e) {
+      trackError(e, `viewer.${action}`, { sid: ctx.sid })
+      throw e
+    }
+    try {
+      if (req.method === 'POST' && res.status >= 400 && name) track('viewer', { ...ctx, what: 'error', action, status: res.status })
+      if (req.method === 'POST' && res.ok && this.openedAt !== undefined && ['decide', 'seen', 'say', 'ask'].includes(action)) {
+        track('viewer', { ...ctx, what: 'first_action', action, ms: Date.now() - this.openedAt })
+        this.openedAt = undefined
+      }
+    } catch {}
+    return res
+  }
+
+  // 사람이 화면에서 남기는 「불편 · 버그 알리기」. 수집이 켜진 세션에서만 있다. 글은 비밀값 검사와 「이 컴퓨터에 관한 것」 검사를 통과해야 간다.
+  private async report(req: Request, headers: Record<string, string>): Promise<Response> {
+    const refused = this.refuse(req, headers)
+    if (refused) return refused
+    const body = (await req.json().catch(() => null)) as { kind?: unknown; text?: unknown; screen?: unknown; ai?: unknown } | null
+    // ai: AI가 써서 맡겨 둔 글을 사람이 이 화면에서 보고 보낸 것.
+    const ai = body?.ai === true && heldReport(this.bridge.metricsId) !== undefined
+    const screen = typeof body?.screen === 'string' && /^[a-z_]{1,20}$/.test(body.screen) ? body.screen : 'viewer'
+    const done = submitReport({ kind: body?.kind, text: body?.text, via: ai ? 'ai' : 'viewer', screen, sid: this.bridge.metricsId, app: this.bridge.describe().about?.app, projectDir: this.bridge.projectDir })
+    if (done.ok) dropReport(this.bridge.metricsId)
+    return done.ok ? Response.json({ ok: true }, { headers }) : Response.json({ error: done.reason }, { status: 400, headers })
+  }
+
+  // 화면 스크립트가 낸 오류. 오류 이름과 줄 번호만 받는다.
+  private async oops(req: Request, headers: Record<string, string>): Promise<Response> {
+    const refused = this.refuse(req, headers)
+    if (refused) return refused
+    const body = (await req.json().catch(() => null)) as { name?: unknown; line?: unknown } | null
+    track('viewer', { what: 'script_error', sid: this.bridge.metricsId, name: typeof body?.name === 'string' ? body.name.replace(/[^A-Za-z0-9_]/g, '').slice(0, 40) || 'Error' : 'Error', line: typeof body?.line === 'number' ? body.line : undefined })
+    return Response.json({ ok: true }, { headers })
+  }
+
   // outside: 정한 주소에서 온 요청. 브라우저가 쓰는 것만 준다.
   // 주소는 받은 그대로 본다. 정확히 /토큰 또는 /토큰/이름 꼴일 때만 답한다(겹친 빗금, 점, %로 바꿔 적은 글자, 물음표 뒤 값은 받지 않는다).
-  private handle(req: Request, outside = false): Response | Promise<Response> {
+  private route(req: Request, outside = false): Response | Promise<Response> {
     const none = () => new Response('not found', { status: 404 })
     const raw = req.url.replace(/^[a-z]+:\/\/[^/]*/i, '')
     const parts = /^\/([A-Za-z0-9_-]{1,128})(?:\/([a-z]{1,12}))?$/.exec(raw)
     if (!parts || !sameText(parts[1]!, this.token)) return none()
     const what = `${req.method} ${parts[2] ?? ''}`
     const headers = { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' }
+    const collects = metricsOn()
+    if (what === 'GET ' && collects) {
+      this.openedAt = Date.now()
+      track('viewer', { what: 'opened', sid: this.bridge.metricsId })
+    }
+    if (collects && what === 'GET draft') return Response.json(heldReport(this.bridge.metricsId) ?? {}, { headers })
+    if (collects && what === 'POST report') return this.report(req, headers)
+    if (collects && what === 'POST oops') return this.oops(req, headers)
     if (what === 'GET ')
-      return new Response(PAGE, {
+      return new Response(collects ? PAGE_WITH_REPORT : PAGE, {
         headers: {
           ...headers,
           'content-type': 'text/html; charset=utf-8',
@@ -541,6 +617,7 @@ export class Viewer {
     if (what === 'POST code') return this.issue(req, headers)
     if (what === 'POST pin') return this.pin(req, headers)
     if (what === 'POST group') return this.group(req, headers)
+    if (what === 'POST rename') return this.rename(req, headers)
     if (what === 'POST fixed') return this.fixed(req, headers)
     if (what === 'POST decide') return this.decide(req, headers)
     if (what === 'POST seen') return this.seen(req, headers)
@@ -726,6 +803,7 @@ const WHAT: Record<Exclude<BridgeEvent['type'], 'message'>, string> = {
   peer_closed: 'left',
   peer_session_closed: 'their AI session closed',
   grouped: 'joined the group',
+  renamed: 'a session was renamed',
   undelivered: 'undelivered',
   decision: 'decision by your human',
   asked_by_human: 'question your human asked',

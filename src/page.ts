@@ -630,6 +630,7 @@ body.offline .csend { opacity: .5; pointer-events: none; }
   <div class="chips">
     <span class="live" id="live"><i class="beacon" aria-hidden="true"></i><span id="liveText">연결하는 중</span></span>
     <button class="chip" id="issue" type="button">접근키 발급</button>
+    <button class="chip" id="rnopen" type="button">이름 바꾸기</button>
     <button class="chip" id="follow" type="button">새 글 따라가기 끄기</button>
     <button class="chip" id="motion" type="button">모션 끄기</button>
   </div>
@@ -2913,7 +2914,76 @@ document.addEventListener('visibilitychange', () => {
   }
 })
 if (!document.hidden) connect()
+// 이름 바로 바꾸기(2026-12-23). 이 세션의 이름과, 같은 그룹 세션의 이름을 이 화면에서 바꾼다. 세션(이 PC)에만 요청한다.
+(function () {
+  var box = document.getElementById('rnbox'), rows = document.getElementById('rnrows'), info = document.getElementById('rninfo')
+  function tell(text, bad) { info.textContent = text; info.className = bad ? 'bad' : '' }
+  function make(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e }
+  function row(who, name, peer) {
+    var r = make('div', 'rnrow'), input = make('input'), go = make('button', 'chip main', '바꾸기')
+    input.type = 'text'
+    input.maxLength = 200
+    input.value = name
+    input.setAttribute('aria-label', who + ' 이름')
+    go.type = 'button'
+    function send() {
+      var next = input.value.trim()
+      if (!next) return tell('이름을 비울 수 없습니다.', true)
+      if (next === name) return tell('지금 이름과 같습니다.', false)
+      go.disabled = true
+      fetch(location.pathname + '/rename', { method: 'POST', headers: { 'x-coworker-viewer': '1', 'content-type': 'application/json' }, body: JSON.stringify(peer ? { name: next, peer: peer } : { name: next }) })
+        .then(function (res) { return res.json().catch(function () { return {} }).then(function (d) { return { ok: res.ok, d: d } }) })
+        .then(function (r) {
+          go.disabled = false
+          if (!r.ok) return tell(r.d.error || '이름을 바꾸지 못했습니다.', true)
+          name = r.d.name
+          input.value = name
+          var waiting = (r.d.told || []).filter(function (t) { return t.delivery === 'queued' }).length, old = (r.d.told || []).filter(function (t) { return t.delivery === 'older_version' }).length
+          tell('「' + r.d.was + '」을(를) 「' + r.d.name + '」(으)로 바꿨습니다.' + (waiting ? ' 지금 닿지 않는 세션 ' + waiting + '개는 돌아오면 새 이름을 받습니다.' : '') + (old ? ' coworker 0.26 이하인 세션 ' + old + '개에서는 예전 이름으로 계속 보입니다.' : ''), false)
+        })
+        .catch(function () { go.disabled = false; tell('이 세션에 닿지 않습니다. 잠시 뒤 다시 해 주세요.', true) })
+    }
+    go.addEventListener('click', send)
+    input.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); send() } })
+    r.append(make('span', 'rnwho', who), input, go)
+    return r
+  }
+  function open() {
+    tell('', false)
+    rows.replaceChildren(make('p', 'rnno', '불러오는 중입니다.'))
+    box.showModal()
+    fetch(location.pathname + '/data', { headers: { 'x-coworker-viewer': '1' } })
+      .then(function (res) { if (!res.ok) throw new Error('no'); return res.json() })
+      .then(function (d) {
+        var list = [row('이 세션', d.me.name)]
+        ;(d.links || []).forEach(function (l) {
+          if (l.guest) list.push(make('p', 'rnno', l.name + ' · 게스트로 이어진 세션의 이름은 그 세션만 바꿀 수 있습니다.'))
+          else if (l.private) list.push(make('p', 'rnno', l.name + ' · 개인용(1:1)으로 이어진 세션입니다. 그룹에 넣으면 여기서 이름을 바꿀 수 있습니다.'))
+          else list.push(row('그룹의 세션 [' + l.id + ']', l.name, '[' + l.id + ']'))
+        })
+        rows.replaceChildren.apply(rows, list)
+      })
+      .catch(function () { rows.replaceChildren(make('p', 'rnno', '이 세션에 닿지 않습니다.')) })
+  }
+  document.getElementById('rnopen').addEventListener('click', open)
+  document.getElementById('rnclose').addEventListener('click', function () { box.close() })
+})()
 </script>
+<dialog id="rnbox" aria-labelledby="rntitle">
+  <h2 id="rntitle">이름 바꾸기</h2>
+  <p>브릿지를 닫거나 다시 연결하지 않아도 됩니다. 바꾼 이름은 이어진 모든 세션에 바로 갑니다. 같은 그룹의 세션이면 남의 세션 이름도 바꿀 수 있습니다. 대화, 방, 그룹, 고정 접근키는 그대로입니다.</p>
+  <div id="rnrows"></div>
+  <p id="rninfo" role="status"></p>
+  <div class="row"><button class="chip" id="rnclose" type="button">닫기</button></div>
+</dialog>
+<style>
+#rnrows { display: grid; gap: 10px; margin: 12px 0; }
+#rnrows .rnrow { display: grid; grid-template-columns: 1fr auto; gap: 6px 8px; align-items: center; }
+#rnrows .rnwho { grid-column: 1 / -1; font-size: 13px; color: var(--muted); }
+#rnrows input { min-width: 0; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--soft); color: var(--text); font: inherit; }
+#rnrows .rnno { font-size: 13px; color: var(--muted); }
+#rninfo.bad { color: var(--warn); }
+</style>
 </body>
 </html>
 `

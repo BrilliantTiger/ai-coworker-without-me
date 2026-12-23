@@ -253,3 +253,49 @@ test('a guest stays a guest, and sends nothing about its computer, when the ordi
   expect(list.peers.find((p: any) => p.guest)).toBeTruthy()
   expect(JSON.stringify(list.peers.find((p: any) => p.guest))).not.toContain(' @ ')
 }, 60_000)
+
+// 이름 바로 바꾸기(0.27.0, 2026-12-23) — 게스트와 옛 판 앞에서.
+test('rename and guests: a guest cannot rename its host, nobody but the guest renames the guest, and the guest mark and the no-computer-info rule stay', async () => {
+  const { host, guest, seen } = await hostWithGuest()
+  const hostSeesGuest = String(seen.peer)
+  // 게스트는 남의 이름을 바꾸지 못한다. 게스트의 이름은 그 세션만 바꾼다.
+  const byGuest = await guest.raw('rename', { name: 'renamed by a guest', session: (await guest.call('list_connections')).peers[0].name })
+  expect(byGuest.isError).toBe(true)
+  expect(byGuest.text).toMatch(/guest key|1-on-1/)
+  const byHost = await host.raw('rename', { name: 'renamed by the host', session: hostSeesGuest })
+  expect(byHost.isError).toBe(true)
+  expect(byHost.text).toContain('guest key')
+  // 게스트가 스스로 바꾼다: 호스트에 바로 보이고, 게스트 표시는 남고, 컴퓨터 이름은 실리지 않는다.
+  await guest.call('rename', { name: 'visitor Kim' })
+  const renamed = await waitEvent(host.call, e => e.type === 'renamed')
+  expect(renamed).toMatchObject({ guest: true, peer: 'visitor Kim' })
+  // 컴퓨터 이름이 든 이름은 게스트 연결로 나가지 않는다(기본 이름으로 간다).
+  await guest.call('rename', { name: `Kim @ ${me}` })
+  await Bun.sleep(1500)
+  expect(JSON.stringify((await host.call('list_connections')).peers)).not.toContain(me)
+  expect((await host.call('list_connections')).peers[0]).toMatchObject({ guest: true })
+  // 호스트가 이름을 바꿔도 게스트에게 가는 이름에는 이 컴퓨터가 없다.
+  await host.call('rename', { name: `planning lead @ ${me}` })
+  await Bun.sleep(1500)
+  expect(JSON.stringify((await guest.call('list_connections')).peers)).not.toContain(me)
+}, 60_000)
+
+test('rename and an older coworker (0.23.1): nothing is sent that it does not know, the link stays, and it only keeps showing the old name', async () => {
+  const host = await session('claude-code')
+  const made = await host.call('open_bridge', { name: 'new side' })
+  const old = await session('codex-mcp-client', {}, { bundle: releasedBundle() })
+  await old.call('connect', { code: made.code, name: 'old side' })
+  await waitEvent(host.call, e => e.type === 'connected')
+  const done = await host.call('rename', { name: 'new side, renamed' })
+  expect(done.told).toMatchObject([{ delivery: 'older_version' }])
+  // 옛 판의 이름은 살아 있는 채로 바꿀 수 없다고 알려 준다.
+  const other = await host.raw('rename', { name: 'old side, renamed', session: 'old side' })
+  expect(other.isError).toBe(true)
+  expect(other.text).toContain('older coworker')
+  // 연결은 그대로다: 옛 판이 묻고 새 판이 받는다. 옛 판에서는 예전 이름으로 보인다.
+  expect(JSON.stringify(await old.call('list_connections'))).toContain('new side')
+  await old.call('send_question', { question: 'still linked?' })
+  expect(await waitEvent(host.call, e => e.type === 'message')).toMatchObject({ from: 'old side', text: 'still linked?' })
+  const back = await host.raw('send_question', { question: 'and back?' })
+  expect(back.isError).toBe(false)
+}, 60_000)

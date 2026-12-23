@@ -4,3 +4,6 @@ node_modules/
 
 # 중계 서버의 도메인과 키
 relay/.env
+# 수집 대시보드의 토큰 파일
+metrics/dashboard/config.js
+metrics/dashboard/people.js

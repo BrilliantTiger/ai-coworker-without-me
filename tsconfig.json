@@ -12,6 +12,6 @@
     "allowImportingTsExtensions": true,
     "resolveJsonModule": true
   },
-  "include": ["src", "test"],
+  "include": ["src", "test", "metrics"],
   "exclude": ["test/mod"]
 }

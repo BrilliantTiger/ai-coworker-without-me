@@ -10,9 +10,13 @@ const MAX_BYTES = 1 << 20
 export const MAX_LOG_LINES = 300
 
 export class LinkLog {
-  constructor(readonly path?: string) {}
+  // tap: 한 줄을 남길 때마다 함께 불린다. 수집이 켜진 세션에서 연결 신호를 세는 데 쓴다(metrics.ts). 파일이 없어도 불린다.
+  constructor(readonly path?: string, private readonly tap?: (event: string, fields: Record<string, unknown>) => void) {}
 
   write(event: string, fields: Record<string, unknown> = {}) {
+    try {
+      this.tap?.(event, fields)
+    } catch {}
     if (!this.path) return
     try {
       mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 })

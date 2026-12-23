@@ -1,0 +1,3 @@
+[test]
+# 시험이 운영 수집 서버로 나가지 않게 한다. test/no-collector.ts 에 까닭을 적었다.
+preload = ["./test/no-collector.ts"]

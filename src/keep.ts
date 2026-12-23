@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
 import { Bridge, guestLimitsFrom, isRelayOnly, parsePorts, pathInside, routeId, type SavedBridge } from './bridge'
 import { LinkLog } from './linklog'
+import { fromLinkLog, metricsOn } from './metrics'
 import { osNotify } from './notify'
 import { listSaved, readSaved, savedPath, stillRunning, waitUntilStopped } from './resume'
 import { spawnOutsideJob } from './winjob'
@@ -45,7 +46,7 @@ export function keepsBridges(env: Record<string, string | undefined> = process.e
 
 // 지킴이에게 넘기는 환경. 세션의 환경에는 API 키 같은 비밀이 들어 있을 수 있다. 오래 남는 프로세스에 그것을 물려주지 않는다.
 const ENV_KEEP = new Set(
-  'PATH HOME USER LOGNAME SHELL LANG TMPDIR TEMP TMP TZ USERPROFILE APPDATA LOCALAPPDATA PROGRAMDATA SYSTEMROOT SYSTEMDRIVE WINDIR COMSPEC PATHEXT HOMEDRIVE HOMEPATH USERNAME USERDOMAIN BUN_INSTALL HTTP_PROXY HTTPS_PROXY NO_PROXY ALL_PROXY SSL_CERT_FILE SSL_CERT_DIR NODE_EXTRA_CA_CERTS DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS'.split(
+  'HTTP_PROXY HTTPS_PROXY NO_PROXY ALL_PROXY PATH HOME USER LOGNAME SHELL LANG TMPDIR TEMP TMP TZ USERPROFILE APPDATA LOCALAPPDATA PROGRAMDATA SYSTEMROOT SYSTEMDRIVE WINDIR COMSPEC PATHEXT HOMEDRIVE HOMEPATH USERNAME USERDOMAIN BUN_INSTALL HTTP_PROXY HTTPS_PROXY NO_PROXY ALL_PROXY SSL_CERT_FILE SSL_CERT_DIR NODE_EXTRA_CA_CERTS DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS'.split(
     ' ',
   ),
 )
@@ -105,7 +106,7 @@ const APART_WAIT_MS = 5000
 
 const logOf = (home: string, saved: SavedBridge) => {
   const dir = pathInside(home, 'logs')
-  return new LinkLog(dir ? pathInside(dir, `${routeId(saved.publicKey)}.log`) : undefined)
+  return new LinkLog(dir ? pathInside(dir, `${routeId(saved.publicKey)}.log`) : undefined, metricsOn() ? (event, fields) => fromLinkLog(event, fields) : undefined)
 }
 
 // 지킴이가 지금 그 다리를 쥐고 있는지. 저장한 상태에 적힌 pid 가 살아 있는지로 보지 않는다: 끝난 프로세스의 pid 는 다른 프로세스가 다시 쓸 수 있고,

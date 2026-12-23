@@ -13,6 +13,7 @@ import { pruneSaved } from './resume'
 import { createSession } from './session'
 import { LinkLog } from './linklog'
 import { appUpdate, firstCheckMs, UPDATE_EVERY_MS } from './update'
+import { fromLinkLog, metricsOn, trackError } from './metrics'
 
 // 앱판 자동 업데이트 기록. 새 판을 받았거나 서명 확인으로 거절한 때만 한 줄씩 남긴다(닿지 않음·최신임은 남기지 않는다).
 // 모든 OS 에서 같은 파일이다. Mac 의 app.log 는 launchd 가 열어 두는 앱 출력이라 따로 둔다. 1MB 를 넘으면 .1 로 넘긴다(시간으로 지우지 않는다).
@@ -147,9 +148,9 @@ export async function serve({ home }: { home: string }) {
   if (keepsBridges()) setTimeout(() => void reviveKept(home).catch(() => {}), 2000).unref?.()
 
   if (!updating) return
-  const updateLog = new LinkLog(join(home, UPDATE_LOG))
+  const updateLog = new LinkLog(join(home, UPDATE_LOG), metricsOn() ? (event, fields) => fromLinkLog(event, fields) : undefined)
   const check = async () => {
-    const done = await appUpdate(script, downloaded ?? version, home).catch(() => undefined)
+    const done = await appUpdate(script, downloaded ?? version, home).catch(e => void trackError(e, 'update.app'))
     if (done?.status === 'updated') {
       downloaded = done.to
       rejected = undefined
