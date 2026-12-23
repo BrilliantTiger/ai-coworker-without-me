@@ -70,12 +70,31 @@ test('options given as undefined, or as something that is not a positive time, l
   expect(timeOptions({ COWORKER_NUDGE_MS: '', COWORKER_TICK_MS: 'abc' })).toEqual({})
   expect(timeOptions({ COWORKER_NUDGE_MS: '0', COWORKER_TICK_MS: '-5' })).toEqual({})
   expect(timeOptions({ COWORKER_NUDGE_MS: '600000', COWORKER_TICK_MS: '1000' })).toEqual({ nudgeMs: 600_000, tickMs: 1000 })
+  // 타이머가 받지 못하는 값: 1ms 보다 짧은 소수와 32비트 정수를 넘는 수. 타이머에 그대로 주면 1ms 마다 돈다.
+  for (const bad of ['0.5', '1e-308', '0.999', '2147483648', '3000000000', '9007199254740991', '1e309', 'Infinity', 'NaN', '   ', '5s', '0x', '-0'])
+    expect(timeOptions({ COWORKER_NUDGE_MS: bad, COWORKER_TICK_MS: bad })).toEqual({})
+  expect(timeOptions({ COWORKER_NUDGE_MS: '2147483647', COWORKER_TICK_MS: '1' })).toEqual({ nudgeMs: 2_147_483_647, tickMs: 1 })
   // 0.27.0 까지 지킴이와 세션이 넘기던 꼴 그대로.
-  for (const bad of [undefined, Number.NaN, 0, -1, Number.POSITIVE_INFINITY]) {
+  for (const bad of [undefined, Number.NaN, 0, -1, Number.POSITIVE_INFINITY, 0.5, 1e-308, 2_147_483_648, 3_000_000_000, Number.MAX_SAFE_INTEGER, '5000' as unknown as number, null as unknown as number]) {
     const b = new Bridge({ name: 'x', ports: ports(), nudgeMs: bad, tickMs: bad, retryMs: bad, pollWaitMs: bad })
     opened.push(b)
     expect(optsOf(b)).toMatchObject({ tickMs: 5000, nudgeMs: 30 * MIN, retryMs: 3000, pollWaitMs: 20_000 })
   }
+  // 그런 값으로 연 다리가 실제로 거는 반복 타이머도 1초보다 짧지 않다.
+  const real = globalThis.setInterval
+  const delays: unknown[] = []
+  globalThis.setInterval = ((fn: () => void, ms?: number, ...rest: unknown[]) => (delays.push(ms), real(fn, ms, ...rest))) as typeof setInterval
+  try {
+    for (const bad of [0.5, 3_000_000_000]) {
+      const b = new Bridge({ name: 'z', ports: ports(), addrs: () => ['127.0.0.1'], nudgeMs: bad, tickMs: bad, retryMs: bad })
+      opened.push(b)
+      b.open()
+    }
+  } finally {
+    globalThis.setInterval = real
+  }
+  expect(delays.length).toBeGreaterThan(0)
+  expect(delays.filter(d => typeof d !== 'number' || d < 1000 || d > 2_147_483_647)).toEqual([])
   const quick = new Bridge({ name: 'y', ports: ports(), nudgeMs: 300, tickMs: 50 })
   opened.push(quick)
   expect(optsOf(quick)).toMatchObject({ tickMs: 50, nudgeMs: 300 })

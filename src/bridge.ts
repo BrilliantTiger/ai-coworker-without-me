@@ -1150,17 +1150,20 @@ const savedPeer = (p: Peer) => ({
 const TICK_MS = 5000
 // 간격과 기한으로 쓰는 옵션. 0보다 큰 유한한 수일 때만 기본값을 바꾼다.
 const TIME_OPTIONS = ['retryMs', 'maxRetryMs', 'tokenTtlMs', 'connectTimeoutMs', 'pollWaitMs', 'relayTimeoutMs', 'nudgeMs', 'tickMs'] as const
+// 타이머에 넣을 수 있는 시간인가: 1ms 이상, 32비트 정수 안. 그 밖(1 미만의 소수, 2^31 이상)을 타이머에 주면 1ms 마다 돈다.
+const MAX_TIMER_MS = 2_147_483_647
+const timeOk = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 1 && v <= MAX_TIMER_MS
 // 준 옵션 가운데 기본값을 바꿀 것만 남긴다. 값이 undefined 인 칸은 뺀다: 그대로 펼치면 기본값을 undefined 로 덮어쓴다.
 // tickMs 가 undefined 면 setInterval 이 1ms 마다 돌고, nudgeMs 가 undefined 면 「오래 기다린다」 알림이 틱마다 나갔다(0.20.0~0.27.0).
 function givenOptions(options: BridgeOptions): BridgeOptions {
   const given: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(options)) if (v !== undefined) given[k] = v
-  for (const k of TIME_OPTIONS) if (k in given && !(typeof given[k] === 'number' && Number.isFinite(given[k]) && (given[k] as number) > 0)) delete given[k]
+  for (const k of TIME_OPTIONS) if (k in given && !timeOk(given[k])) delete given[k]
   return given as BridgeOptions
 }
 // 환경변수로 준 간격. 바르게 준 것만 담는다: 안 준 칸은 아예 없어서 기본값이 남는다.
 export function timeOptions(env: Record<string, string | undefined>): Pick<BridgeOptions, 'nudgeMs' | 'tickMs'> {
-  const ms = (v: string | undefined) => (v && Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : undefined)
+  const ms = (v: string | undefined) => (v && v.trim() && timeOk(Number(v)) ? Number(v) : undefined)
   const nudgeMs = ms(env.COWORKER_NUDGE_MS)
   const tickMs = ms(env.COWORKER_TICK_MS)
   return { ...(nudgeMs ? { nudgeMs } : {}), ...(tickMs ? { tickMs } : {}) }
@@ -1172,8 +1175,6 @@ function onePerThread(events: BridgeEvent[]): BridgeEvent[] {
   events.forEach((e, i) => ONE_PER_THREAD.has(e.type) && 'thread' in e && last.set(`${e.type}:${e.thread}`, i))
   return events.filter((e, i) => !(ONE_PER_THREAD.has(e.type) && 'thread' in e) || last.get(`${e.type}:${e.thread}`) === i)
 }
-// 지금까지 알린 횟수. 저장 파일에 null(NaN 이 저장된 것)이나 다른 값이 남아 있으면 0으로 본다.
-const nudged = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : 0)
 const PAUSE_MS = 30_000
 
 export class Bridge {
@@ -4480,7 +4481,8 @@ export class Bridge {
       }
       const waited = t0 - Date.parse(m.marks.read_by_ai)
       const due = Math.floor(waited / every)
-      if (!(due > nudged(t.silentNudges))) continue
+      // 저장 파일에 null(예전 판이 NaN 을 저장한 것)로 남은 횟수는 0으로 본다.
+      if (!Number.isFinite(due) || due <= (t.silentNudges ?? 0)) continue
       t.silentNudges = due
       const silent: Extract<BridgeEvent, { type: 'peer_ai_silent' }> = {
         type: 'peer_ai_silent',
@@ -4515,7 +4517,7 @@ export class Bridge {
     for (const t of asking) {
       const waited = t0 - Date.parse(t.humanSince!)
       const due = Math.floor(waited / every)
-      if (!(due > nudged(t.nudges))) continue
+      if (!Number.isFinite(due) || due <= (t.nudges ?? 0)) continue
       t.nudges = due
       const slow: Extract<BridgeEvent, { type: 'peer_human_slow' }> = {
         type: 'peer_human_slow',

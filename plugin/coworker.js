@@ -18433,18 +18433,20 @@ var savedPeer = (p) => ({
 });
 var TICK_MS = 5000;
 var TIME_OPTIONS = ["retryMs", "maxRetryMs", "tokenTtlMs", "connectTimeoutMs", "pollWaitMs", "relayTimeoutMs", "nudgeMs", "tickMs"];
+var MAX_TIMER_MS = 2147483647;
+var timeOk = (v) => typeof v === "number" && Number.isFinite(v) && v >= 1 && v <= MAX_TIMER_MS;
 function givenOptions(options) {
   const given = {};
   for (const [k, v] of Object.entries(options))
     if (v !== undefined)
       given[k] = v;
   for (const k of TIME_OPTIONS)
-    if (k in given && !(typeof given[k] === "number" && Number.isFinite(given[k]) && given[k] > 0))
+    if (k in given && !timeOk(given[k]))
       delete given[k];
   return given;
 }
 function timeOptions(env) {
-  const ms = (v) => v && Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : undefined;
+  const ms = (v) => v && v.trim() && timeOk(Number(v)) ? Number(v) : undefined;
   const nudgeMs = ms(env.COWORKER_NUDGE_MS);
   const tickMs = ms(env.COWORKER_TICK_MS);
   return { ...nudgeMs ? { nudgeMs } : {}, ...tickMs ? { tickMs } : {} };
@@ -18455,7 +18457,6 @@ function onePerThread(events) {
   events.forEach((e, i) => ONE_PER_THREAD.has(e.type) && ("thread" in e) && last.set(`${e.type}:${e.thread}`, i));
   return events.filter((e, i) => !(ONE_PER_THREAD.has(e.type) && ("thread" in e)) || last.get(`${e.type}:${e.thread}`) === i);
 }
-var nudged = (n) => typeof n === "number" && Number.isFinite(n) && n > 0 ? n : 0;
 var PAUSE_MS2 = 30000;
 
 class Bridge {
@@ -21487,7 +21488,7 @@ ${f.evidence}`).join(`
       }
       const waited = t0 - Date.parse(m.marks.read_by_ai);
       const due = Math.floor(waited / every);
-      if (!(due > nudged(t.silentNudges)))
+      if (!Number.isFinite(due) || due <= (t.silentNudges ?? 0))
         continue;
       t.silentNudges = due;
       const silent = {
@@ -21525,7 +21526,7 @@ ${f.evidence}`).join(`
     for (const t of asking) {
       const waited = t0 - Date.parse(t.humanSince);
       const due = Math.floor(waited / every);
-      if (!(due > nudged(t.nudges)))
+      if (!Number.isFinite(due) || due <= (t.nudges ?? 0))
         continue;
       t.nudges = due;
       const slow = {

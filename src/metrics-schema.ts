@@ -1,7 +1,7 @@
 // 수집하는 사건의 종류와 칸. 클라이언트(src/metrics.ts)와 수집 서버(metrics/server.ts)가 이 파일 하나를 같이 쓴다.
 // 여기에 없는 종류는 보내지 않고, 서버는 여기에 없는 종류와 칸을 버린다.
 // 칸에는 내용이 없다: 종류, 시각, 걸린 시간, 개수, 그 PC 에서만 아는 값으로 해시한 id, coworker 판, OS 종류, 런타임 판, AI 도구 종류뿐이다.
-// 글이 실리는 칸은 둘이다. report.text(사람이나 AI가 팀에 보내려고 쓴 신고)와 error.msg · error.stack(가리기와 검사를 통과한 것만).
+// 글이 실리는 칸은 둘이다. report.text(사람이 대화 보기 화면에서 팀에 보내려고 쓴 신고)와 error.msg · error.stack(가리기와 검사를 통과한 것만).
 
 export type Spec =
   | { k: 'enum'; of: readonly string[] }
