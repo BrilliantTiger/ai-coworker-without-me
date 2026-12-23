@@ -27,7 +27,7 @@
 .btn[disabled] { opacity: 0.55; cursor: default; }
 .keys { font-size: 13px; }
 .status { color: var(--ink); font-variant-numeric: tabular-nums; }
-.sqlerror { margin: 12px 0 0; border-left: 3px solid var(--coral); background: var(--soft); border-radius: 0 8px 8px 0; padding: 12px 14px; font-size: 14px; }
+.sqlerror { margin: 12px 0 0; border: 1px solid var(--coral); background: var(--soft); border-radius: 8px; padding: 12px 14px; font-size: 14px; }
 .sqlerror .what { font-weight: 600; overflow-wrap: anywhere; }
 .sqlerror .more { color: var(--muted); margin-top: 2px; overflow-wrap: anywhere; }
 .sqlerror pre { margin: 8px 0 0; font: 12.5px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -109,7 +109,7 @@
 .newboard { grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: center; }
 .gone { margin-top: 12px; color: var(--muted); }
 .gone > summary { cursor: pointer; }
-.keepbox { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; margin: 12px 0 0; padding: 12px 14px; border-left: 3px solid var(--navy); background: var(--soft); border-radius: 0 8px 8px 0; }
+.keepbox { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; margin: 12px 0 0; padding: 12px 14px; border: 1px solid var(--line); background: var(--soft); border-radius: 8px; }
 .keepbox input { font-size: 14px; padding: 5px 10px; flex: 1 1 240px; }
 .keepbox .note { flex-basis: 100%; margin: 0; }
 .drill { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
