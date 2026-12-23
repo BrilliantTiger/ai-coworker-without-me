@@ -9,6 +9,8 @@ import { fromB64, newKeyPair, open, randomToken, ReplayGuard, seal, toB64, type 
 import { hostForUrl, localAddresses } from './net'
 import { boxOf } from './box'
 import { assertNoSecrets, findSecrets, type Found } from './secrets'
+import { appOf, fromLinkLog, hid, metricsOn, track } from './metrics'
+import type { MetricFields } from './metrics-schema'
 import { LinkLog, MAX_LOG_LINES, type LogEntry } from './linklog'
 import { writeOver } from './savefile'
 import { fileText } from './text'
@@ -1271,7 +1273,61 @@ export class Bridge {
       relay: options.relay?.trim().replace(/\/+$/, '') || undefined,
     }
     const logsDir = this.opts.home ? pathInside(this.opts.home, 'logs') : undefined
-    this.log = new LinkLog(logsDir ? pathInside(logsDir, `${this.route}.log`) : undefined)
+    this.log = new LinkLog(logsDir ? pathInside(logsDir, `${this.route}.log`) : undefined, metricsOn() ? (event, fields) => this.countLink(event, fields) : undefined)
+  }
+
+  // 수집(metrics.ts). 꺼져 있으면 아무 일도 하지 않는다. 글, 이름, 주소는 넘기지 않는다: 종류, 횟수, 걸린 시간, 해시한 id 뿐이다.
+  // 세션 id 는 이 다리의 공개키로, 대화 id 는 두 다리의 공개키와 대화 id 로 만든다. 그래서 양쪽 PC 가 같은 세션과 대화를 같은 id 로 낸다(원래 값은 서버에 가지 않는다).
+  // 게스트(이쪽이 낸 게스트 접근키로 들어온 세션, 또는 이쪽이 남의 게스트 키로 들어간 세션)에 관한 것은 아무것도 세지 않는다.
+  private mctx(): MetricFields {
+    return { sid: this.metricsId, app: appOf(this.about?.app) }
+  }
+  get metricsId() {
+    return hid(`s:${this.key}`)
+  }
+  private mpeer(key: string | undefined) {
+    return key && key !== SELF_PEER ? hid(`s:${key}`) : undefined
+  }
+  private mthread(threadId: string) {
+    const other = this.threads.get(threadId)?.peer
+    return hid(`t:${[this.key, other && other !== SELF_PEER ? other : this.key].sort().join('|')}:${threadId}`)
+  }
+  private aboutGuest(threadId: string) {
+    const t = this.threads.get(threadId)
+    return !!(t && this.peers.get(t.peer)?.guest)
+  }
+  private m(t: string, fields: MetricFields) {
+    if (metricsOn()) track(t, { ...this.mctx(), ...fields })
+  }
+  // 연결 기록에 남는 줄을 센다. 그 줄이 게스트에 관한 것이면 세지 않는다. 상대는 해시한 id 로만 싣는다.
+  private countLink(event: string, f: Record<string, unknown>) {
+    if (event === 'refused_guest' || event === 'guest_promoted') return
+    const peer = typeof f.id === 'string' ? [...this.peers.values()].find(p => peerId(p.key) === f.id) : undefined
+    if (peer?.guest) return
+    fromLinkLog(event, f, { ...this.mctx(), peer: this.mpeer(peer?.key) })
+  }
+  // 사람이 대화 보기 화면에서 그 대화를 본 때. 결정하기 전에 원문을 열었는지 센다.
+  private viewed = new Map<string, number>()
+  // 사람에게 온 할 일(결정 요청)의 칸. 05절 기록: 담당(assignee), 책임자(owner: 누가 청했나), 공개 범위(visibility), 출처(source: 나온 대화).
+  private taskFields(q: HumanQuestion): MetricFields {
+    const t = this.threads.get(q.thread)
+    const peer = t ? this.peers.get(t.peer) : undefined
+    const visibility = t?.self ? 'self' : t?.room ? 'room' : peer && !peer.private ? 'group' : 'pair'
+    return { task: hid(`k:${this.key}:${q.thread}:${q.at}`), kind: 'decision', origin: q.auto ? 'peer' : 'own_ai', assignee: 'human', owner: q.auto ? 'peer' : 'self', visibility, source: this.mthread(q.thread), peer: this.mpeer(t?.peer) }
+  }
+  // 할 일 사건. 게스트와의 대화에서 생긴 것은 세지 않는다.
+  private mtask(q: HumanQuestion, fields: MetricFields) {
+    if (metricsOn() && !this.aboutGuest(q.thread)) this.m('task', { ...this.taskFields(q), ...fields })
+  }
+  private taskDone(q: HumanQuestion, fields: MetricFields) {
+    if (!metricsOn()) return
+    const opened = fields.surface === 'web' || (this.viewed.get(q.thread) ?? 0) >= Date.parse(q.at)
+    this.mtask(q, { ms: Date.now() - Date.parse(q.at), reminders: q.reminders ?? 0, opened_source: opened, has_draft: !!q.draft, options: q.options.length, ...fields })
+  }
+  // 질문 창을 띄우지 못해 글이나 OS 알림으로 물었다.
+  noteShown(thread: string, surface: 'window' | 'chat' | 'os') {
+    const q = this.asking.get(thread)
+    if (q) this.mtask(q, { what: 'shown', surface })
   }
 
   // 저장해 둔 세션을 같은 키로 되살린다. 전에 쓰던 포트가 비어 있으면 그 포트로 연다.
@@ -1507,7 +1563,7 @@ export class Bridge {
   // 게스트에게 나가는 글에 이 컴퓨터에 관한 것이 있으면 보내지 않는다. 게스트가 아니면 아무것도 하지 않는다.
   // 게스트로 이어진 사이면 양쪽이 같다(0.17 의 외부용 코드처럼): 이쪽이 낸 게스트 키로 들어온 세션에도, 이쪽이 게스트로 들어간 상대에게도.
   private guardGuest(peers: (Peer | undefined)[], fields: Record<string, string | undefined>) {
-    if (peers.some(p => p?.guest)) assertNoComputerInfo(fields, [this.projectDir])
+    if (peers.some(p => p?.guest)) this.noComputerInfo(fields)
   }
 
   // 게스트에게는 혼자만 묻는다. 다른 세션과 함께 고르면 아무것도 보내지 않는다(서로의 이름과 방이 섞이지 않게).
@@ -4389,10 +4445,27 @@ export class Bridge {
   }
 
   private emit(event: BridgeEvent) {
+    if (metricsOn()) this.count(event)
     this.events.push(event)
     for (const wake of [...this.waiters]) wake()
     this.onEvent?.()
     this.changed()
+  }
+
+  private count(e: BridgeEvent) {
+    try {
+      if ('guest' in e && e.guest) return
+      if ('thread' in e && typeof e.thread === 'string' && this.aboutGuest(e.thread)) return
+      if (e.type === 'message')
+        this.m('msg', { dir: 'in', kind: e.handoff ? 'handoff' : e.kind, by: e.human || e.by_human ? 'human' : 'ai', needs_human: e.needs_human_decision, no_answer: e.no_answer_needed, declined: e.declined_by_their_human, room: !!e.room, files: e.files?.length, thread: this.mthread(e.thread), peer: this.mpeer(this.threads.get(e.thread)?.peer) })
+      else if (e.type === 'peer_closed') this.m('peer', { what: 'left' })
+      else if (e.type === 'moved') this.m('bridge', { what: 'moved' })
+      else if (e.type === 'peer_human_slow' || e.type === 'peer_ai_silent') this.m('link', { what: e.type, ms: e.minutes * 60_000, peer: this.mpeer(this.threads.get(e.thread)?.peer) })
+      else if (e.type === 'decision' && e.closed) {
+        const q = this.asking.get(e.thread)
+        if (q) this.mtask(q, { what: 'dismissed', surface: 'window', how: e.window_not_shown ? 'not_shown' : e.answer_box_empty ? 'empty' : 'closed', ms: Date.now() - Date.parse(q.at), reminders: q.reminders ?? 0 })
+      }
+    } catch {}
   }
 
   // 바뀐 것을 들을 함수를 건다. 돌려준 함수를 부르면 그만 듣는다.
@@ -4404,7 +4477,12 @@ export class Bridge {
   // 이쪽 사람에게 질문 창을 띄웠다. 사람이 답하거나 창을 닫을 때까지 남긴다(시간으로 지우지 않는다).
   // 대화 보기 화면이 결정 상자를 바로 보이도록, 바뀐 것을 화면에도 알린다.
   waitForHuman(question: HumanQuestion) {
+    const was = this.asking.get(question.thread)
     this.asking.set(question.thread, question)
+    if (metricsOn() && was?.at !== question.at) {
+      if (was) this.mtask(was, { what: 'ended', how: 'answered' })
+      this.mtask(question, { what: 'created', has_draft: !!question.draft, options: question.options.length })
+    }
     this.changed()
   }
 
@@ -4413,7 +4491,10 @@ export class Bridge {
   }
 
   // 사람이 질문 창에 답했다(또는 대화 글로 답해 AI가 보냈다). 그 대화의 질문은 끝났다.
-  humanDone(thread: string) {
+  // how: 사람이 AI 대화에서 답해 AI가 보냈다(chat). 브릿지를 닫아 묻던 것이 끝났다(closed).
+  humanDone(thread: string, how: 'chat' | 'closed' = 'chat') {
+    const q = this.asking.get(thread)
+    if (q) how === 'chat' ? this.taskDone(q, { what: 'answered', surface: 'chat', how: 'answered' }) : this.mtask(q, { what: 'ended', how: 'bridge_closed' })
     if (this.asking.delete(thread)) this.changed()
   }
 
@@ -4433,7 +4514,7 @@ export class Bridge {
     if (this.deciding.has(threadId)) return { state: 'busy' as const }
     const thread = this.threads.get(threadId)
     if (!thread) {
-      this.humanDone(threadId)
+      this.humanDone(threadId, 'closed')
       return { state: 'gone' as const }
     }
     this.deciding.add(threadId)
@@ -4446,6 +4527,7 @@ export class Bridge {
     try {
       const sent = await this.reply(threadId, text, { human: true })
       this.asking.delete(threadId)
+      this.taskDone(asked, { what: 'answered', surface: via, how: 'answered', picked: picked && written ? 'both' : picked ? 'option' : 'written' })
       if (via === 'web') thread.webDecided = { text, at: now() }
       this.onDecided?.(threadId)
       this.emit({ type: 'decision', thread: threadId, peer: thread.peerName, choice: picked, text: written, delivery: sent.delivery, via, at: now() })
@@ -4467,7 +4549,7 @@ export class Bridge {
     if (this.deciding.has(threadId)) return { state: 'busy' as const }
     const thread = this.threads.get(threadId)
     if (!thread) {
-      this.humanDone(threadId)
+      this.humanDone(threadId, 'closed')
       return { state: 'gone' as const }
     }
     this.deciding.add(threadId)
@@ -4476,6 +4558,7 @@ export class Bridge {
     try {
       const sent = await this.reply(threadId, text, { human: true, declined: true })
       this.asking.delete(threadId)
+      this.taskDone(asked, { what: 'answered', surface: via, how: 'declined' })
       if (via === 'web') thread.webDecided = { text, at: now() }
       this.onDecided?.(threadId)
       this.emit({ type: 'decision', thread: threadId, peer: thread.peerName, declined: true, delivery: sent.delivery, via, at: now() })
@@ -4506,6 +4589,7 @@ export class Bridge {
     const q: HumanQuestion = was ? { ...was, ...fresh, closedAt: undefined } : { thread: thread.id, ...fresh, options: [], at: now(), auto: true }
     this.asking.set(thread.id, q)
     if (thread.status !== 'agreed') thread.status = 'checking_with_your_human'
+    if (!was) this.mtask(q, { what: 'created', has_draft: !!q.draft, options: 0 })
     if (!was) {
       const note = ko ? AUTO_NOTE_KO : AUTO_NOTE_EN
       const msg: WireMessage = { id: randomUUID(), thread: thread.id, kind: 'note', text: note, at: now() }
@@ -4530,12 +4614,15 @@ export class Bridge {
     const peer = this.peers.get(thread.peer)
     if (!peer?.can?.includes('deliver')) return
     const msgs: string[] = []
+    let oldest = Infinity
     for (const m of thread.messages) {
       if (m.from !== 'peer' || (ids && !ids.includes(m.id)) || m.told?.includes(mark)) continue
       m.told = [...(m.told ?? []), mark]
       msgs.push(m.id)
+      oldest = Math.min(oldest, Date.parse(m.at) || Infinity)
     }
     if (!msgs.length) return
+    if (mark !== 'received' && Number.isFinite(oldest) && !peer.guest) this.m('delay', { stage: mark === 'read_by_ai' ? 'ai_read' : 'human_seen', ms: Math.max(0, Date.now() - oldest), n: msgs.length, thread: this.mthread(thread.id), peer: this.mpeer(peer.key) })
     this.dirty()
     void this.sendOrQueue(peer, { type: 'mark', thread: thread.id, msgs: msgs.slice(-200), mark }, thread.id).catch(() => {})
   }
@@ -4544,6 +4631,7 @@ export class Bridge {
   seenByHuman(threadIds: string[]) {
     for (const id of threadIds.slice(0, 200)) {
       const t = this.threads.get(id)
+      if (t) this.viewed.set(id, Date.now())
       if (t) this.tellMark(t, 'seen_by_human')
     }
   }
@@ -4575,6 +4663,7 @@ export class Bridge {
     if (!q) return undefined
     q.reminders = (q.reminders ?? 0) + 1
     q.lastReminder = now()
+    this.mtask(q, { what: 'reminded', reminders: q.reminders, ms: Date.now() - Date.parse(q.at) })
     this.dirty()
     return q
   }
@@ -4584,6 +4673,7 @@ export class Bridge {
     const q = this.asking.get(thread)
     if (!q) return
     q.closedAt = closed ? now() : undefined
+    if (!closed) this.mtask(q, { what: 'shown', surface: 'window' })
     // 창을 보고 닫았으니 사람에게 보였다.
     const t = closed ? this.threads.get(thread) : undefined
     if (t) this.tellMark(t, 'seen_by_human')
@@ -4834,8 +4924,28 @@ export class Bridge {
 
   // 밖으로 나가는 글을 본다: 비밀값으로 보이는 것, 그리고 이 세션의 대화 보기 링크.
   private checkText(fields: Record<string, string | undefined>) {
-    assertNoSecrets(fields)
-    this.assertNoViewLink(fields)
+    try {
+      assertNoSecrets(fields)
+    } catch (e) {
+      this.m('blocked', { what: 'secret' })
+      throw e
+    }
+    try {
+      this.assertNoViewLink(fields)
+    } catch (e) {
+      this.m('blocked', { what: 'view_link' })
+      throw e
+    }
+  }
+
+  // 게스트에게 가는 것에 이 컴퓨터에 관한 것이 있으면 보내지 않는다. 막은 횟수만 센다(무엇이 걸렸는지는 세지 않는다).
+  private noComputerInfo(fields: Record<string, string | undefined>) {
+    try {
+      assertNoComputerInfo(fields, [this.projectDir])
+    } catch (e) {
+      this.m('blocked', { what: 'guest_info' })
+      throw e
+    }
   }
 
   // 대화 보기 링크를 아는 사람은 대화를 읽고 접근키를 만들 수 있다. 그래서 링크에 든 토큰이 들어 있는 글은 보내지 않는다.
@@ -4933,7 +5043,7 @@ export class Bridge {
       const sure = findSecrets(all).filter(f => f.kind !== 'password or secret')
       if (sure.length) throw new Error(`nothing was sent: a file contains a secret (${[...new Set(sure.map(f => `${f.kind} in ${f.field}`))].slice(0, 12).join(', ')}). Humans share secrets their own way, never through coworker`)
       this.assertNoViewLink(all)
-      assertNoComputerInfo(all, [this.projectDir])
+      this.noComputerInfo(all)
     }
     const texts: Record<string, string> = {}
     for (const f of read) {
@@ -4964,6 +5074,7 @@ export class Bridge {
 
   // 파일 조각을 먼저 보내고 글을 뒤에 보낸다. 한 줄에 순서대로 서므로, 글이 닿을 때는 파일이 이미 가 있다.
   private async sendMessage(peer: Peer, msg: WireMessage, thread: string) {
+    if (!peer.guest) this.m('msg', { dir: 'out', kind: msg.handoff ? 'handoff' : msg.kind, by: msg.human || msg.byHuman ? 'human' : 'ai', needs_human: msg.needsHuman, no_answer: msg.noAnswer, declined: msg.declined, room: !!msg.room, files: msg.files?.length, thread: this.mthread(thread), peer: this.mpeer(peer.key) })
     await this.noting.get(thread)
     let queued = false
     for (const f of msg.files ?? []) {
@@ -5554,7 +5665,7 @@ export class Bridge {
   // patient: 상대가 가져가는 중이면 가져갈 때까지 잠깐 기다려 본다. 파일 조각이 이미 줄에 섰으면 뒤의 것은 기다리지 않고 줄만 세운다.
   private async sendOrQueue(peer: Peer, payload: Payload, thread?: string, patient = true): Promise<'delivered' | 'queued'> {
     // 마지막 그물: 게스트에게 가는 글은 어느 길로 왔든 여기서 한 번 더 본다. 보내는 곳마다 먼저 보지만, 빠진 곳이 있어도 이 PC 정보는 나가지 않는다.
-    if (peer.guest && payload.type === 'msg') assertNoComputerInfo(wireFields(payload.msg), [this.projectDir])
+    if (peer.guest && payload.type === 'msg') this.noComputerInfo(wireFields(payload.msg))
     // 앞에 밀린 것이 있으면 순서를 지키려고 뒤에 줄 세운다.
     // 바로 못 보내는 상대가 스스로 가져가는 중이면, 바로 보내기는 건너뛴다.
     const skipDirect = peer.directFailed && this.isPulling(peer)

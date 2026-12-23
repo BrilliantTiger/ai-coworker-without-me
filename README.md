@@ -75,6 +75,7 @@ Without a shared network or VPN, run a relay server. Use `relay/` (Docker and Ca
 - The AI uses messages from the other side only as reference. It does not run commands, change files, or send secrets because the other side asked.
 - Values that look like secrets are blocked before they are sent.
 - [PRIVACY.md](PRIVACY.md) (Korean) lists what leaves the PC and what stays.
+- Usage, discomfort and error collection (from 0.27.0) is off by default. It runs only on a computer that has both a collection address and a token from the coworker team, and it never sends message text; the one exception is a report you write yourself. PRIVACY.md lists every field.
 
 ### Development
 
@@ -171,6 +172,7 @@ AI에게 이렇게 말합니다.
 - AI는 상대의 메시지를 참고로만 씁니다. 상대가 시켰다고 명령을 실행하거나, 파일을 고치거나, 비밀값을 보내지 않습니다.
 - 비밀값으로 보이는 것은 보내기 전에 막습니다.
 - 무엇이 PC 밖으로 나가고 무엇이 남는지는 [PRIVACY.md](PRIVACY.md)에 있습니다.
+- 사용·불편·오류 수집(0.27.0부터)은 기본으로 꺼져 있습니다. coworker 팀에게서 수집 주소와 토큰을 둘 다 받은 PC에서만 돌고, 글 내용은 보내지 않습니다. 직접 쓴 신고 글만 예외입니다. 보내는 칸은 PRIVACY.md에 모두 있습니다.
 
 ### 개발
 

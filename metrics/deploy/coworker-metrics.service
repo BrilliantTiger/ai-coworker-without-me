@@ -1,0 +1,31 @@
+[Unit]
+Description=coworker metrics (coworker 사용 · 불편 · 오류 수집 서버)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=coworker-metrics
+Group=coworker-metrics
+# 600, root 소유. METRICS_DB_WRITE_URL, METRICS_DB_READ_URL, PORT, (METRICS_DB_CA)
+EnvironmentFile=/etc/coworker-metrics/metrics.env
+Environment=HOME=/tmp
+Environment=BUN_RUNTIME_TRANSPILER_CACHE_PATH=0
+WorkingDirectory=/opt/coworker-metrics/app
+ExecStart=/opt/coworker-metrics/bin/bun /opt/coworker-metrics/app/metrics/server.ts
+Restart=always
+RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

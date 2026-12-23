@@ -7,6 +7,8 @@ import { randomToken } from './crypto'
 import { hostForUrl } from './net'
 import { limitAfterCut, listenLimit } from './limits'
 import { PAGE, QUIET_AFTER_MS } from './page'
+import { PAGE_WITH_REPORT } from './page-report'
+import { appOf, metricsOn, submitReport, track, trackError } from './metrics'
 import { viewAddress, type ViewAddressDeps, type ViewAddressSetting } from './viewaddr'
 
 // 사람이 브라우저로 대화를 지켜보는 화면. 이 PC 안(127.0.0.1)에서만 열리고, 주소에 든 토큰을 알아야 볼 수 있다.
@@ -520,17 +522,71 @@ export class Viewer {
     return `${platform === 'win32' ? 'curl.exe' : 'curl'} -s ${this.localUrl}/next`
   }
 
+  // 수집이 켜진 세션에서만: 화면을 연 때, 첫 행동까지 걸린 시간(PRD 07절 ②의 근사치), 화면이 받은 오류 응답, 처리기 안의 오류를 센다.
+  // 주소, 본문, 대화 내용은 세지 않는다. 수집이 꺼져 있으면 handle 은 route 를 그대로 부른다.
+  private openedAt?: number
+  private handle(req: Request, outside = false): Response | Promise<Response> {
+    if (!metricsOn()) return this.route(req, outside)
+    return this.measured(req, outside)
+  }
+  private async measured(req: Request, outside: boolean): Promise<Response> {
+    const name = /^\/[A-Za-z0-9_-]{1,128}(?:\/([a-z]{1,12}))?$/.exec(req.url.replace(/^[a-z]+:\/\/[^/]*/i, ''))?.[1]
+    const action = name && ['decide', 'seen', 'say', 'ask', 'code', 'pin', 'group', 'fixed', 'report'].includes(name) ? name : 'other'
+    const ctx = { sid: this.bridge.metricsId, app: appOf(this.bridge.describe().about?.app) }
+    let res: Response
+    try {
+      res = await this.route(req, outside)
+    } catch (e) {
+      trackError(e, `viewer.${action}`, { sid: ctx.sid })
+      throw e
+    }
+    try {
+      if (req.method === 'POST' && res.status >= 400 && name) track('viewer', { ...ctx, what: 'error', action, status: res.status })
+      if (req.method === 'POST' && res.ok && this.openedAt !== undefined && ['decide', 'seen', 'say', 'ask'].includes(action)) {
+        track('viewer', { ...ctx, what: 'first_action', action, ms: Date.now() - this.openedAt })
+        this.openedAt = undefined
+      }
+    } catch {}
+    return res
+  }
+
+  // 사람이 화면에서 남기는 「불편 · 버그 알리기」. 수집이 켜진 세션에서만 있다. 글은 비밀값 검사와 「이 컴퓨터에 관한 것」 검사를 통과해야 간다.
+  private async report(req: Request, headers: Record<string, string>): Promise<Response> {
+    const refused = this.refuse(req, headers)
+    if (refused) return refused
+    const body = (await req.json().catch(() => null)) as { kind?: unknown; text?: unknown; screen?: unknown } | null
+    const screen = typeof body?.screen === 'string' && /^[a-z]{1,20}$/.test(body.screen) ? body.screen : 'viewer'
+    const done = submitReport({ kind: body?.kind, text: body?.text, via: 'viewer', screen, sid: this.bridge.metricsId, app: this.bridge.describe().about?.app, projectDir: this.bridge.projectDir })
+    return done.ok ? Response.json({ ok: true }, { headers }) : Response.json({ error: done.reason }, { status: 400, headers })
+  }
+
+  // 화면 스크립트가 낸 오류. 오류 이름과 줄 번호만 받는다.
+  private async oops(req: Request, headers: Record<string, string>): Promise<Response> {
+    const refused = this.refuse(req, headers)
+    if (refused) return refused
+    const body = (await req.json().catch(() => null)) as { name?: unknown; line?: unknown } | null
+    track('viewer', { what: 'script_error', sid: this.bridge.metricsId, name: typeof body?.name === 'string' ? body.name.replace(/[^A-Za-z0-9_]/g, '').slice(0, 40) || 'Error' : 'Error', line: typeof body?.line === 'number' ? body.line : undefined })
+    return Response.json({ ok: true }, { headers })
+  }
+
   // outside: 정한 주소에서 온 요청. 브라우저가 쓰는 것만 준다.
   // 주소는 받은 그대로 본다. 정확히 /토큰 또는 /토큰/이름 꼴일 때만 답한다(겹친 빗금, 점, %로 바꿔 적은 글자, 물음표 뒤 값은 받지 않는다).
-  private handle(req: Request, outside = false): Response | Promise<Response> {
+  private route(req: Request, outside = false): Response | Promise<Response> {
     const none = () => new Response('not found', { status: 404 })
     const raw = req.url.replace(/^[a-z]+:\/\/[^/]*/i, '')
     const parts = /^\/([A-Za-z0-9_-]{1,128})(?:\/([a-z]{1,12}))?$/.exec(raw)
     if (!parts || !sameText(parts[1]!, this.token)) return none()
     const what = `${req.method} ${parts[2] ?? ''}`
     const headers = { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' }
+    const collects = metricsOn()
+    if (what === 'GET ' && collects) {
+      this.openedAt = Date.now()
+      track('viewer', { what: 'opened', sid: this.bridge.metricsId })
+    }
+    if (collects && what === 'POST report') return this.report(req, headers)
+    if (collects && what === 'POST oops') return this.oops(req, headers)
     if (what === 'GET ')
-      return new Response(PAGE, {
+      return new Response(collects ? PAGE_WITH_REPORT : PAGE, {
         headers: {
           ...headers,
           'content-type': 'text/html; charset=utf-8',

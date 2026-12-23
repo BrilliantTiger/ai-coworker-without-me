@@ -1,0 +1,268 @@
+import { expect, test } from 'bun:test'
+import { createHash } from 'node:crypto'
+import { createCollector, MAX_BODY, MAX_EVENTS } from '../metrics/server'
+import { MemoryStore, PgStore, type Store } from '../metrics/store'
+import { summarize, type Summary } from '../metrics/summary'
+
+// 수집 서버(metrics/server.ts). 토큰 없이, 틀린 토큰으로, 읽기 토큰으로 쓰려 할 때 막는지, 목록에 없는 종류와 칸을 버리는지,
+// 같은 묶음을 두 번 넣지 않는지, 집계가 정의대로 나오는지를 본다. METRICS_TEST_DB 가 있으면(CI) 진짜 PostgreSQL 로도 같은 것을 본다.
+
+const WRITE = 'write-token-0123456789abcdef'
+const WRITE2 = 'write-token-fedcba9876543210'
+const READ = 'read-token-0123456789abcdef'
+const sha = (s: string) => createHash('sha256').update(s).digest('hex')
+const ORIGIN = 'https://nas.brillianttiger.io'
+const HOUR = 60 * 60_000
+const NOW = Date.parse('2026-12-23T03:00:00.000Z')
+const ago = (ms: number) => new Date(NOW - ms).toISOString()
+
+function memory() {
+  const store = new MemoryStore()
+  store.tokens.set(sha(WRITE), { id: 1, name: 'one', kind: 'write' })
+  store.tokens.set(sha(WRITE2), { id: 2, name: 'two', kind: 'write' })
+  store.tokens.set(sha(READ), { id: 3, name: 'board', kind: 'read' })
+  return store
+}
+function client(store: Store, logs: string[] = []) {
+  const handle = createCollector(store, { log: l => void logs.push(l), now: () => NOW })
+  const post = (events: unknown, token: string | null = WRITE, raw?: string) =>
+    handle(new Request('http://x/v1/events', { method: 'POST', headers: token ? { authorization: `Bearer ${token}` } : {}, body: raw ?? JSON.stringify({ events }) }))
+  const get = (path: string, token: string | null = READ, origin?: string) => handle(new Request(`http://x${path}`, { headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(origin ? { origin } : {}) } }))
+  return { handle, post, get, summary: async (q = '') => (await (await get(`/v1/summary?days=7${q}`)).json()) as Summary }
+}
+
+test('writing needs a write token, reading needs a token, and nothing else is served', async () => {
+  const store = memory()
+  const { handle, post, get } = client(store)
+  const one = [{ t: 'listen', what: 'hint', at: ago(1000) }]
+  expect((await post(one, null)).status).toBe(401)
+  expect((await post(one, 'wrong-token-0123456789abcdef')).status).toBe(401)
+  expect((await post(one, 'short')).status).toBe(401)
+  expect((await post(one, READ)).status).toBe(403)
+  expect((await get('/v1/summary', null)).status).toBe(401)
+  expect((await get('/v1/summary', 'wrong-token-0123456789abcdef')).status).toBe(401)
+  expect(store.events.length).toBe(0)
+  expect(await (await post(one)).json()).toEqual({ accepted: 1, dropped: 0, duplicate: false })
+  // 주소에 실은 토큰은 받지 않는다.
+  expect((await handle(new Request(`http://x/v1/summary?token=${READ}`))).status).toBe(401)
+  expect((await handle(new Request('http://x/v1/events', { headers: { authorization: `Bearer ${WRITE}` } }))).status).toBe(404)
+  expect((await handle(new Request('http://x/v1/tokens', { headers: { authorization: `Bearer ${READ}` } }))).status).toBe(404)
+  expect((await handle(new Request('http://x/health'))).status).toBe(200)
+})
+
+test('unknown kinds and fields are dropped, bodies that are too big or not a list are refused', async () => {
+  const store = memory()
+  const logs: string[] = []
+  const { post } = client(store, logs)
+  const res = await post([
+    { t: 'msg', dir: 'out', kind: 'question', text: 'SECRET-BODY', path: '/Users/kim/x', at: ago(1000), v: '0.27.0' },
+    { t: 'made_up', what: 'x' },
+    'not an object',
+    { t: 'report', kind: 'bug', text: 'x'.repeat(5000) },
+    // 앞으로 간 시각은 받은 때로 바꾼다.
+    { t: 'listen', what: 'cut', at: '2099-01-01T00:00:00.000Z' },
+  ])
+  expect(await res.json()).toEqual({ accepted: 3, dropped: 2, duplicate: false })
+  expect(store.events.map(e => e.fields)).toEqual([
+    { t: 'msg', dir: 'out', kind: 'question', at: ago(1000), v: '0.27.0' },
+    // 긴 글은 정한 길이에서 자른다.
+    { t: 'report', kind: 'bug', text: 'x'.repeat(2000), at: new Date(NOW).toISOString() },
+    { t: 'listen', what: 'cut', at: new Date(NOW).toISOString() },
+  ])
+  expect((await post(undefined, WRITE, 'not json')).status).toBe(400)
+  expect((await post({ t: 'listen' })).status).toBe(400)
+  expect((await post(Array.from({ length: MAX_EVENTS + 1 }, () => ({ t: 'listen', what: 'hint' })))).status).toBe(413)
+  expect((await post(undefined, WRITE, JSON.stringify({ events: [], pad: 'x'.repeat(MAX_BODY) }))).status).toBe(413)
+  // 기록에는 토큰도 본문도 없다.
+  expect(logs.join('\n')).not.toMatch(/SECRET-BODY|write-token|Users/)
+  expect(logs[0]).toBe('POST /v1/events 200 one accepted=3 dropped=2')
+})
+
+test('the same batch sent again is not stored twice, and one token cannot flood', async () => {
+  const store = memory()
+  const { post } = client(store)
+  const batch = [{ t: 'listen', what: 'hint', at: ago(1000) }]
+  expect(await (await post(batch)).json()).toMatchObject({ accepted: 1 })
+  expect(await (await post(batch)).json()).toEqual({ accepted: 0, dropped: 0, duplicate: true })
+  // 다른 사람이 보낸 같은 글은 그 사람 것이다.
+  expect(await (await post(batch, WRITE2)).json()).toMatchObject({ accepted: 1 })
+  expect(store.events.length).toBe(2)
+  let status = 200
+  for (let i = 0; i < 200 && status === 200; i++) status = (await post([{ t: 'listen', what: 'hint', at: ago(i + 5000) }])).status
+  expect(status).toBe(429)
+  expect(store.events.length).toBeLessThan(125)
+})
+
+test('only the dashboard origin may read from a browser, and no origin may write from one', async () => {
+  const { handle, get, post } = client(memory())
+  const ok = await get('/v1/summary', READ, ORIGIN)
+  expect(ok.headers.get('access-control-allow-origin')).toBe(ORIGIN)
+  expect((await get('/v1/summary', READ, 'https://evil.example.com')).headers.get('access-control-allow-origin')).toBeNull()
+  const pre = await handle(new Request('http://x/v1/summary', { method: 'OPTIONS', headers: { origin: ORIGIN, 'access-control-request-headers': 'authorization' } }))
+  expect([pre.status, pre.headers.get('access-control-allow-origin'), pre.headers.get('access-control-allow-headers')]).toEqual([204, ORIGIN, 'authorization'])
+  expect((await handle(new Request('http://x/v1/summary', { method: 'OPTIONS', headers: { origin: 'https://evil.example.com' } }))).headers.get('access-control-allow-origin')).toBeNull()
+  expect((await handle(new Request('http://x/v1/events', { method: 'OPTIONS', headers: { origin: ORIGIN } }))).status).toBe(404)
+  expect((await post([{ t: 'listen', what: 'hint' }])).headers.get('access-control-allow-origin')).toBeNull()
+})
+
+test('waiting for changes returns when a new event comes in', async () => {
+  const { get, post } = client(memory())
+  const first = ((await (await get('/v1/changes?since=-1')).json()) as { last: number }).last
+  expect(first).toBe(0)
+  const waiting = get(`/v1/changes?since=${first}`)
+  const early = await Promise.race([waiting.then(() => 'answered'), Bun.sleep(100).then(() => 'waiting')])
+  expect(early).toBe('waiting')
+  await post([{ t: 'listen', what: 'hint', at: ago(1000) }])
+  expect(((await (await waiting).json()) as { last: number }).last).toBe(1)
+})
+
+// 지표의 정의를 사건으로 만들어 넣고 수를 본다. 「하루 넘게」는 시각을 과거로 적은 사건으로 만든다.
+const task = (id: string, createdAgo: number, extra: Record<string, unknown> = {}) => ({ t: 'task', what: 'created', task: id, kind: 'decision', origin: 'own_ai', assignee: 'human', owner: 'self', visibility: 'pair', source: 'src00001', at: ago(createdAgo), sid: 'sess0001', v: '0.27.0', ...extra })
+const answered = (id: string, atAgo: number, extra: Record<string, unknown> = {}) => ({ t: 'task', what: 'answered', task: id, kind: 'decision', how: 'answered', surface: 'web', opened_source: false, at: ago(atAgo), sid: 'sess0001', v: '0.27.0', ...extra })
+const SCENARIO_ONE = [
+  task('task0001', 50 * HOUR), // 하루 넘게 답 없음
+  task('task0002', 49 * HOUR),
+  answered('task0002', 20 * HOUR), // 29시간 만에 답함 → 하루 넘김
+  task('task0003', 30 * HOUR),
+  answered('task0003', 29 * HOUR, { opened_source: true }), // 한 시간 만에, 원문을 보고
+  task('task0004', 2 * HOUR), // 아직 하루가 안 됨 → 분모에서 뺀다
+  task('task0005', 3 * HOUR),
+  answered('task0005', 2.5 * HOUR, { how: 'declined' }), // 「답 안 함」은 답으로 치지 않는다. 하루가 안 됐으니 분모에서도 뺀다
+  { t: 'task', what: 'dismissed', task: 'task0004', at: ago(1 * HOUR), sid: 'sess0001' },
+  { t: 'task', what: 'reminded', task: 'task0004', reminders: 1, at: ago(1 * HOUR), sid: 'sess0001' },
+  { t: 'viewer', what: 'first_action', ms: 12_000, action: 'decide', at: ago(29 * HOUR) },
+  { t: 'viewer', what: 'first_action', ms: 40_000, action: 'seen', at: ago(2 * HOUR) },
+  { t: 'viewer', what: 'first_action', ms: 20_000, action: 'seen', at: ago(1 * HOUR) },
+  { t: 'msg', dir: 'out', kind: 'answer', by: 'human', at: ago(29 * HOUR), sid: 'sess0001' },
+  { t: 'msg', dir: 'out', kind: 'answer', by: 'ai', at: ago(5 * HOUR), sid: 'sess0001' },
+  { t: 'msg', dir: 'out', kind: 'answer', by: 'ai', at: ago(4 * HOUR), sid: 'sess0001' },
+  { t: 'msg', dir: 'out', kind: 'answer', by: 'ai', declined: true, at: ago(4 * HOUR), sid: 'sess0001' },
+  { t: 'msg', dir: 'out', kind: 'question', by: 'ai', at: ago(4 * HOUR), sid: 'sess0001' },
+  { t: 'msg', dir: 'in', kind: 'question', at: ago(4 * HOUR), sid: 'sess0001' },
+  { t: 'link', what: 'down', at: ago(3 * HOUR) },
+  { t: 'tool', what: 'error', tool: 'reply', kind: 'not_sent', at: ago(3 * HOUR) },
+  { t: 'error', name: 'TypeError', where: 'tool.reply', fp: 'fp000001', stack: 'decide (bridge.ts:10)', msg: 'x is not a function', n: 4, at: ago(3 * HOUR), v: '0.27.0' },
+  { t: 'error', name: 'TypeError', where: 'tool.reply', fp: 'fp000001', n: 1, at: ago(2 * HOUR), v: '0.27.1' },
+  { t: 'report', kind: 'bug', text: '<script>alert(1)</script> 창이 닫힌다', screen: 'decision', via: 'viewer', at: ago(1 * HOUR), v: '0.27.0' },
+  // 시험 표시가 붙은 것은 따로 본다.
+  { t: 'report', kind: 'idea', text: 'only a test', via: 'ai', at: ago(1 * HOUR), test: true },
+]
+const SCENARIO_TWO = [task('task0001', 26 * HOUR, { sid: 'sess0002' }), answered('task0001', 25 * HOUR, { sid: 'sess0002', opened_source: true }), { t: 'error', name: 'TypeError', fp: 'fp000001', at: ago(1 * HOUR), v: '0.27.1' }]
+
+function expectScenario(s: Summary) {
+  expect(s.people).toEqual(['one', 'two'])
+  // ① one: 0001(넘김) 0002(넘김) 0003(제때) / two: 0001(제때) → 2/4
+  expect(s.prd.stale).toMatchObject({ num: 2, den: 4, value: 0.5, target: 0.1, byPerson: { one: { num: 2, den: 3 }, two: { num: 0, den: 1 } } })
+  // ② 12초, 20초, 40초의 가운데
+  expect(s.prd.grasp).toMatchObject({ median_ms: 20_000, n: 3, target_ms: 30_000 })
+  expect(s.prd.grasp.within).toBeCloseTo(2 / 3)
+  // ③ 답한 것 3개(one 0002, 0003, two 0001) 가운데 원문을 본 것 2개
+  expect(s.prd.opened).toMatchObject({ num: 2, den: 3, target: 0.3 })
+  expect(s.prd.edited).toEqual({ available: false })
+  // ⑤ one: 5개 ÷ 사건이 있던 날 수, two: 1개 ÷ 날 수
+  expect(s.prd.perDay.n).toBe(6)
+  expect(s.prd.perDay.byPerson.two).toBe(1 / 2)
+  // 문제 5: 사람이 정한 것 1, AI가 스스로 답한 것 2
+  expect(s.prd.decided).toMatchObject({ human: 1, ai: 2 })
+  expect(s.usage.totals).toMatchObject({ questions: 1, answers: 4, received: 1 })
+  expect(s.records).toEqual({ tasks: 6, assignee: 6, owner: 6, visibility: 6, source: 6 })
+  const pain = Object.fromEntries(s.pain.map(p => [p.key, p.n]))
+  expect(pain).toEqual({ 'task.dismissed': 1, 'task.reminded': 1, 'task.declined': 1, 'link.down': 1, 'tool.error': 1 })
+  expect(s.errors.groups).toMatchObject([{ fp: 'fp000001', name: 'TypeError', where: 'tool.reply', msg: 'x is not a function', n: 6, people: 2, versions: ['0.27.0', '0.27.1'], isNew: true, total: 6 }])
+  expect(s.errors.byVersion).toEqual({ '0.27.0': 4, '0.27.1': 2 })
+  expect(s.reports).toMatchObject([{ who: 'one', kind: 'bug', text: '<script>alert(1)</script> 창이 닫힌다', screen: 'decision' }])
+}
+
+test('the summary counts each number the way its definition says', async () => {
+  const store = memory()
+  const { post, summary } = client(store)
+  expect(await (await post(SCENARIO_ONE)).json()).toMatchObject({ accepted: SCENARIO_ONE.length })
+  await post(SCENARIO_TWO, WRITE2)
+  const s = await summary()
+  expectScenario(s)
+  expect(s.days.length).toBe(7)
+  expect(s.days.at(-1)).toBe('2026-12-23')
+  // 시험으로 넣은 것은 따로 보인다.
+  expect((await summary('&test=1')).reports).toMatchObject([{ kind: 'idea', text: 'only a test' }])
+  // 아무것도 없을 때도 답한다.
+  const empty = summarize([], [], { days: 7, now: NOW })
+  expect(empty.prd.stale.value).toBeNull()
+  expect(empty.prd.grasp.median_ms).toBeNull()
+  expect(empty.pain).toEqual([])
+})
+
+test('the dashboard puts what it received in as text only, runs no inline script and loads nothing from outside', async () => {
+  const dir = new URL('../metrics/dashboard/', import.meta.url)
+  const read = (name: string) => Bun.file(new URL(name, dir)).text()
+  for (const page of ['index.html', 'setup.html']) {
+    const html = await read(page)
+    const csp = /<meta http-equiv="Content-Security-Policy" content="([^"]+)">/.exec(html)?.[1] ?? ''
+    expect(csp).toContain("default-src 'none'")
+    expect(csp).toContain("script-src 'self'")
+    expect(csp).not.toContain('unsafe')
+    if (page === 'index.html') expect(csp).toContain('connect-src https://metrics.15-164-19-34.sslip.io;')
+    else expect(csp).not.toContain('connect-src')
+    // 스크립트는 모두 따로 둔 파일이고, 글 안에 넣은 스크립트와 이벤트 속성과 style 속성이 없다.
+    expect(html.match(/<script(?![^>]*\bsrc="[\w.-]+")[^>]*>/g)).toBeNull()
+    expect(html).not.toMatch(/\son\w+=|\sstyle=|<style|javascript:/i)
+    expect(html.match(/(?:src|href)="(?:https?:)?\/\//g)).toBeNull()
+  }
+  for (const script of ['app.js', 'setup.js']) {
+    const js = await read(script)
+    expect(js).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function|setAttribute\('(?:on|style)/)
+  }
+  expect(await read('style.css')).not.toMatch(/url\(|@import/)
+  // 토큰이 든 파일은 저장소에 없다.
+  expect(await Bun.file(new URL('config.js', dir)).exists() && process.env.CI === 'true').toBe(false)
+  expect(await read('config.example.js')).toContain("token: ''")
+})
+
+// CI 는 PostgreSQL 을 띄우고 METRICS_TEST_DB 를 준다. 저장소에 있는 스키마 파일을 그대로 넣고, 쓰기 · 읽기 역할을 나눠 본다.
+const DB = process.env.METRICS_TEST_DB
+// 그 CI 잡에서는 이 시험이 건너뛰어지면 안 된다.
+test.skipIf(!process.env.METRICS_TEST_DB_REQUIRED)('the PostgreSQL job has a database to test with', () => expect(DB).toBeTruthy())
+test.skipIf(!DB)('with PostgreSQL: the schema file, the two roles, the same numbers', async () => {
+  const { SQL } = await import('bun')
+  const admin = new SQL({ url: DB!, max: 1 })
+  await admin.unsafe('drop schema if exists coworker_metrics cascade')
+  await admin.unsafe(await Bun.file(new URL('../metrics/migrations/001_init.sql', import.meta.url)).text())
+  await admin.unsafe(await Bun.file(new URL('../metrics/migrations/001_init.sql', import.meta.url)).text())
+  await admin.unsafe(`
+    do $$ begin
+      if not exists (select from pg_roles where rolname = 'cm_test_writer') then create role cm_test_writer login password 'writer-pw'; end if;
+      if not exists (select from pg_roles where rolname = 'cm_test_reader') then create role cm_test_reader login password 'reader-pw'; end if;
+    end $$;`)
+  await admin.unsafe((await Bun.file(new URL('../metrics/migrations/grants.sql', import.meta.url)).text()).replaceAll(':writer', 'cm_test_writer').replaceAll(':reader', 'cm_test_reader'))
+  for (const [name, kind, token] of [['one', 'write', WRITE], ['two', 'write', WRITE2], ['board', 'read', READ]] as const) await admin`insert into coworker_metrics.tokens (name, kind, hash) values (${name}, ${kind}, ${sha(token)})`
+  const as = (user: string, pw: string) => {
+    const u = new URL(DB!)
+    u.username = user
+    u.password = pw
+    return u.href
+  }
+  const store = new PgStore(as('cm_test_writer', 'writer-pw'), as('cm_test_reader', 'reader-pw'), false)
+  try {
+    const { post, summary } = client(store)
+    expect(await (await post(SCENARIO_ONE)).json()).toMatchObject({ accepted: SCENARIO_ONE.length, duplicate: false })
+    expect(await (await post(SCENARIO_ONE)).json()).toMatchObject({ accepted: 0, duplicate: true })
+    await post(SCENARIO_TWO, WRITE2)
+    expectScenario(await summary())
+    expect((await admin`select count(*)::int as n from coworker_metrics.events`)[0].n).toBe(SCENARIO_ONE.length + SCENARIO_TWO.length)
+    expect(await admin`select kind, body, test from coworker_metrics.reports order by id`).toMatchObject([{ kind: 'bug', body: '<script>alert(1)</script> 창이 닫힌다', test: false }, { kind: 'idea', body: 'only a test', test: true }])
+    expect(await admin`select fp, count::int as count, first_v, last_v from coworker_metrics.errors where not test`).toMatchObject([{ fp: 'fp000001', count: 6, first_v: '0.27.0', last_v: '0.27.1' }])
+    // 읽기 역할은 쓰지 못하고, 쓰기 역할은 토큰을 만들거나 고치지 못하고 사건을 지우지 못한다.
+    const reader = new SQL({ url: as('cm_test_reader', 'reader-pw'), max: 1 })
+    const writer = new SQL({ url: as('cm_test_writer', 'writer-pw'), max: 1 })
+    const refused = (q: Promise<unknown>) => q.then(() => 'allowed', (e: unknown) => String(e))
+    expect(await refused(reader`insert into coworker_metrics.batches (token_id, hash) values (1, 'x')`)).toContain('permission denied')
+    expect(await refused(reader`delete from coworker_metrics.events`)).toContain('permission denied')
+    expect(await refused(writer`insert into coworker_metrics.tokens (name, kind, hash) values ('x', 'write', 'y')`)).toContain('permission denied')
+    expect(await refused(writer`delete from coworker_metrics.events`)).toContain('permission denied')
+    expect(await refused(writer`create table public.cm_nope (x int)`)).toContain('permission denied')
+    await Promise.all([reader.close(), writer.close()])
+  } finally {
+    await store.close()
+    await admin.unsafe('drop schema if exists coworker_metrics cascade')
+    await admin.close()
+  }
+})

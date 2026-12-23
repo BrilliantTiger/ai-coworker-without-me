@@ -1,0 +1,9 @@
+# coworker 수집 서버 (systemd: coworker-metrics, 127.0.0.1:8788)
+metrics.15-164-19-34.sslip.io {
+  request_body {
+    max_size 300KB
+  }
+  reverse_proxy 127.0.0.1:8788 {
+    flush_interval -1
+  }
+}

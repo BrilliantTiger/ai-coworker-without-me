@@ -17,6 +17,8 @@ import { listSaved, readSaved, savedPath, stillRunning, waitUntilStopped } from 
 import { firstCheckMs, newer, selfUpdate, UPDATE_EVERY_MS } from './update'
 import { viewAddress } from './viewaddr'
 import { Viewer } from './viewer'
+import { appOf, metricsOn, submitReport, track, trackError, whyOf } from './metrics'
+import { MAX_REPORT } from './metrics-schema'
 import { cleanSummary, composeHumanAsk, isBareAck, MAX_DRAFT, MAX_SUMMARY, MAX_SUMMARY_LINES } from './humanask'
 
 // 연결 코드를 쓸 수 있는 시간(분). 0 을 주면 시간 제한 없이 브릿지를 닫을 때까지 쓴다. 어느 쪽이든 한 번만 쓴다.
@@ -245,6 +247,40 @@ export function createSession(opts: SessionOptions) {
 
   const { home, portsText, relay, relayKey } = opts
 
+  // 수집이 켜진 세션에서만(metrics.ts): 도구 호출이 오류로 끝난 횟수와 종류, 같은 도구를 곧바로 다시 부른 횟수를 센다.
+  // 도구에 준 값과 오류 글은 세지 않는다. 일부러 던진 거절(Error)이 아닌 예외는 버그로 보고 이름과 정리한 스택을 남긴다.
+  const collects = metricsOn()
+  const mctx = () => ({ app: appOf(server.server.getClientVersion()?.name ? clientLabel() : undefined), sid: bridge?.metricsId })
+  let lastToolError: unknown
+  const failedAt = new Map<string, number>()
+  if (collects) {
+    type Handler = (...args: unknown[]) => Promise<{ isError?: boolean }>
+    const register = server.registerTool.bind(server) as unknown as (name: string, config: unknown, handler: Handler) => unknown
+    ;(server as unknown as { registerTool: unknown }).registerTool = (name: string, config: unknown, handler: Handler) =>
+      register(name, config, async (...args: unknown[]) => {
+        const started = Date.now()
+        lastToolError = undefined
+        const out = await handler(...args)
+        try {
+          const before = failedAt.get(name)
+          if (before !== undefined && started - before < 60_000) track('tool', { ...mctx(), what: 'retry', tool: name, ms: started - before })
+          failedAt.delete(name)
+          if (out?.isError) {
+            failedAt.set(name, Date.now())
+            const e = lastToolError
+            const text = e instanceof Error ? e.message : ''
+            const plain = e instanceof Error && e.name === 'Error'
+            const kind = !plain ? 'internal' : /secret|information about this computer|conversation view link/.test(text) ? 'blocked' : /^(?:nothing was sent|not sent|not asked)/i.test(text) ? 'not_sent' : /not open|is closed/.test(text) ? 'not_open' : /no session|more than one|not connected|no connection/.test(text) ? 'no_peer' : /needs |give either|must be|give the/.test(text) ? 'bad_input' : 'other'
+            track('tool', { ...mctx(), what: 'error', tool: name, kind, ms: Date.now() - started })
+            if (!plain) trackError(e, `tool.${name}`, mctx())
+            // 연결하려다 거절됐다. 까닭의 종류만 센다(만료된 코드, 다른 그룹의 코드, 다른 컴퓨터의 고정키 등).
+            if (name === 'connect' && plain) track('link', { ...mctx(), what: 'refused_out', why: whyOf(text) })
+          }
+        } catch {}
+        return out
+      })
+  }
+
   // 채널 없이 켠 Claude Code 세션이면, 처음 브릿지를 열거나 연결할 때 한 번 채널로 켜는 법을 사람에게 전하게 한다.
   // 이 PC 가 coworker 를 허용 목록에 넣었는지는 미리 따로 알아 둔다(도구 응답을 막지 않게). 모르면 개발용 옵션 줄을 알려 준다.
   let allowedHere = false
@@ -256,9 +292,11 @@ export function createSession(opts: SessionOptions) {
     if (allowedHere && opts.claudeSessionId) {
       if (resumeTold) return ''
       resumeTold = true
+      track('listen', { ...mctx(), what: 'hint' })
       return ` Also pass this on to your human once, word for word:\n${resumeHint(opts.claudeSessionId)}`
     }
     const text = firstTimeHint(home, () => allowedHere)
+    if (text) track('listen', { ...mctx(), what: 'hint' })
     return text ? ` Also pass this on to your human once, word for word:\n${text}` : ''
   }
   let bridge: Bridge | undefined
@@ -327,6 +365,7 @@ export function createSession(opts: SessionOptions) {
   // 듣기 명령이 시간 상한에 끊겨 기다림을 줄였으면, AI에게 한 번 알린다. 끊긴 것이 고장이 아니고 다시 걸면 된다는 것을 알아야 다시 건다.
   function cutNote() {
     const cut = viewer?.takeCut()
+    if (cut) track('listen', { ...mctx(), what: 'cut' })
     return cut
       ? `Your last listen command was stopped after ${span(cut.waitedMs)}, before it ended by itself. That looks like a time limit of Claude Code. It is not an error. From now on the listen command ends by itself after ${span(cut.limitMs)}, before that limit. `
       : ''
@@ -424,7 +463,10 @@ export function createSession(opts: SessionOptions) {
         windows.delete(asked.thread)
       }
       if (canAsk()) openWindow(b, asked)
-      else alert(asked, KOREAN.test(asked.question))
+      else {
+        alert(asked, KOREAN.test(asked.question))
+        b.noteShown(asked.thread, 'os')
+      }
       startReminders(b, asked.thread)
     }
     // 사람이 질문 창이나 대화 보기 화면에서 정해 보냈다. 그 대화의 창을 닫고 다시 알리기를 멈춘다.
@@ -778,12 +820,12 @@ export function createSession(opts: SessionOptions) {
   function closeWindows(forget: boolean) {
     for (const [thread, stop] of windows) {
       stop.abort()
-      if (forget) bridge?.humanDone(thread)
+      if (forget) bridge?.humanDone(thread, 'closed')
     }
     windows.clear()
     for (const thread of [...reminders.keys()]) {
       stopReminders(thread)
-      if (forget) bridge?.humanDone(thread)
+      if (forget) bridge?.humanDone(thread, 'closed')
     }
   }
 
@@ -849,6 +891,7 @@ export function createSession(opts: SessionOptions) {
         }
         return result(value)
       } catch (e) {
+        lastToolError = e
         return { isError: true, content: [{ type: 'text' as const, text: e instanceof Error ? e.message : String(e) }] }
       }
     }
@@ -1742,6 +1785,28 @@ export function createSession(opts: SessionOptions) {
     }),
   )
 
+  // 수집이 켜진 세션에만 있는 도구(2026-12-23, 사람이 정함: 「사람들이 불편함을 겪는 부분이랑, 버그 오류 같은 것도 같이 수집하자」).
+  // 수집이 꺼진 세션의 도구 목록은 전과 같다.
+  if (collects)
+    server.registerTool(
+      'report_problem',
+      {
+        title: 'Report a coworker problem',
+        annotations: { readOnlyHint: false, openWorldHint: true },
+        description:
+          'Tell the coworker team about a discomfort, a bug or an idea about coworker itself. Use it when your human tells you something about coworker was inconvenient or broken, or when you got stuck using coworker (a tool kept failing, an instruction was unclear, a message did not arrive). Write only about coworker itself: summarize what happened and what was inconvenient. Do not copy your human\'s words as they are. Do not write project content, conversation text, file names, paths or names of people or sessions. The text goes to the coworker team\'s collector with the coworker version; text that holds a secret or something about this computer is refused. After it is recorded, tell your human in one line that you reported it and what you wrote.',
+        inputSchema: {
+          kind: z.enum(['discomfort', 'bug', 'idea']).describe('discomfort: it works but was inconvenient or confusing. bug: something is broken. idea: a suggestion.'),
+          text: z.string().min(1).max(MAX_REPORT).describe('A short summary, in your own words, about coworker itself: what happened and what was inconvenient. No project content, conversation text, paths or names.'),
+        },
+      },
+      tool(async ({ kind, text }: { kind: string; text: string }) => {
+        const done = submitReport({ kind, text, via: 'ai', screen: 'ai_session', ...mctx(), projectDir: folderDir })
+        if (!done.ok) throw new Error(done.message)
+        return { reported: true, next: 'Tell your human in one line that you reported this to the coworker team, and what you wrote.' }
+      }),
+    )
+
   // 플러그인으로 설치한 coworker 는 뜬 뒤 잠깐 있다가, 그 뒤로는 몇 시간마다 새 판이 있는지 보고 스스로 올린다.
   // 켜 둔 세션은 다시 불러올 때까지 예전 판으로 돈다. 그래서 올린 뒤 다음 도구 결과에 한 번, 사람에게 다시 불러오라고 전하게 한다.
   let installedUpdate: string | undefined
@@ -1752,7 +1817,7 @@ export function createSession(opts: SessionOptions) {
     const app = label === 'Claude Code' ? 'claude' : label === 'Codex' ? 'codex' : label === 'Antigravity' ? 'antigravity' : undefined
     if (!app) return
     const check = async () => {
-      const done = await (opts.updater ?? selfUpdate)(app, version, home).catch(() => undefined)
+      const done = await (opts.updater ?? selfUpdate)(app, version, home).catch(e => void trackError(e, 'update.self', mctx()))
       if (done && (!installedUpdate || newer(done.to, installedUpdate))) installedUpdate = done.to
     }
     setTimeout(() => void check(), firstCheckMs()).unref?.()
@@ -1794,6 +1859,12 @@ export function createSession(opts: SessionOptions) {
 
   // 클라이언트가 초기화를 마치면(창을 띄울 수 있는지 알게 되면), 다시 켠 세션이 사람에게 묻던 창을 다시 띄운다.
   server.server.oninitialized = () => {
+    if (collects) {
+      const listens = channel ? 'channel' : background() ? 'background' : 'wait'
+      track('session', { ...mctx(), what: 'started', listen: listens, restored: !!opts.restore })
+      // 채널 없이 켜져 듣기 명령으로 기다리는 Claude Code 세션.
+      if (opts.hint) track('listen', { ...mctx(), what: 'no_channel' })
+    }
     if (bridge) reopenWindows(bridge)
     // 되살린 브릿지도 게스트에게 보내는 글에서 이 프로젝트 경로를 찾게, 프로젝트 폴더를 알아 둔다.
     if (bridge) void resolveFolder().then(() => {
@@ -1812,7 +1883,11 @@ export function createSession(opts: SessionOptions) {
       restored = viewerOf()
         .ready()
         .catch(() => {})
-    } catch {}
+    } catch (e) {
+      // 다시 켠 뒤 저장해 둔 브릿지를 되살리지 못했다.
+      track('restore', { what: 'failed' })
+      trackError(e, 'session.restore')
+    }
   }
 
   return {

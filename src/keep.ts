@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
 import { Bridge, guestLimitsFrom, isRelayOnly, parsePorts, pathInside, routeId, type SavedBridge } from './bridge'
 import { LinkLog } from './linklog'
+import { fromLinkLog, metricsOn } from './metrics'
 import { osNotify } from './notify'
 import { listSaved, readSaved, savedPath, stillRunning, waitUntilStopped } from './resume'
 import { spawnOutsideJob } from './winjob'
@@ -105,7 +106,7 @@ const APART_WAIT_MS = 5000
 
 const logOf = (home: string, saved: SavedBridge) => {
   const dir = pathInside(home, 'logs')
-  return new LinkLog(dir ? pathInside(dir, `${routeId(saved.publicKey)}.log`) : undefined)
+  return new LinkLog(dir ? pathInside(dir, `${routeId(saved.publicKey)}.log`) : undefined, metricsOn() ? (event, fields) => fromLinkLog(event, fields) : undefined)
 }
 
 // 지킴이가 지금 그 다리를 쥐고 있는지. 저장한 상태에 적힌 pid 가 살아 있는지로 보지 않는다: 끝난 프로세스의 pid 는 다른 프로세스가 다시 쓸 수 있고,

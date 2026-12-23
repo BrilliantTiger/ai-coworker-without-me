@@ -2,7 +2,7 @@
 
 [한국어](#개인정보)
 
-AI Co-worker Without Me has no server run by its authors and collects nothing. It has no analytics or telemetry.
+AI Co-worker Without Me sends nothing to its authors unless you turn collection on. Usage, discomfort and error collection (from 0.27.0) is off by default and runs only on a computer that was given both a collection address and a token; [what it sends is listed below](#usage-discomfort-and-error-collection-off-by-default). Without it there is no analytics or telemetry.
 
 ## What leaves your computer
 
@@ -22,6 +22,26 @@ Update check: when coworker runs as an installed plugin, it reads the plugin man
 Before anything is sent, values that look like secrets (keys, tokens, passwords) are blocked and nothing goes out. In attached files this check reads text files of up to 2 MiB (any size for a guest); a larger file, or one that is not text, is not searched.
 
 What you send also reaches the other person's AI session, under the terms of the AI tool or service they use.
+
+## Usage, discomfort and error collection (off by default)
+
+From 0.27.0 coworker can send usage numbers, discomfort signals, errors and reports you write to a collection server that the coworker team runs. **It is off unless this computer has both `COWORKER_METRICS_URL` and `COWORKER_METRICS_TOKEN`** (in the environment or in `~/.coworker/relay.env`). Without both, no file is made, nothing is sent, and the tools, the instructions to the AI and the viewer are the same as before. The token is given by the coworker team to its own members; nobody else has one, so for everyone else this stays off. Turn it on with `bun <path of coworker.js> metrics on <address>` (the token is read from standard input) and off with `metrics off`; `metrics status` shows which it is. Sessions started after that follow it.
+
+When it is on, this is everything that is sent. The full list of fields is one file, `src/metrics-schema.ts`; the client sends nothing outside it and the server drops anything else.
+
+- What happened, when, how long it took and how many times: a session started; a bridge opened, closed, came back or moved; a session connected, left or joined the group; a question, answer, notice, agreement or handover was sent or received (which kind, whether a human or the AI answered, how many files — never the text); a request for a human's decision was made, shown, answered, declined, closed unanswered or reminded (how it was answered, how long it took, whether the conversation was looked at first — never the question or the answer); how long until the AI read a message and until the human saw it; how long from opening the viewer to the first action there.
+- Discomfort signals: links that went down and came back, failed or refused connections and the kind of reason, undelivered messages, a sleeping or moved PC, clocks that differ, the number of sends blocked because they held a secret, something about this computer (to a guest) or a viewer link, tool calls that failed and were tried again (the tool's name and the kind of failure), listening that was cut, updates refused or failed, the keeper taking over, a bridge that could not be restored, requests the viewer refused, and events dropped because the queue was full.
+- Errors: the error's name and code, where in coworker it was caught, and a stack that keeps only coworker's own function names, file names without folders and line numbers. The error's message is sent only after paths, addresses, URLs and quoted text are masked, and only if what is left passes the secret check and the "about this computer" check; otherwise only the name and a fingerprint go. The same error repeating is sent as one event with a count.
+- Opaque ids: a hash of this session's bridge public key, of the two keys and id of a conversation, and of the connected session's key. The same conversation and session get the same id on both computers, so the two sides can be counted as one; the keys and ids themselves are not sent. What this session already knows about a connected session by protocol (received, read and seen marks, that its human is being asked and has not answered, that it is unreachable) is counted under that opaque id, never under its name.
+- With every event: coworker's version, the kind of OS (`darwin`, `win32`, `linux`), the Bun version, which AI tool the session is, and how coworker was started (plugin, direct, app, keeper).
+- The collection token, which tells the server whose events they are. The server keeps only its hash, and a name for it.
+- **Reports you write.** The 「불편 · 버그 알리기」 button in the viewer (it says there that the text goes to the coworker team's server) and the AI's `report_problem` tool send the text you wrote, its kind (discomfort, bug, idea) and which screen it came from. This is the only text that is sent. It is refused, with the reason, if it holds something that looks like a secret or something about this computer (computer name, account name, full path, network address), or is longer than 2,000 characters.
+
+Never sent: message text, questions, answers, context, agreements, what you picked or wrote in a question window, file names and contents, paths, network addresses, computer and account names, session names, the names of connected sessions, connection codes, access keys, tokens. **Nothing is recorded about a guest**: no event is made for a guest session or a conversation with one. The one thing counted near a guest is how many of your own sends were blocked by the "about this computer" check, as a bare number.
+
+Events are first written to `~/.coworker/metrics/queue-*.jsonl` (readable only by you), then sent over HTTPS in small batches and removed once the server has them. If the server cannot be reached, coworker works as usual and tries again later. The files are not cleaned up by age; past 2 MiB new events are dropped and only their number is sent. Collecting never stops or slows coworker, and a failure of collecting is never reported anywhere.
+
+The server keeps the events in a database only the coworker team can read, and shows the numbers on a page only the team can open.
 
 ## What stays on your computer
 
@@ -47,7 +67,7 @@ Open an issue at https://github.com/BrilliantTiger/ai-coworker-without-me/issues
 
 # 개인정보
 
-AI Co-worker Without Me는 만든 사람이 운영하는 서버가 없고, 아무것도 모으지 않는다. 사용 통계나 원격 수집도 없다.
+AI Co-worker Without Me는 수집을 켜지 않는 한 만든 사람에게 아무것도 보내지 않는다. 사용·불편·오류 수집(0.27.0부터)은 기본으로 꺼져 있고, 수집 주소와 토큰을 둘 다 받은 PC에서만 돈다. [나가는 것은 아래에 모두 적었다](#사용--불편--오류-수집-기본-꺼짐). 켜지 않으면 사용 통계나 원격 수집이 없다.
 
 ## 이 PC 밖으로 나가는 것
 
@@ -67,6 +87,26 @@ AI Co-worker Without Me는 만든 사람이 운영하는 서버가 없고, 아�
 보낸 내용은 상대의 AI 세션에도 들어간다. 그쪽은 상대가 쓰는 AI 도구·서비스의 약관을 따른다.
 
 업데이트 확인: 플러그인으로 설치해 쓰면, coworker가 켜지고 잠시 뒤와 그 뒤 6시간마다 GitHub(raw.githubusercontent.com, 이 저장소의 release 브랜치)에서 플러그인 매니페스트를 읽어 새 판이 있는지 본다. 여느 다운로드처럼 GitHub는 IP 주소를 안다. 나나 대화에 관한 것은 아무것도 보내지 않는다. 새 판이 있으면 쓰는 앱(Claude Code, Codex, Antigravity)의 플러그인 업데이트 명령을 돌린다. 끄려면 플러그인 설정의 Auto update를 off로 하거나 `COWORKER_AUTO_UPDATE=off`로 둔다. coworker 앱(디렉터리판 플러그인이 붙는 `serve`)도 같은 때에 같은 매니페스트를 읽는다. 새 판이 있으면 먼저 그 릴리스의 서명 `coworker.js.sig`를 GitHub(github.com, 이 저장소의 릴리스)에서 받아 앱 안에 박힌 공개키로 확인한다(Ed25519. 서명에는 파일, 크기, 판 번호가 들어 있어 옛 판이나 다른 판의 파일은 거절된다). 그다음에야 `coworker.js`를 받아 서명과 맞는지 보고 자기 파일을 바꾼다. 확인 전에는 받은 것을 실행하지 않는다. 서명이 없거나 맞지 않으면 지금 판을 그대로 두고 `~/.coworker/update.log`에 한 줄 남기며, 앱에 붙은 세션이 사람에게 한 번 알린다. 이때 손으로 다시 설치하라고 하지 않는다. 0.23.x까지의 앱은 서명을 확인하지 않는다. 그 앱들은 첫 서명판(0.24.0)을 한 번은 확인 없이 GitHub HTTPS로 받는다. curl로 처음 설치할 때도 같다. 플러그인 업데이트(Claude Code, Codex, Antigravity의 플러그인 명령)는 각 앱이 release 브랜치에서 받는 것이라 이 서명의 범위 밖이고, 다른 도구(Cursor, OpenCode)가 직접 띄우는 `coworker.js`는 스스로 올리지 않는다. 끄려면 `COWORKER_AUTO_UPDATE=off`로 둔다.
+
+## 사용 · 불편 · 오류 수집 (기본 꺼짐)
+
+0.27.0부터 coworker는 사용 숫자, 불편 신호, 오류, 직접 쓴 신고를 coworker 팀이 운영하는 수집 서버로 보낼 수 있다. **이 PC에 `COWORKER_METRICS_URL`과 `COWORKER_METRICS_TOKEN`이 둘 다 있을 때만 켜진다**(환경변수나 `~/.coworker/relay.env`). 둘 다 없으면 파일을 만들지 않고, 아무것도 보내지 않고, 도구 목록·AI에게 주는 안내·대화 보기 화면이 전과 같다. 토큰은 coworker 팀이 팀원에게만 준다. 다른 사람에게는 토큰이 없으니 꺼진 채다. 켜기: `bun <coworker.js 경로> metrics on <주소>`(토큰은 표준 입력으로 받는다), 끄기: `metrics off`, 보기: `metrics status`. 그 뒤에 켠 세션부터 따른다.
+
+켜져 있을 때 나가는 것은 아래가 전부다. 보내는 칸의 전체 목록은 `src/metrics-schema.ts` 한 파일이고, 클라이언트는 그 밖의 것을 보내지 않으며 서버는 그 밖의 것을 버린다.
+
+- 무슨 일이 언제 있었고 얼마나 걸렸고 몇 번이었는지: 세션 시작, 브릿지를 열고 닫고 되살리고 옮김, 세션이 연결되고 떠나고 그룹에 들어옴, 질문·답·알림·합의문·인계를 보내고 받음(종류, 사람이 정했는지 AI가 답했는지, 파일 수. 글은 아니다), 사람 결정 요청이 생기고 보이고 답하고 「답 안 함」으로 넘기고 답 없이 닫고 다시 알림(어떻게 답했는지, 걸린 시간, 답하기 전에 그 대화를 봤는지. 질문과 답은 아니다), AI가 글을 읽기까지와 사람이 보기까지 걸린 시간, 대화 보기 화면을 열고 첫 행동까지 걸린 시간.
+- 불편 신호: 끊기고 다시 이어진 연결, 실패하거나 거절된 연결과 그 이유의 종류, 전달되지 않은 글, 잠들거나 망이 바뀐 PC, 다른 시계, 비밀값·이 컴퓨터에 관한 것(게스트에게)·대화 보기 링크 때문에 막힌 전송의 횟수, 실패한 도구 호출과 다시 시도(도구 이름과 실패의 종류), 끊긴 듣기, 거절되거나 실패한 업데이트, 지킴이가 넘겨받음, 되살리지 못한 브릿지, 화면에서 거절된 요청, 줄 파일이 차서 버린 사건의 수.
+- 오류: 오류 이름과 코드, coworker의 어디에서 잡혔는지, coworker 자기 코드의 함수 이름·폴더를 뺀 파일 이름·줄 번호만 남긴 스택. 오류 글은 경로·주소·URL·따옴표 안의 글을 가린 뒤, 남은 것이 비밀값 검사와 「이 컴퓨터에 관한 것」 검사를 지날 때만 보낸다. 아니면 이름과 지문만 간다. 같은 오류가 쏟아지면 횟수를 단 한 건으로 보낸다.
+- 알아볼 수 없는 id: 이 세션의 브릿지 공개키, 대화의 두 키와 id, 연결된 세션의 키를 해시한 것. 같은 대화와 같은 세션은 두 PC에서 같은 id가 되어 양쪽을 하나로 셀 수 있다. 키와 id 자체는 보내지 않는다. 연결된 세션에 대해 이 세션이 프로토콜로 이미 아는 것(받음·읽음·봤음 표시, 그쪽 사람에게 묻는 중인데 답이 없음, 닿지 않음)은 그 id로 세고, 이름으로는 세지 않는다.
+- 사건마다: coworker 판, OS 종류(`darwin`, `win32`, `linux`), Bun 판, 세션이 어느 AI 도구인지, coworker를 어떻게 띄웠는지(플러그인, 직접, 앱, 지킴이).
+- 수집 토큰. 서버는 이것으로 누구의 사건인지 안다. 서버에는 토큰의 해시와 그 이름만 있다.
+- **직접 쓴 신고.** 대화 보기 화면의 「불편 · 버그 알리기」 단추(그 자리에 「이 글은 coworker 팀 수집 서버로 갑니다」라고 적혀 있다)와 AI의 `report_problem` 도구는 쓴 글, 종류(불편·버그·제안), 어느 화면에서 썼는지를 보낸다. 글 내용이 나가는 것은 이것뿐이다. 비밀값으로 보이는 것이나 이 컴퓨터에 관한 것(컴퓨터 이름, 계정 이름, 전체 경로, 네트워크 주소)이 있거나 2,000자를 넘으면 보내지 않고 이유를 알려 준다.
+
+보내지 않는 것: 글 내용, 질문, 답, 맥락, 합의문, 질문 창에서 고르거나 쓴 것, 파일 이름과 내용, 경로, 네트워크 주소, 컴퓨터 이름과 계정 이름, 세션 이름, 연결된 세션의 이름, 연결 코드, 접근키, 토큰. **게스트에 관한 것은 아무것도 기록하지 않는다**: 게스트 세션과 게스트와의 대화에는 사건을 만들지 않는다. 게스트 가까이에서 세는 것은 하나, 내가 보내려던 것이 「이 컴퓨터에 관한 것」 검사에 막힌 횟수(숫자만)다.
+
+사건은 먼저 `~/.coworker/metrics/queue-*.jsonl`에 쓰고(본인만 읽는다), HTTPS로 조금씩 묶어 보내고, 서버가 받으면 지운다. 서버에 닿지 않아도 coworker는 그대로 돌고 나중에 다시 보낸다. 줄 파일은 시간으로 지우지 않는다. 2 MiB를 넘으면 새 사건을 버리고 버린 수만 보낸다. 수집 때문에 coworker가 멈추거나 느려지지 않고, 수집이 실패한 것은 어디에도 알리지 않는다.
+
+서버는 사건을 coworker 팀만 읽는 DB에 두고, 팀만 열 수 있는 화면에 숫자로 보여 준다.
 
 ## 이 PC에 남는 것
 

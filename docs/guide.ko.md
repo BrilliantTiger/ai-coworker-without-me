@@ -632,6 +632,19 @@ RELAY_KEY=<키> PORT=8787 bun src/relay.ts
 
 설정한 뒤 세션을 새로 켠다. 브릿지를 열면 AI가 중계 서버 상태(`relay.status`)를 함께 보여 준다. `ok`면 된 것이다.
 
+## 사용 · 불편 · 오류 수집 (coworker 팀용, 기본 꺼짐)
+
+0.27.0부터 있다. 수집 주소와 토큰을 둘 다 넣은 PC의 세션만 보낸다. 넣지 않은 PC에서는 파일도 만들지 않고 아무것도 보내지 않으며, 도구 목록과 화면이 전과 같다. 무엇을 보내고 무엇을 보내지 않는지는 [PRIVACY.md](../PRIVACY.md#사용--불편--오류-수집-기본-꺼짐)에 모두 적었다. 글 내용은 보내지 않고, 직접 쓴 신고 글만 예외다.
+
+| 할 일 | 방법 |
+|---|---|
+| 켠다 | `bun <coworker.js 경로> metrics on <수집 주소>` 를 돌리고 토큰을 붙여 넣는다(화면에 찍지 않는다). `~/.coworker/relay.env`에 `COWORKER_METRICS_URL`, `COWORKER_METRICS_TOKEN` 두 줄이 생긴다. 팀원은 대시보드의 「켜는 방법」 쪽에 있는 자기 한 줄을 붙여 넣으면 된다 |
+| 끈다 | `bun <coworker.js 경로> metrics off`, 또는 `relay.env`에서 그 두 줄을 지운다 |
+| 본다 | `bun <coworker.js 경로> metrics status`. 켠 세션의 대화 보기 화면에는 오른쪽 아래에 「불편 · 버그 알리기」 단추가 있다 |
+| 신고한다 | 그 단추로 불편·버그·제안을 쓴다. AI에게 「이거 불편하다고 알려 줘」라고 하면 `report_problem` 도구로 보낸다. 비밀값이나 이 컴퓨터에 관한 것(이름, 계정, 전체 경로, 주소)이 있으면 보내지 않고 이유를 알려 준다 |
+
+켜고 끄는 것은 그 뒤에 켠 세션부터 따른다. 수집 서버에 닿지 않아도 coworker는 그대로 돌고, 쌓인 것(`~/.coworker/metrics/`)은 닿을 때 보낸다. 수집 서버와 대시보드를 띄우는 법은 [metrics/README.md](../metrics/README.md)에 있다.
+
 ## 지켜야 할 것
 
 무엇이 PC 밖으로 나가고 무엇이 남는지는 [PRIVACY.md](../PRIVACY.md)에 모아 두었다.
