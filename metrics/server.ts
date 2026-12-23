@@ -32,7 +32,7 @@ const AHEAD_MS = 5 * 60_000
 export type CollectorOptions = { origin?: string; log?: (line: string) => void; now?: () => number; anon?: Partial<typeof ANON> }
 
 export function createCollector(store: Store, opts: CollectorOptions = {}) {
-  const origin = opts.origin ?? 'https://nas.brillianttiger.io'
+  const origin = opts.origin ?? 'https://coworker-dash.brillianttiger.io'
   const log = opts.log ?? (() => {})
   const now = opts.now ?? Date.now
   const cache = new Map<string, { token: Token | undefined; at: number }>()

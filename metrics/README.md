@@ -17,7 +17,7 @@ coworker 팀이 사용 · 불편 · 오류를 모아 보는 데 쓴다. 수집�
 1. DB: 스키마 주인 역할로 `migrations/001_init.sql`, `002_anonymous.sql`을 차례로 돌린다(`grants.sql`은 그 뒤에 돌린다). 쓰기용 · 읽기용 역할을 만들고(비밀번호는 저장소에 두지 않는다) `psql -v writer=<쓰기 역할> -v reader=<읽기 역할> -f migrations/grants.sql`을 돌린다.
 2. 서버: 전용 계정으로 `bun metrics/server.ts`. 환경변수는 600 권한의 파일로 준다.
    - `METRICS_DB_WRITE_URL`, `METRICS_DB_READ_URL`: 두 역할의 접속 주소
-   - `PORT`(기본 8788, 127.0.0.1에만 연다), `METRICS_ORIGIN`(대시보드 출처, 기본 `https://nas.brillianttiger.io`)
+   - `PORT`(기본 8788, 127.0.0.1에만 연다), `METRICS_ORIGIN`(대시보드 출처, 기본 `https://coworker-dash.brillianttiger.io`)
    - `METRICS_DB_CA`: DB 서버 인증서를 확인할 인증서 묶음(PEM) 경로. 없으면 암호화만 하고 확인은 하지 않는다
 3. 앞에 TLS를 끝내는 프록시(`deploy/Caddyfile.block`)를 둔다. 프록시는 접속 기록을 남기지 않게 두고(IP 를 어디에도 적지 않는다), 보낸 곳의 주소를 `X-Forwarded-For`로 넘긴다. 서버는 그 주소를 익명 쓰기의 속도 제한에만 메모리에서 쓴다.
 4. 토큰: `METRICS_DB_ADMIN_URL=… bun metrics/token.ts issue <이름> [write|read] --out <파일>`. 토큰은 그 파일에 한 번만 나오고 화면에 찍히지 않는다. DB에는 해시만 들어간다. 거두기는 `revoke <이름>`, 보기는 `list`.

@@ -11,7 +11,7 @@ const WRITE = 'write-token-0123456789abcdef'
 const WRITE2 = 'write-token-fedcba9876543210'
 const READ = 'read-token-0123456789abcdef'
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
-const ORIGIN = 'https://nas.brillianttiger.io'
+const ORIGIN = 'https://coworker-dash.brillianttiger.io'
 const HOUR = 60 * 60_000
 const NOW = Date.parse('2026-12-23T03:00:00.000Z')
 const ago = (ms: number) => new Date(NOW - ms).toISOString()
