@@ -8,7 +8,7 @@ import { hostForUrl } from './net'
 import { limitAfterCut, listenLimit } from './limits'
 import { PAGE, QUIET_AFTER_MS } from './page'
 import { PAGE_WITH_REPORT } from './page-report'
-import { appOf, metricsOn, submitReport, track, trackError } from './metrics'
+import { appOf, dropReport, heldReport, metricsOn, submitReport, track, trackError } from './metrics'
 import { viewAddress, type ViewAddressDeps, type ViewAddressSetting } from './viewaddr'
 
 // 사람이 브라우저로 대화를 지켜보는 화면. 이 PC 안(127.0.0.1)에서만 열리고, 주소에 든 토큰을 알아야 볼 수 있다.
@@ -554,9 +554,12 @@ export class Viewer {
   private async report(req: Request, headers: Record<string, string>): Promise<Response> {
     const refused = this.refuse(req, headers)
     if (refused) return refused
-    const body = (await req.json().catch(() => null)) as { kind?: unknown; text?: unknown; screen?: unknown } | null
+    const body = (await req.json().catch(() => null)) as { kind?: unknown; text?: unknown; screen?: unknown; ai?: unknown } | null
+    // ai: AI가 써서 맡겨 둔 글을 사람이 이 화면에서 보고 보낸 것.
+    const ai = body?.ai === true && heldReport(this.bridge.metricsId) !== undefined
     const screen = typeof body?.screen === 'string' && /^[a-z]{1,20}$/.test(body.screen) ? body.screen : 'viewer'
-    const done = submitReport({ kind: body?.kind, text: body?.text, via: 'viewer', screen, sid: this.bridge.metricsId, app: this.bridge.describe().about?.app, projectDir: this.bridge.projectDir })
+    const done = submitReport({ kind: body?.kind, text: body?.text, via: ai ? 'ai' : 'viewer', screen, sid: this.bridge.metricsId, app: this.bridge.describe().about?.app, projectDir: this.bridge.projectDir })
+    if (done.ok) dropReport(this.bridge.metricsId)
     return done.ok ? Response.json({ ok: true }, { headers }) : Response.json({ error: done.reason }, { status: 400, headers })
   }
 
@@ -583,6 +586,7 @@ export class Viewer {
       this.openedAt = Date.now()
       track('viewer', { what: 'opened', sid: this.bridge.metricsId })
     }
+    if (collects && what === 'GET draft') return Response.json(heldReport(this.bridge.metricsId) ?? {}, { headers })
     if (collects && what === 'POST report') return this.report(req, headers)
     if (collects && what === 'POST oops') return this.oops(req, headers)
     if (what === 'GET ')

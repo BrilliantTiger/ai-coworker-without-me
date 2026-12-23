@@ -91,3 +91,5 @@ tr:last-child td { border-bottom: 0; }
   .fignum { font-size: 30px; }
   h1 { font-size: 22px; }
 }
+.hbar { width: min(260px, 40vw); height: 10px; background: var(--soft); border-radius: 5px; overflow: hidden; }
+.hbarfill { height: 100%; background: var(--navy); border-radius: 5px; }

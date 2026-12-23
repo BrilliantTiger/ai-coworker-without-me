@@ -7,6 +7,7 @@
   var live = document.getElementById('live')
   var tip = document.getElementById('tip')
   var daysSel = document.getElementById('days')
+  var whoSel = document.getElementById('who')
   var testBox = document.getElementById('test')
   var SVG = 'http://www.w3.org/2000/svg'
   var last = -1
@@ -25,7 +26,7 @@
     'task.dismissed': '질문 창을 답 없이 닫음', 'task.reminded': '답이 없어 다시 알림', 'task.declined': '「답 안 함」으로 넘김',
     'link.down': '연결 끊김', 'link.still_down': '끊긴 채 오래감', 'link.connect_failed': '연결 실패', 'link.rejoin_failed': '다시 연결 실패', 'link.cannot_rejoin': '다시 연결할 수 없음',
     'link.relay_error': '중계 서버 오류', 'link.pc_paused': 'PC가 잠들었다 깸', 'link.pc_moved': 'PC가 다른 망으로 옮겨짐', 'link.clock_differs': 'PC 시계가 다름', 'link.undelivered': '전달되지 않음',
-    'link.refused_in': '들어온 연결을 거절', 'link.refused_out': '연결이 거절됨', 'link.peer_human_slow': '상대 사람의 답이 늦음', 'link.peer_ai_silent': '상대 AI가 읽지 않음',
+    'link.refused_in': '들어온 연결을 거절', 'link.refused_out': '연결이 거절됨', 'link.peer_ai_silent': '상대 AI가 읽지 않음',
     'blocked.secret': '비밀값이 있어 막힌 전송', 'blocked.guest_info': '이 컴퓨터에 관한 것이 있어 막힌 전송(게스트)', 'blocked.view_link': '대화 보기 링크가 있어 막힌 전송',
     'tool.error': '도구 호출 오류', 'tool.retry': '오류 뒤 같은 도구 다시 호출', 'listen.no_channel': '채널 없이 시작', 'listen.hint': '듣기 안내가 나감', 'listen.cut': '듣기가 끊김',
     'update.rejected': '새 판을 거절', 'update.install_failed': '새 판 설치 실패', 'keeper.took_over': '세션이 닫혀 지킴이가 넘겨받음', 'restore.failed': '브릿지 되살리기 실패',
@@ -161,14 +162,14 @@
     if (!d.events) {
       app.appendChild(h('div', 'blank', null,
         h('h2', '', testBox.checked ? '시험으로 넣은 사건이 없습니다' : '아직 받은 사건이 없습니다'),
-        h('p', '', '수집을 켠 세션이 생기면 여기에 숫자가 나타납니다. 수집은 기본으로 꺼져 있고, 주소와 토큰을 넣은 PC의 세션만 보냅니다.'),
-        h('p', '', null, link('setup.html', '켜는 방법 보기'))))
+        h('p', '', whoSel.value === 'named' ? '이름 붙은 사람(토큰을 넣은 팀원)이 이 기간에 보낸 사건이 없습니다. 「전체」로 바꾸면 익명 설치의 숫자가 보입니다.' : '수집은 늘 켜져 있습니다. 0.27.0 이상인 coworker 세션이 켜지면 여기에 숫자가 나타납니다.'),
+        h('p', '', null, link('setup.html', '이름으로 보이게 하기 · 수집하는 것'))))
       return
     }
     // ── PRD 성공 기준 다섯 ──
     var hero = h('section', 'hero')
     hero.appendChild(h('h2', '', 'PRD 성공 기준'))
-    hero.appendChild(h('p', 'heronote', '채연님 PRD 07절의 다섯 가지. 목표는 초안이고, 숫자 아래에 어떻게 셌는지 적었습니다. 기간 ' + d.days.length + '일, 보낸 사람 ' + d.people.length + '명.'))
+    hero.appendChild(h('p', 'heronote', '채연님 PRD 07절의 다섯 가지. 목표는 초안이고, 숫자 아래에 어떻게 셌는지 적었습니다. 기간 ' + d.days.length + '일, 설치 ' + d.installs.n + '개(익명 ' + d.installs.anonymous + '개), 이름 붙은 사람 ' + d.named.length + '명.'))
     var figs = h('div', 'figs')
     ;[
       ['① 놓친 할 일', pct(p.stale.value), '목표 10% 이하', state(p.stale.value, 0.1, true), p.stale.den ? p.stale.den + '개 가운데 ' + p.stale.num + '개' : ''],
@@ -182,7 +183,8 @@
     hero.appendChild(figs)
     app.appendChild(hero)
 
-    var per = function (fn) { return d.people.map(function (who) { return [who].concat(fn(who)) }) }
+    // 사람마다의 표에는 이름 붙은 사람만 넣는다. 익명 설치는 위의 숫자와 그래프에 들어 있다.
+    var per = function (fn) { return d.named.map(function (who) { return [who].concat(fn(who)) }) }
     var grid = h('div', 'two')
     var a = section('① 하루 넘게 답하지 않은 결정', DEFS.stale)
     a.appendChild(chart(d.days.map(function (day) { var x = p.stale.daily[day]; return { day: day, value: x.den ? x.num / x.den : null, label: [x.den ? pct(x.num / x.den) + ' (' + x.num + '/' + x.den + ')' : '해당하는 결정 요청 없음'] } }), { max: 1, target: 0.1, targetLabel: '목표 10%', fmt: pct, zero: true, title: '날마다 하루 넘게 답하지 않은 결정의 비율' }))
@@ -265,10 +267,28 @@
     var rc = section('할 일의 기록 (PRD 05절)', '결정 요청마다 담당 · 책임자 · 공개 범위 · 출처가 함께 기록됐는지. 담당은 사람, 책임자는 이 세션의 사람인지 상대인지, 공개 범위는 둘 · 그룹 · 방 가운데 하나, 출처는 그 대화의 알아볼 수 없는 id 입니다.')
     rc.appendChild(table(['기록', '채워진 것 / 결정 요청'], [['담당', d.records.assignee], ['책임자', d.records.owner], ['공개 범위', d.records.visibility], ['출처', d.records.source]].map(function (r) { return [r[0], r[1] + ' / ' + d.records.tasks] })))
     app.appendChild(rc)
-    var who = section('보낸 사람', '토큰은 사람마다 하나입니다. 마지막으로 보낸 사건의 coworker 판.')
-    who.appendChild(table(['사람', 'coworker 판'], d.people.map(function (w) { return [w, d.versions[w] || '—'] })))
+    // ── 설치와 판 ──
+    var ins = section('설치와 판', '설치는 컴퓨터마다 만든 무작위 id 로 셉니다(이름 · 계정 · 컴퓨터 이름과 이어지지 않습니다). 판은 그 설치가 마지막으로 보낸 사건의 coworker 판입니다.')
+    var vs = Object.keys(d.installs.byVersion).sort(function (x, y) { return d.installs.byVersion[y] - d.installs.byVersion[x] || (x < y ? 1 : -1) })
+    var most = vs.reduce(function (m, v) { return Math.max(m, d.installs.byVersion[v]) }, 1)
+    ins.appendChild(table(['coworker 판', '설치', ''], vs.map(function (v) { return [v, num(d.installs.byVersion[v]), bar(d.installs.byVersion[v] / most, v + ' ' + d.installs.byVersion[v] + '개')] })))
+    ins.appendChild(h('p', 'note', '설치 ' + num(d.installs.n) + '개 가운데 익명 ' + num(d.installs.anonymous) + '개.'))
+    app.appendChild(ins)
+    var who = section('이름 붙은 사람', '토큰을 넣은 팀원입니다(선택). 토큰은 사람마다 하나이고, 마지막으로 보낸 사건의 coworker 판을 적었습니다.')
+    if (d.named.length) who.appendChild(table(['사람', 'coworker 판'], d.named.map(function (w) { return [w, d.versions[w] || '—'] })))
+    else who.appendChild(h('p', 'none', '○ 이 기간에 이름으로 보낸 사람이 없습니다'))
     who.appendChild(h('p', 'note', '받은 사건 ' + num(d.events) + '개 · 만든 때 ' + when(d.generated)))
     app.appendChild(who)
+  }
+  // 가로 막대 하나. 길이는 가장 큰 값에 대한 비율이고, 값은 옆 칸에 글자로 있다.
+  function bar(ratio, label) {
+    var b = h('div', 'hbar')
+    b.setAttribute('role', 'img')
+    b.setAttribute('aria-label', label)
+    var f = h('div', 'hbarfill')
+    f.style.width = Math.max(2, Math.round(ratio * 100)) + '%'
+    b.appendChild(f)
+    return b
   }
   function link(href, text) {
     var a = h('a', '', text)
@@ -287,7 +307,7 @@
     })
   }
   function load() {
-    return get('/v1/summary?days=' + daysSel.value + (testBox.checked ? '&test=1' : '')).then(function (d) {
+    return get('/v1/summary?days=' + daysSel.value + '&who=' + whoSel.value + (testBox.checked ? '&test=1' : '')).then(function (d) {
       last = d.last
       draw(d)
       live.textContent = '● 실시간 · ' + when(d.generated)
@@ -316,6 +336,7 @@
     })
   }
   daysSel.addEventListener('change', start)
+  whoSel.addEventListener('change', start)
   testBox.addEventListener('change', start)
   window.addEventListener('scroll', hideTip, { passive: true })
   start()

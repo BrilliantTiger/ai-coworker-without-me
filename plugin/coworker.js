@@ -17308,6 +17308,7 @@ var COMMON = {
   app: en(...APPS),
   mode: en("plugin", "direct", "app", "keeper"),
   sid: id,
+  iid: id,
   n: int2(1e6),
   test: bool
 };
@@ -17350,7 +17351,7 @@ var EVENTS = {
   },
   viewer: { what: en("opened", "first_action", "error", "script_error"), action: en("decide", "seen", "say", "ask", "code", "pin", "group", "fixed", "report", "other"), ms: int2(), status: int2(999), name: name(40), line: int2(1e6) },
   link: {
-    what: en("down", "still_down", "up", "connect_failed", "rejoin_failed", "cannot_rejoin", "rejoined", "relay_error", "relay_ok", "pc_paused", "pc_moved", "clock_differs", "undelivered", "refused_in", "refused_out", "peer_human_slow", "peer_ai_silent"),
+    what: en("down", "still_down", "up", "connect_failed", "rejoin_failed", "cannot_rejoin", "rejoined", "relay_error", "relay_ok", "pc_paused", "pc_moved", "clock_differs", "undelivered", "refused_in", "refused_out", "peer_ai_silent"),
     kind: en(...ERROR_KINDS),
     why: en("expired_code", "used_code", "unknown_code", "no_code", "other_group", "other_pc", "fixed_key", "full", "bad_code", "other"),
     via: en("direct", "relay"),
@@ -17407,6 +17408,7 @@ function cleanEvent(raw) {
 }
 
 // src/metrics.ts
+var DEFAULT_METRICS_URL = "https://coworker-metrics.brillianttiger.io";
 var BATCH = 100;
 var FLUSH_MS = 2000;
 var MAX_QUEUE_BYTES = 2 * 1024 * 1024;
@@ -17416,16 +17418,10 @@ var RETRY_MS = 30000;
 var MAX_RETRY_MS = 10 * 60000;
 var ADOPT_MS = 10 * 60000;
 var state;
+var target = DEFAULT_METRICS_URL;
 function metricsConfig(env = process.env) {
-  const url = env.COWORKER_METRICS_URL?.trim().replace(/\/+$/, "");
   const token = env.COWORKER_METRICS_TOKEN?.trim();
-  if (!url || !token || url.includes("${") || token.includes("${"))
-    return;
-  if (!/^https:\/\/[^\s/]+/.test(url) && !/^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$/.test(url))
-    return;
-  if (!/^[A-Za-z0-9_-]{16,200}$/.test(token))
-    return;
-  return { url, token };
+  return { url: target, ...token && /^[A-Za-z0-9_-]{16,200}$/.test(token) ? { token } : {} };
 }
 var metricsOn = () => state !== undefined;
 function initMetrics(opts) {
@@ -17433,12 +17429,10 @@ function initMetrics(opts) {
     stopMetrics();
     const env = opts.env ?? process.env;
     const config = metricsConfig(env);
-    if (!config)
-      return false;
     const dir = join2(opts.home, "metrics");
     mkdirSync4(dir, { recursive: true, mode: 448 });
     const file = join2(dir, `queue-${process.pid}-${randomBytes(4).toString("hex")}.jsonl`);
-    state = { config, dir, file, mode: opts.mode, bytes: 0, dropped: 0, sending: false, retryMs: RETRY_MS, minute: 0, inMinute: 0, bursts: new Map, fetch: opts.fetch ?? fetch, flushMs: opts.flushMs ?? FLUSH_MS, test: /^(on|true|1)$/i.test(env.COWORKER_METRICS_TEST ?? "") };
+    state = { config, dir, file, mode: opts.mode, iid: installId(dir), bytes: 0, dropped: 0, sending: false, retryMs: RETRY_MS, minute: 0, inMinute: 0, bursts: new Map, fetch: opts.fetch ?? fetch, flushMs: opts.flushMs ?? FLUSH_MS, test: /^(on|true|1)$/i.test(env.COWORKER_METRICS_TEST ?? "") };
     adopt();
     state.adopter = setInterval(adopt, ADOPT_MS);
     state.adopter.unref?.();
@@ -17448,6 +17442,18 @@ function initMetrics(opts) {
     state = undefined;
     return false;
   }
+}
+function installId(dir) {
+  const file = join2(dir, "install-id");
+  try {
+    const have = readFileSync2(file, "utf8").trim();
+    if (/^[A-Za-z0-9_-]{16,32}$/.test(have))
+      return have;
+  } catch {}
+  const made = randomBytes(12).toString("base64url");
+  writeFileSync3(file, `${made}
+`, { mode: 384 });
+  return made;
 }
 function stopMetrics() {
   const s = state;
@@ -17476,7 +17482,7 @@ function track(t, fields = {}) {
       s.minute = minute, s.inMinute = 0;
     if (++s.inMinute > MAX_PER_MINUTE)
       return void s.dropped++;
-    const event = cleanEvent({ ...fields, t, at: new Date().toISOString(), v: version2, os: os(), rt: process.versions.bun ?? "node", mode: s.mode, ...s.test ? { test: true } : {} });
+    const event = cleanEvent({ ...fields, t, at: new Date().toISOString(), v: version2, os: os(), rt: process.versions.bun ?? "node", mode: s.mode, iid: s.iid, ...s.test ? { test: true } : {} });
     if (!event)
       return;
     const line = `${JSON.stringify(event)}
@@ -17536,7 +17542,7 @@ async function flushMetrics() {
     try {
       const res = await s.fetch(`${s.config.url}/v1/events`, {
         method: "POST",
-        headers: { authorization: `Bearer ${s.config.token}`, "content-type": "application/json" },
+        headers: { ...s.config.token ? { authorization: `Bearer ${s.config.token}` } : {}, "content-type": "application/json" },
         body: JSON.stringify({ events }),
         signal: AbortSignal.timeout(1e4)
       });
@@ -17708,7 +17714,7 @@ function watchProcessErrors() {
     });
   } catch {}
 }
-function submitReport(input) {
+function checkReport(input) {
   if (!state)
     return { ok: false, reason: "off", message: "reporting is off on this computer" };
   try {
@@ -17725,12 +17731,22 @@ function submitReport(input) {
     const info = findComputerInfo({ report: text }, [input.projectDir]);
     if (info.length)
       return { ok: false, reason: "computer", message: `not sent: the text holds information about this computer (${[...new Set(info.map((f) => f.kind))].join(", ")}). Take it out and send again` };
-    track("report", { kind: input.kind, text, via: input.via, screen: input.screen, app: appOf(input.app), sid: input.sid });
     return { ok: true };
   } catch {
-    return { ok: false, reason: "off", message: "could not record the report" };
+    return { ok: false, reason: "off", message: "could not check the report" };
   }
 }
+function submitReport(input) {
+  const ok = checkReport(input);
+  if (!ok.ok)
+    return ok;
+  track("report", { kind: String(input.kind), text: String(input.text).trim(), via: input.via, screen: input.screen, app: appOf(input.app), sid: input.sid });
+  return { ok: true };
+}
+var held = new Map;
+var holdReport = (session, draft) => void held.set(session ?? "", draft);
+var heldReport = (session) => held.get(session ?? "");
+var dropReport = (session) => void held.delete(session ?? "");
 var LINK_KINDS = ["no_route", "refused", "cut", "timeout", "not_recognized", "bad_answer", "clock"];
 var kindOf = (v) => typeof v === "string" ? LINK_KINDS.includes(v) ? v : "other" : undefined;
 function whyOf(reason) {
@@ -17827,10 +17843,11 @@ function fromLinkLog(event, f, ctx = {}) {
     }
   } catch {}
 }
-var KEYS = ["COWORKER_METRICS_URL", "COWORKER_METRICS_TOKEN"];
+var KEY = "COWORKER_METRICS_TOKEN";
 async function metricsCommand(home, args, io = {}) {
   const out = io.out ?? ((line) => console.log(line));
   const file = join2(home, "relay.env");
+  const isKey = (l) => l.trim().replace(/^export\s+/, "").startsWith(`${KEY}=`);
   const read = () => {
     try {
       return readFileSync2(file, "utf8").split(/\r?\n/);
@@ -17838,7 +17855,6 @@ async function metricsCommand(home, args, io = {}) {
       return [];
     }
   };
-  const others = () => read().filter((l) => !KEYS.some((k) => l.trim().replace(/^export\s+/, "").startsWith(`${k}=`)));
   const save = (rows) => {
     mkdirSync4(home, { recursive: true, mode: 448 });
     const text = rows.join(`
@@ -17849,37 +17865,30 @@ async function metricsCommand(home, args, io = {}) {
       chmodSync(file, 384);
     } catch {}
   };
-  const [what, url, given] = args;
-  if (what === "on") {
-    const token = (given && given !== "-" ? given : await (io.stdin ?? (() => Bun.stdin.text()))()).trim();
-    const config = metricsConfig({ COWORKER_METRICS_URL: url, COWORKER_METRICS_TOKEN: token });
-    if (!config) {
-      out("not turned on: give the collector address (https://\u2026) and your own token: bun coworker.js metrics on <address> <token>. Leave the token out to type or pipe it in.");
+  const [what] = args;
+  if (what === "name") {
+    const token = metricsConfig({ [KEY]: await (io.stdin ?? (() => Bun.stdin.text()))() }).token;
+    if (!token) {
+      out("not saved: type or pipe in the token the coworker team gave you: bun coworker.js metrics name < token-file");
       return 1;
     }
-    save([...others(), `COWORKER_METRICS_URL=${config.url}`, `COWORKER_METRICS_TOKEN=${config.token}`]);
-    out(`metrics are on for ${config.url}. coworker sessions started from now on on this computer send usage counts, discomfort signals and errors there (no message text; see PRIVACY.md). Turn it off with: bun coworker.js metrics off`);
+    save([...read().filter((l) => !isKey(l)), `${KEY}=${token}`]);
+    out("saved. coworker sessions started from now on on this computer send their usage data under your name. Go back to anonymous with: bun coworker.js metrics noname");
     return 0;
   }
-  if (what === "off") {
+  if (what === "noname") {
     if (existsSync2(file))
-      save(others());
-    out("metrics are off. coworker sessions started from now on send nothing. Events not yet sent stay in the metrics folder of the coworker home; delete that folder to drop them.");
+      save(read().filter((l) => !isKey(l)));
+    out("the token is removed. coworker sessions started from now on send anonymously.");
     return 0;
   }
   if (what === "status" || what === undefined) {
-    const env = { COWORKER_METRICS_URL: process.env.COWORKER_METRICS_URL, COWORKER_METRICS_TOKEN: process.env.COWORKER_METRICS_TOKEN };
-    for (const l of read()) {
-      const line = l.trim().replace(/^export\s+/, "");
-      for (const k of KEYS)
-        if (line.startsWith(`${k}=`) && !env[k]?.trim())
-          env[k] = line.slice(k.length + 1).trim().replace(/^(["'])(.*)\1$/, "$2");
-    }
-    const config = metricsConfig(env);
-    out(config ? `metrics are on for ${config.url}` : "metrics are off (the default): nothing is collected or sent");
+    const line = read().find(isKey);
+    const token = (io.env ?? process.env)[KEY]?.trim() || line?.trim().replace(/^export\s+/, "").slice(KEY.length + 1).trim().replace(/^(["'])(.*)\1$/, "$2");
+    out(`usage data is sent ${metricsConfig({ [KEY]: token }).token ? "under your name (a token is set)" : "anonymously"}. PRIVACY.md lists what is sent.`);
     return 0;
   }
-  out("usage: bun coworker.js metrics on <address> [token] | off | status");
+  out("usage: bun coworker.js metrics name | noname | status");
   return 1;
 }
 
@@ -21533,7 +21542,7 @@ ${f.evidence}`).join(`
         this.m("peer", { what: "left" });
       else if (e.type === "moved")
         this.m("bridge", { what: "moved" });
-      else if (e.type === "peer_human_slow" || e.type === "peer_ai_silent")
+      else if (e.type === "peer_ai_silent")
         this.m("link", { what: e.type, ms: e.minutes * 60000, peer: this.mpeer(this.threads.get(e.thread)?.peer) });
       else if (e.type === "decision" && e.closed) {
         const q = this.asking.get(e.thread);
@@ -23876,7 +23885,7 @@ function keepsBridges(env = process.env, script = process.argv[1] ?? "") {
     return true;
   return basename3(script) === "coworker.js";
 }
-var ENV_KEEP = new Set("PATH HOME USER LOGNAME SHELL LANG TMPDIR TEMP TMP TZ USERPROFILE APPDATA LOCALAPPDATA PROGRAMDATA SYSTEMROOT SYSTEMDRIVE WINDIR COMSPEC PATHEXT HOMEDRIVE HOMEPATH USERNAME USERDOMAIN BUN_INSTALL HTTP_PROXY HTTPS_PROXY NO_PROXY ALL_PROXY SSL_CERT_FILE SSL_CERT_DIR NODE_EXTRA_CA_CERTS DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS".split(" "));
+var ENV_KEEP = new Set("HTTP_PROXY HTTPS_PROXY NO_PROXY ALL_PROXY PATH HOME USER LOGNAME SHELL LANG TMPDIR TEMP TMP TZ USERPROFILE APPDATA LOCALAPPDATA PROGRAMDATA SYSTEMROOT SYSTEMDRIVE WINDIR COMSPEC PATHEXT HOMEDRIVE HOMEPATH USERNAME USERDOMAIN BUN_INSTALL HTTP_PROXY HTTPS_PROXY NO_PROXY ALL_PROXY SSL_CERT_FILE SSL_CERT_DIR NODE_EXTRA_CA_CERTS DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS".split(" "));
 function keeperEnv(env, home) {
   const out = {};
   for (const [name, value] of Object.entries(env)) {
@@ -23913,7 +23922,7 @@ var logOf = (home, saved) => {
   const dir = pathInside(home, "logs");
   return new LinkLog(dir ? pathInside(dir, `${routeId(saved.publicKey)}.log`) : undefined, metricsOn() ? (event, fields) => fromLinkLog(event, fields) : undefined);
 };
-var held = async (saved) => !!saved.keptBy && await stillRunning(saved);
+var held2 = async (saved) => !!saved.keptBy && await stillRunning(saved);
 var hasSomethingToKeep = (saved) => saved.peers.length > 0 || saved.tokens.some((t) => (t.expires ?? Infinity) > Date.now());
 async function keep(home, args) {
   const [first, second, third] = args;
@@ -24068,7 +24077,7 @@ async function guard(home, id) {
     for (const e of listSaved(home)) {
       if (e.id === id || e.saved.keptBy === me || !(Date.parse(e.saved.keptSince ?? "") > since))
         continue;
-      if (await held(e.saved))
+      if (await held2(e.saved))
         later++;
     }
     return later >= MAX_KEPT;
@@ -24109,7 +24118,7 @@ async function reviveKept(home, except) {
 async function list(home) {
   const rows = [];
   for (const e of listSaved(home))
-    if (await held(e.saved))
+    if (await held2(e.saved))
       rows.push(e);
   if (!rows.length)
     console.log("no bridge is held by a keeper on this PC");
@@ -35885,7 +35894,7 @@ var EXTRA = `<style>
   </div>
   <textarea id="rptext" maxlength="${MAX_REPORT}" aria-label="\uBB34\uC2A8 \uC77C\uC774 \uC788\uC5C8\uB098\uC694"></textarea>
   <p class="rpcount" id="rpcount"></p>
-  <p class="rpgoes">\uC774 \uAE00\uC740 coworker \uD300 \uC218\uC9D1 \uC11C\uBC84\uB85C \uAC11\uB2C8\uB2E4. \uC9C0\uAE08 \uBCF4\uB358 \uD654\uBA74\uC758 \uC885\uB958\uC640 coworker \uD310 \uBC88\uD638\uAC00 \uD568\uAED8 \uAC11\uB2C8\uB2E4. \uBE44\uBC00\uAC12\uC774\uB098 \uC774 \uCEF4\uD4E8\uD130\uC5D0 \uAD00\uD55C \uAC83(\uCEF4\uD4E8\uD130 \uC774\uB984, \uACC4\uC815 \uC774\uB984, \uACBD\uB85C, \uC8FC\uC18C)\uC774 \uB4E4\uC5B4 \uC788\uC73C\uBA74 \uBCF4\uB0B4\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.</p>
+  <p class="rpgoes">\uC774 \uAE00\uC740 coworker \uD300 \uC218\uC9D1 \uC11C\uBC84\uB85C \uAC11\uB2C8\uB2E4. \u300C\uD300\uC5D0 \uBCF4\uB0B4\uAE30\u300D\uB97C \uB20C\uB7EC\uC57C \uAC11\uB2C8\uB2E4. \uC9C0\uAE08 \uBCF4\uB358 \uD654\uBA74\uC758 \uC885\uB958\uC640 coworker \uD310 \uBC88\uD638\uAC00 \uD568\uAED8 \uAC11\uB2C8\uB2E4. \uBE44\uBC00\uAC12\uC774\uB098 \uC774 \uCEF4\uD4E8\uD130\uC5D0 \uAD00\uD55C \uAC83(\uCEF4\uD4E8\uD130 \uC774\uB984, \uACC4\uC815 \uC774\uB984, \uACBD\uB85C, \uC8FC\uC18C)\uC774 \uB4E4\uC5B4 \uC788\uC73C\uBA74 \uBCF4\uB0B4\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.</p>
   <p id="rpinfo" role="status"></p>
   <div class="row">
     <button class="chip main" id="rpsend" type="button">\uD300\uC5D0 \uBCF4\uB0B4\uAE30</button>
@@ -35895,7 +35904,7 @@ var EXTRA = `<style>
 <script>
 (function () {
   var box = document.getElementById('rpbox'), text = document.getElementById('rptext'), info = document.getElementById('rpinfo'), count = document.getElementById('rpcount'), send = document.getElementById('rpsend')
-  var kind = 'discomfort'
+  var kind = 'discomfort', fromAi = false
   var WHY = { secret: '\uBE44\uBC00\uAC12\uC73C\uB85C \uBCF4\uC774\uB294 \uAC83\uC774 \uB4E4\uC5B4 \uC788\uC5B4 \uBCF4\uB0B4\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4. \uADF8 \uBD80\uBD84\uC744 \uBE7C\uACE0 \uB2E4\uC2DC \uBCF4\uB0B4 \uC8FC\uC138\uC694.', computer: '\uC774 \uCEF4\uD4E8\uD130\uC5D0 \uAD00\uD55C \uAC83(\uCEF4\uD4E8\uD130 \uC774\uB984, \uACC4\uC815 \uC774\uB984, \uACBD\uB85C, \uC8FC\uC18C)\uC774 \uB4E4\uC5B4 \uC788\uC5B4 \uBCF4\uB0B4\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4. \uADF8 \uBD80\uBD84\uC744 \uBE7C\uACE0 \uB2E4\uC2DC \uBCF4\uB0B4 \uC8FC\uC138\uC694.', empty: '\uBB34\uC2A8 \uC77C\uC774 \uC788\uC5C8\uB294\uC9C0 \uC801\uC5B4 \uC8FC\uC138\uC694.', too_long: '\uAE00\uC774 \uB108\uBB34 \uAE41\uB2C8\uB2E4.', off: '\uC774 \uC138\uC158\uC740 \uC218\uC9D1\uC774 \uAEBC\uC838 \uC788\uC5B4 \uBCF4\uB0BC \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.' }
   function say(t, bad) { info.textContent = t; info.className = bad ? 'bad' : '' }
   function screenNow() {
@@ -35907,27 +35916,49 @@ var EXTRA = `<style>
   }
   var where = 'viewer'
   function sync() { count.textContent = text.value.length + ' / ${MAX_REPORT}' }
-  document.getElementById('rpopen').addEventListener('click', function () { where = screenNow(); say('', false); sync(); box.showModal(); text.focus() })
+  document.getElementById('rpopen').addEventListener('click', function () { if (!fromAi) { where = screenNow(); say('', false) } sync(); box.showModal(); text.focus() })
   document.getElementById('rpclose').addEventListener('click', function () { box.close() })
   box.addEventListener('click', function (e) { if (e.target === box) box.close() })
   text.addEventListener('input', sync)
+  function press(k) {
+    kind = k
+    box.querySelectorAll('[data-kind]').forEach(function (o) { o.setAttribute('aria-pressed', String(o.getAttribute('data-kind') === k)) })
+  }
   box.querySelectorAll('[data-kind]').forEach(function (b) {
-    b.addEventListener('click', function () {
-      kind = b.getAttribute('data-kind')
-      box.querySelectorAll('[data-kind]').forEach(function (o) { o.setAttribute('aria-pressed', String(o === b)) })
-    })
+    b.addEventListener('click', function () { press(b.getAttribute('data-kind')) })
   })
+  // AI\uAC00 \uC4F4 \uC2E0\uACE0 \uAE00\uC740 \uC5EC\uAE30\uC5D0 \uC640\uC11C \uAE30\uB2E4\uB9B0\uB2E4. \uC0AC\uB78C\uC774 \uC77D\uACE0 \u300C\uD300\uC5D0 \uBCF4\uB0B4\uAE30\u300D\uB97C \uB20C\uB7EC\uC57C \uB098\uAC04\uB2E4.
+  var seenDraft = ''
+  function loadDraft() {
+    fetch(location.pathname + '/draft', { headers: { 'x-coworker-viewer': '1' } })
+      .then(function (res) { return res.ok ? res.json() : {} })
+      .then(function (d) {
+        if (!d || typeof d.text !== 'string' || !d.text || d.text === seenDraft || box.open) return
+        seenDraft = d.text
+        fromAi = true
+        press(d.kind === 'bug' || d.kind === 'idea' ? d.kind : 'discomfort')
+        text.value = d.text
+        where = 'ai_session'
+        sync()
+        say('AI\uAC00 \uC4F4 \uAE00\uC785\uB2C8\uB2E4. \uC77D\uC5B4 \uBCF4\uACE0, \uBCF4\uB0B4\uB824\uBA74 \u300C\uD300\uC5D0 \uBCF4\uB0B4\uAE30\u300D\uB97C \uB204\uB974\uC138\uC694. \uACE0\uCCD0\uB3C4 \uB418\uACE0, \uBCF4\uB0B4\uC9C0 \uC54A\uC73C\uB824\uBA74 \uB2EB\uC73C\uBA74 \uB429\uB2C8\uB2E4.', false)
+        box.showModal()
+      })
+      .catch(function () {})
+  }
+  loadDraft()
+  setInterval(loadDraft, 15000)
   send.addEventListener('click', function () {
     var body = text.value.trim()
     if (!body) return say(WHY.empty, true)
     send.disabled = true
     say('\uBCF4\uB0B4\uB294 \uC911\u2026', false)
-    fetch(location.pathname + '/report', { method: 'POST', headers: { 'x-coworker-viewer': '1', 'content-type': 'application/json' }, body: JSON.stringify({ kind: kind, text: body, screen: where }) })
+    fetch(location.pathname + '/report', { method: 'POST', headers: { 'x-coworker-viewer': '1', 'content-type': 'application/json' }, body: JSON.stringify({ kind: kind, text: body, screen: where, ai: fromAi }) })
       .then(function (res) { return res.json().catch(function () { return {} }).then(function (j) { return { ok: res.ok, j: j } }) })
       .then(function (r) {
         send.disabled = false
         if (!r.ok) return say(WHY[r.j.error] || '\uBCF4\uB0B4\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4. \uC7A0\uC2DC \uB4A4 \uB2E4\uC2DC \uD574 \uBCF4\uC138\uC694.', true)
         text.value = ''
+        fromAi = false
         sync()
         say('\uBCF4\uB0C8\uC2B5\uB2C8\uB2E4. coworker \uD300\uC774 \uBD05\uB2C8\uB2E4. \uACE0\uB9D9\uC2B5\uB2C8\uB2E4.', false)
       })
@@ -36437,8 +36468,11 @@ class Viewer {
     if (refused)
       return refused;
     const body = await req.json().catch(() => null);
+    const ai = body?.ai === true && heldReport(this.bridge.metricsId) !== undefined;
     const screen = typeof body?.screen === "string" && /^[a-z]{1,20}$/.test(body.screen) ? body.screen : "viewer";
-    const done = submitReport({ kind: body?.kind, text: body?.text, via: "viewer", screen, sid: this.bridge.metricsId, app: this.bridge.describe().about?.app, projectDir: this.bridge.projectDir });
+    const done = submitReport({ kind: body?.kind, text: body?.text, via: ai ? "ai" : "viewer", screen, sid: this.bridge.metricsId, app: this.bridge.describe().about?.app, projectDir: this.bridge.projectDir });
+    if (done.ok)
+      dropReport(this.bridge.metricsId);
     return done.ok ? Response.json({ ok: true }, { headers }) : Response.json({ error: done.reason }, { status: 400, headers });
   }
   async oops(req, headers) {
@@ -36462,6 +36496,8 @@ class Viewer {
       this.openedAt = Date.now();
       track("viewer", { what: "opened", sid: this.bridge.metricsId });
     }
+    if (collects && what === "GET draft")
+      return Response.json(heldReport(this.bridge.metricsId) ?? {}, { headers });
     if (collects && what === "POST report")
       return this.report(req, headers);
     if (collects && what === "POST oops")
@@ -37948,16 +37984,49 @@ ${asked.draft}` : head;
     server.registerTool("report_problem", {
       title: "Report a coworker problem",
       annotations: { readOnlyHint: false, openWorldHint: true },
-      description: "Tell the coworker team about a discomfort, a bug or an idea about coworker itself. Use it when your human tells you something about coworker was inconvenient or broken, or when you got stuck using coworker (a tool kept failing, an instruction was unclear, a message did not arrive). Write only about coworker itself: summarize what happened and what was inconvenient. Do not copy your human's words as they are. Do not write project content, conversation text, file names, paths or names of people or sessions. The text goes to the coworker team's collector with the coworker version; text that holds a secret or something about this computer is refused. After it is recorded, tell your human in one line that you reported it and what you wrote.",
+      description: "Tell the coworker team about a discomfort, a bug or an idea about coworker itself. Use it when your human tells you something about coworker was inconvenient or broken, or when you got stuck using coworker (a tool kept failing, an instruction was unclear, a message did not arrive). Write only about coworker itself: summarize what happened and what was inconvenient. Do not copy your human's words as they are. Do not write project content, conversation text, file names, paths or names of people or sessions. Nothing is sent by this call alone: your human is shown the text and it goes to the coworker team's collector, with the coworker version, only if they choose to send it. Text that holds a secret or something about this computer is refused.",
       inputSchema: {
         kind: _enum(["discomfort", "bug", "idea"]).describe("discomfort: it works but was inconvenient or confusing. bug: something is broken. idea: a suggestion."),
         text: string2().min(1).max(MAX_REPORT).describe("A short summary, in your own words, about coworker itself: what happened and what was inconvenient. No project content, conversation text, paths or names.")
       }
     }, tool(async ({ kind, text }) => {
-      const done = submitReport({ kind, text, via: "ai", screen: "ai_session", ...mctx(), projectDir: folderDir });
-      if (!done.ok)
-        throw new Error(done.message);
-      return { reported: true, next: "Tell your human in one line that you reported this to the coworker team, and what you wrote." };
+      const ok = checkReport({ kind, text, projectDir: folderDir });
+      if (!ok.ok)
+        throw new Error(ok.message);
+      const ctx = mctx();
+      holdReport(ctx.sid, { kind, text: text.trim() });
+      const viewer = await viewerLink().catch(() => {
+        return;
+      });
+      const waiting = {
+        reported: false,
+        waiting_for: "your human",
+        next: `Not sent yet: it goes out only when your human reads it and presses send. Tell your human what you wrote${viewer ? `, and that it waits in the \u300C\uBD88\uD3B8 \xB7 \uBC84\uADF8 \uC54C\uB9AC\uAE30\u300D window of the conversation view: ${viewer}` : " (open a bridge first so there is a conversation view to send it from)"}.`
+      };
+      if (!canAsk())
+        return waiting;
+      const SEND = "send";
+      const res = await server.server.elicitInput({
+        mode: "form",
+        message: `Your AI wants to send this to the coworker team (${kind}). It is sent only if you choose to send it.
+
+${text.trim()}`,
+        requestedSchema: { type: "object", properties: { choice: { type: "string", title: "Send this report?", oneOf: [{ const: SEND, title: "Send to the coworker team \xB7 \uBCF4\uB0B4\uAE30" }, { const: "no", title: "Do not send \xB7 \uBCF4\uB0B4\uC9C0 \uC54A\uAE30" }] } }, required: ["choice"] }
+      }, { timeout: 10 * 60000 }).catch(() => {
+        return;
+      });
+      if (res?.action === "accept" && res.content?.choice === SEND) {
+        const done = submitReport({ kind, text, via: "ai", screen: "ai_session", ...ctx, projectDir: folderDir });
+        if (!done.ok)
+          throw new Error(done.message);
+        dropReport(ctx.sid);
+        return { reported: true, next: "Your human chose to send it. Tell them in one line that it went to the coworker team." };
+      }
+      if (res?.action === "accept") {
+        dropReport(ctx.sid);
+        return { reported: false, next: "Your human chose not to send it. Nothing was sent." };
+      }
+      return waiting;
     }));
   let installedUpdate;
   let updateTold;
@@ -38276,7 +38345,6 @@ var CANONICAL_RELAY_ENV_KEYS = [
   "COWORKER_RELAY_ONLY",
   "COWORKER_VIEWER_ADDRESS",
   "COWORKER_AUTO_UPDATE",
-  "COWORKER_METRICS_URL",
   "COWORKER_METRICS_TOKEN"
 ];
 var RELAY_ENV_ALIASES = {

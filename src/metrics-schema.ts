@@ -35,6 +35,8 @@ export const COMMON: Record<string, Spec> = {
   // 어떻게 띄운 coworker 인지: 플러그인, 저장소에서 직접, 앱(serve), 지킴이.
   mode: en('plugin', 'direct', 'app', 'keeper'),
   sid: id,
+  // 이 컴퓨터의 무작위 설치 id. 이름 · 계정 · 컴퓨터 이름 · 신원 키와 이어지지 않는다.
+  iid: id,
   // 같은 사건을 묶어 보낸 횟수.
   n: int(1_000_000),
   // 시험으로 넣은 것. 끝나면 지운다.
@@ -90,7 +92,7 @@ export const EVENTS: Record<string, Record<string, Spec>> = {
   viewer: { what: en('opened', 'first_action', 'error', 'script_error'), action: en('decide', 'seen', 'say', 'ask', 'code', 'pin', 'group', 'fixed', 'report', 'other'), ms: int(), status: int(999), name: name(40), line: int(1_000_000) },
   // 연결. 주소와 이름은 싣지 않는다. why: 연결을 거절한 까닭의 종류.
   link: {
-    what: en('down', 'still_down', 'up', 'connect_failed', 'rejoin_failed', 'cannot_rejoin', 'rejoined', 'relay_error', 'relay_ok', 'pc_paused', 'pc_moved', 'clock_differs', 'undelivered', 'refused_in', 'refused_out', 'peer_human_slow', 'peer_ai_silent'),
+    what: en('down', 'still_down', 'up', 'connect_failed', 'rejoin_failed', 'cannot_rejoin', 'rejoined', 'relay_error', 'relay_ok', 'pc_paused', 'pc_moved', 'clock_differs', 'undelivered', 'refused_in', 'refused_out', 'peer_ai_silent'),
     kind: en(...ERROR_KINDS),
     why: en('expired_code', 'used_code', 'unknown_code', 'no_code', 'other_group', 'other_pc', 'fixed_key', 'full', 'bad_code', 'other'),
     via: en('direct', 'relay'),

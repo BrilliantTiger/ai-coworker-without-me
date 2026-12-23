@@ -33,8 +33,7 @@ const CANONICAL_RELAY_ENV_KEYS = [
   'COWORKER_RELAY_ONLY',
   'COWORKER_VIEWER_ADDRESS',
   'COWORKER_AUTO_UPDATE',
-  // 사용 · 불편 · 오류 수집(metrics.ts). 둘 다 있어야 켜진다. 없으면 아무것도 모으지 않는다.
-  'COWORKER_METRICS_URL',
+  // 사용 · 불편 · 오류 수집(metrics.ts)에 이름을 붙이는 토큰(선택). 수집을 끄거나 주소를 바꾸는 값은 없다.
   'COWORKER_METRICS_TOKEN',
 ] as const
 

@@ -17,7 +17,7 @@ import { listSaved, readSaved, savedPath, stillRunning, waitUntilStopped } from 
 import { firstCheckMs, newer, selfUpdate, UPDATE_EVERY_MS } from './update'
 import { viewAddress } from './viewaddr'
 import { Viewer } from './viewer'
-import { appOf, metricsOn, submitReport, track, trackError, whyOf } from './metrics'
+import { appOf, metricsOn,  track, trackError, whyOf, checkReport, dropReport, holdReport, submitReport } from './metrics'
 import { MAX_REPORT } from './metrics-schema'
 import { cleanSummary, composeHumanAsk, isBareAck, MAX_DRAFT, MAX_SUMMARY, MAX_SUMMARY_LINES } from './humanask'
 
@@ -254,7 +254,7 @@ export function createSession(opts: SessionOptions) {
   let lastToolError: unknown
   const failedAt = new Map<string, number>()
   if (collects) {
-    type Handler = (...args: unknown[]) => Promise<{ isError?: boolean }>
+    type Handler = (...args: unknown[]) => Promise<{ isError?: boolean; content?: { type: string; text: string }[] }>
     const register = server.registerTool.bind(server) as unknown as (name: string, config: unknown, handler: Handler) => unknown
     ;(server as unknown as { registerTool: unknown }).registerTool = (name: string, config: unknown, handler: Handler) =>
       register(name, config, async (...args: unknown[]) => {
@@ -1794,16 +1794,48 @@ export function createSession(opts: SessionOptions) {
         title: 'Report a coworker problem',
         annotations: { readOnlyHint: false, openWorldHint: true },
         description:
-          'Tell the coworker team about a discomfort, a bug or an idea about coworker itself. Use it when your human tells you something about coworker was inconvenient or broken, or when you got stuck using coworker (a tool kept failing, an instruction was unclear, a message did not arrive). Write only about coworker itself: summarize what happened and what was inconvenient. Do not copy your human\'s words as they are. Do not write project content, conversation text, file names, paths or names of people or sessions. The text goes to the coworker team\'s collector with the coworker version; text that holds a secret or something about this computer is refused. After it is recorded, tell your human in one line that you reported it and what you wrote.',
+          'Tell the coworker team about a discomfort, a bug or an idea about coworker itself. Use it when your human tells you something about coworker was inconvenient or broken, or when you got stuck using coworker (a tool kept failing, an instruction was unclear, a message did not arrive). Write only about coworker itself: summarize what happened and what was inconvenient. Do not copy your human\'s words as they are. Do not write project content, conversation text, file names, paths or names of people or sessions. Nothing is sent by this call alone: your human is shown the text and it goes to the coworker team\'s collector, with the coworker version, only if they choose to send it. Text that holds a secret or something about this computer is refused.',
         inputSchema: {
           kind: z.enum(['discomfort', 'bug', 'idea']).describe('discomfort: it works but was inconvenient or confusing. bug: something is broken. idea: a suggestion.'),
           text: z.string().min(1).max(MAX_REPORT).describe('A short summary, in your own words, about coworker itself: what happened and what was inconvenient. No project content, conversation text, paths or names.'),
         },
       },
       tool(async ({ kind, text }: { kind: string; text: string }) => {
-        const done = submitReport({ kind, text, via: 'ai', screen: 'ai_session', ...mctx(), projectDir: folderDir })
-        if (!done.ok) throw new Error(done.message)
-        return { reported: true, next: 'Tell your human in one line that you reported this to the coworker team, and what you wrote.' }
+        const ok = checkReport({ kind, text, projectDir: folderDir })
+        if (!ok.ok) throw new Error(ok.message)
+        // AI가 쓴 글은 사람이 보고 「보내기」를 눌러야 나간다. 글을 맡겨 두고, 질문 창을 띄울 수 있으면 띄운다.
+        // 창이 없거나 사람이 창을 그냥 닫으면 대화 보기 화면의 「불편 · 버그 알리기」 창에 그 글이 들어 있다.
+        const ctx = mctx()
+        holdReport(ctx.sid, { kind, text: text.trim() })
+        const viewer = await viewerLink().catch(() => undefined)
+        const waiting = {
+          reported: false,
+          waiting_for: 'your human',
+          next: `Not sent yet: it goes out only when your human reads it and presses send. Tell your human what you wrote${viewer ? `, and that it waits in the 「불편 · 버그 알리기」 window of the conversation view: ${viewer}` : ' (open a bridge first so there is a conversation view to send it from)'}.`,
+        }
+        if (!canAsk()) return waiting
+        const SEND = 'send'
+        const res = await server.server
+          .elicitInput(
+            {
+              mode: 'form',
+              message: `Your AI wants to send this to the coworker team (${kind}). It is sent only if you choose to send it.\n\n${text.trim()}`,
+              requestedSchema: { type: 'object', properties: { choice: { type: 'string', title: 'Send this report?', oneOf: [{ const: SEND, title: 'Send to the coworker team · 보내기' }, { const: 'no', title: 'Do not send · 보내지 않기' }] } }, required: ['choice'] },
+            },
+            { timeout: 10 * 60_000 },
+          )
+          .catch(() => undefined)
+        if (res?.action === 'accept' && res.content?.choice === SEND) {
+          const done = submitReport({ kind, text, via: 'ai', screen: 'ai_session', ...ctx, projectDir: folderDir })
+          if (!done.ok) throw new Error(done.message)
+          dropReport(ctx.sid)
+          return { reported: true, next: 'Your human chose to send it. Tell them in one line that it went to the coworker team.' }
+        }
+        if (res?.action === 'accept') {
+          dropReport(ctx.sid)
+          return { reported: false, next: 'Your human chose not to send it. Nothing was sent.' }
+        }
+        return waiting
       }),
     )
 

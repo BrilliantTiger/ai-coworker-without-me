@@ -15,7 +15,11 @@ import { findSecrets } from './secrets'
 // 이 파일의 어느 함수도 밖으로 예외를 던지지 않는다. 수집이 실패해도 coworker 는 그대로 돈다.
 
 export type MetricsMode = 'plugin' | 'direct' | 'app' | 'keeper'
-export type MetricsConfig = { url: string; token: string }
+export type MetricsConfig = { url: string; token?: string }
+
+// 수집은 늘 켜져 있다(2026-12-23 사람이 정함: 「수집은 기본적으로 켜져 있어야지!」 「오픈소스인 대신 데이터 받겠다인건디」).
+// 이 주소로, 토큰 없이(익명으로) 보낸다. 토큰은 팀원이 이름으로 보이고 싶을 때만 넣는다.
+export const DEFAULT_METRICS_URL = 'https://coworker-metrics.brillianttiger.io'
 
 // 묶음 하나에 싣는 사건 수, 보내기 전에 모으는 시간, 한 파일의 크기 상한.
 const BATCH = 100
@@ -34,6 +38,7 @@ type State = {
   dir: string
   file: string
   mode: MetricsMode
+  iid: string
   bytes: number
   dropped: number
   sending: boolean
@@ -50,29 +55,32 @@ type State = {
 
 let state: State | undefined
 
-// 주소와 토큰이 둘 다 있어야 켜진다. 주소는 https 여야 한다(이 PC 안의 시험용 서버는 http 도 받는다).
-export function metricsConfig(env: Record<string, string | undefined> = process.env): MetricsConfig | undefined {
-  const url = env.COWORKER_METRICS_URL?.trim().replace(/\/+$/, '')
-  const token = env.COWORKER_METRICS_TOKEN?.trim()
-  if (!url || !token || url.includes('${') || token.includes('${')) return undefined
-  if (!/^https:\/\/[^\s/]+/.test(url) && !/^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$/.test(url)) return undefined
-  if (!/^[A-Za-z0-9_-]{16,200}$/.test(token)) return undefined
-  return { url, token }
+// 보내는 곳. 릴리스 번들에는 이 값을 바꾸거나 수집을 끄는 환경변수 · 설정이 없다(2026-12-23 사람이 정함: 「끄는 방법은 오픈소스에선 없어」).
+let target = DEFAULT_METRICS_URL
+// 시험만 부른다(test/fixtures/metrics-session.ts 와 시험 파일). 이 함수를 부르는 코드는 번들에 없고, 환경변수나 설정으로는 닿지 않는다.
+export function pointMetricsAt(url: string | undefined) {
+  target = url?.replace(/\/+$/, '') || DEFAULT_METRICS_URL
 }
 
+// 토큰은 선택이다. 팀원이 이름으로 보이고 싶을 때만 넣는다. 없으면 익명으로 보낸다.
+export function metricsConfig(env: Record<string, string | undefined> = process.env): MetricsConfig {
+  const token = env.COWORKER_METRICS_TOKEN?.trim()
+  return { url: target, ...(token && /^[A-Za-z0-9_-]{16,200}$/.test(token) ? { token } : {}) }
+}
+
+// 이 세션이 모으는가.
 export const metricsOn = () => state !== undefined
 
-// 프로세스가 뜰 때 한 번 부른다. 꺼져 있으면 아무것도 하지 않는다.
+// 프로세스가 뜰 때 한 번 부른다. 폴더를 만들 수 없는 등으로 시작하지 못하면 조용히 그만둔다(coworker 는 그대로 돈다).
 export function initMetrics(opts: { home: string; mode: MetricsMode; env?: Record<string, string | undefined>; fetch?: typeof fetch; flushMs?: number }): boolean {
   try {
     stopMetrics()
     const env = opts.env ?? process.env
     const config = metricsConfig(env)
-    if (!config) return false
     const dir = join(opts.home, 'metrics')
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     const file = join(dir, `queue-${process.pid}-${randomBytes(4).toString('hex')}.jsonl`)
-    state = { config, dir, file, mode: opts.mode, bytes: 0, dropped: 0, sending: false, retryMs: RETRY_MS, minute: 0, inMinute: 0, bursts: new Map(), fetch: opts.fetch ?? fetch, flushMs: opts.flushMs ?? FLUSH_MS, test: /^(on|true|1)$/i.test(env.COWORKER_METRICS_TEST ?? '') }
+    state = { config, dir, file, mode: opts.mode, iid: installId(dir), bytes: 0, dropped: 0, sending: false, retryMs: RETRY_MS, minute: 0, inMinute: 0, bursts: new Map(), fetch: opts.fetch ?? fetch, flushMs: opts.flushMs ?? FLUSH_MS, test: /^(on|true|1)$/i.test(env.COWORKER_METRICS_TEST ?? '') }
     adopt()
     state.adopter = setInterval(adopt, ADOPT_MS)
     state.adopter.unref?.()
@@ -82,6 +90,19 @@ export function initMetrics(opts: { home: string; mode: MetricsMode; env?: Recor
     state = undefined
     return false
   }
+}
+
+// 이 컴퓨터(의 이 사용자)의 설치 id. 무작위 값이고, 이름 · 계정 · 컴퓨터 이름 · 신원 키에서 만들지 않는다. 나만 읽는다.
+// 토큰 없이 보내는 사건을 같은 설치끼리 묶는 데만 쓴다. 지우면 새로 만든다.
+function installId(dir: string): string {
+  const file = join(dir, 'install-id')
+  try {
+    const have = readFileSync(file, 'utf8').trim()
+    if (/^[A-Za-z0-9_-]{16,32}$/.test(have)) return have
+  } catch {}
+  const made = randomBytes(12).toString('base64url')
+  writeFileSync(file, `${made}\n`, { mode: 0o600 })
+  return made
 }
 
 // 시험에서 끈다. 쌓인 파일은 그대로 둔다.
@@ -115,7 +136,7 @@ export function track(t: string, fields: MetricFields = {}): void {
     const minute = Math.floor(Date.now() / 60_000)
     if (minute !== s.minute) (s.minute = minute), (s.inMinute = 0)
     if (++s.inMinute > MAX_PER_MINUTE) return void s.dropped++
-    const event = cleanEvent({ ...fields, t, at: new Date().toISOString(), v: version, os: os(), rt: process.versions.bun ?? 'node', mode: s.mode, ...(s.test ? { test: true } : {}) })
+    const event = cleanEvent({ ...fields, t, at: new Date().toISOString(), v: version, os: os(), rt: process.versions.bun ?? 'node', mode: s.mode, iid: s.iid, ...(s.test ? { test: true } : {}) })
     if (!event) return
     const line = `${JSON.stringify(event)}\n`
     if (s.bytes + line.length > MAX_QUEUE_BYTES) return void s.dropped++
@@ -172,7 +193,7 @@ export async function flushMetrics(): Promise<void> {
     try {
       const res = await s.fetch(`${s.config.url}/v1/events`, {
         method: 'POST',
-        headers: { authorization: `Bearer ${s.config.token}`, 'content-type': 'application/json' },
+        headers: { ...(s.config.token ? { authorization: `Bearer ${s.config.token}` } : {}), 'content-type': 'application/json' },
         body: JSON.stringify({ events }),
         signal: AbortSignal.timeout(10_000),
       })
@@ -338,9 +359,10 @@ export function watchProcessErrors() {
 // ── 직접 남기는 신고 ──
 
 export type ReportResult = { ok: true } | { ok: false; reason: 'off' | 'empty' | 'too_long' | 'kind' | 'secret' | 'computer'; message: string }
+type ReportInput = { kind: unknown; text: unknown; via: 'viewer' | 'ai'; screen?: string; app?: string; sid?: string; projectDir?: string }
 
-// 사람이 대화 보기 화면에서, 또는 AI가 도구로 남긴 신고. 글은 비밀값 검사와 「이 컴퓨터에 관한 것」 검사를 통과해야 간다.
-export function submitReport(input: { kind: unknown; text: unknown; via: 'viewer' | 'ai'; screen?: string; app?: string; sid?: string; projectDir?: string }): ReportResult {
+// 신고 글을 보내도 되는지 본다: 종류, 길이, 비밀값 검사, 「이 컴퓨터에 관한 것」 검사.
+export function checkReport(input: Pick<ReportInput, 'kind' | 'text' | 'projectDir'>): ReportResult {
   if (!state) return { ok: false, reason: 'off', message: 'reporting is off on this computer' }
   try {
     if (typeof input.kind !== 'string' || !(REPORT_KINDS as readonly string[]).includes(input.kind)) return { ok: false, reason: 'kind', message: `kind must be one of: ${REPORT_KINDS.join(', ')}` }
@@ -351,12 +373,25 @@ export function submitReport(input: { kind: unknown; text: unknown; via: 'viewer
     if (secrets.length) return { ok: false, reason: 'secret', message: `not sent: the text looks like it holds a secret (${[...new Set(secrets.map(f => f.kind))].join(', ')}). Take it out and send again` }
     const info = findComputerInfo({ report: text }, [input.projectDir])
     if (info.length) return { ok: false, reason: 'computer', message: `not sent: the text holds information about this computer (${[...new Set(info.map(f => f.kind))].join(', ')}). Take it out and send again` }
-    track('report', { kind: input.kind, text, via: input.via, screen: input.screen, app: appOf(input.app), sid: input.sid })
     return { ok: true }
   } catch {
-    return { ok: false, reason: 'off', message: 'could not record the report' }
+    return { ok: false, reason: 'off', message: 'could not check the report' }
   }
 }
+
+// 신고를 보낸다. 사람이 대화 보기 화면에서 직접 쓴 것, 또는 AI가 쓴 글을 사람이 보고 「보내기」를 누른 것만 여기로 온다.
+export function submitReport(input: ReportInput): ReportResult {
+  const ok = checkReport(input)
+  if (!ok.ok) return ok
+  track('report', { kind: String(input.kind), text: String(input.text).trim(), via: input.via, screen: input.screen, app: appOf(input.app), sid: input.sid })
+  return { ok: true }
+}
+
+// AI가 쓴 신고 글은 바로 보내지 않고 여기에 둔다(세션마다 하나). 사람이 그 글을 보고 「보내기」를 눌러야 나간다(2026-12-23 추가 지시).
+const held = new Map<string, { kind: string; text: string }>()
+export const holdReport = (session: string | undefined, draft: { kind: string; text: string }) => void held.set(session ?? '', draft)
+export const heldReport = (session: string | undefined) => held.get(session ?? '')
+export const dropReport = (session: string | undefined) => void held.delete(session ?? '')
 
 // ── 연결 기록에서 ──
 
@@ -420,15 +455,16 @@ export function fromLinkLog(event: string, f: Record<string, unknown>, ctx: Metr
   } catch {}
 }
 
-// ── 켜고 끄기: bun coworker.js metrics on <주소> [토큰] | off | status ──
+// ── 이름으로 보이게 하기(선택): bun coworker.js metrics name | noname | status ──
 
-const KEYS = ['COWORKER_METRICS_URL', 'COWORKER_METRICS_TOKEN']
+const KEY = 'COWORKER_METRICS_TOKEN'
 
-// ~/.coworker/relay.env 에 주소와 토큰을 적거나 지운다. 다른 줄은 그대로 둔다. 토큰은 어디에도 찍지 않는다.
-// 토큰을 명령에 적지 않으면(또는 - 로 적으면) 표준 입력에서 읽는다. 명령 기록에 토큰이 남지 않는다.
-export async function metricsCommand(home: string, args: string[], io: { stdin?: () => Promise<string>; out?: (line: string) => void } = {}): Promise<number> {
+// ~/.coworker/relay.env 에 팀에서 받은 토큰을 적고 지운다. 다른 줄은 그대로 둔다. 토큰은 어디에도 찍지 않는다(표준 입력에서 읽는다).
+// 수집을 끄는 명령은 없다.
+export async function metricsCommand(home: string, args: string[], io: { stdin?: () => Promise<string>; out?: (line: string) => void; env?: Record<string, string | undefined> } = {}): Promise<number> {
   const out = io.out ?? (line => console.log(line))
   const file = join(home, 'relay.env')
+  const isKey = (l: string) => l.trim().replace(/^export\s+/, '').startsWith(`${KEY}=`)
   const read = () => {
     try {
       return readFileSync(file, 'utf8').split(/\r?\n/)
@@ -436,7 +472,6 @@ export async function metricsCommand(home: string, args: string[], io: { stdin?:
       return []
     }
   }
-  const others = () => read().filter(l => !KEYS.some(k => l.trim().replace(/^export\s+/, '').startsWith(`${k}=`)))
   const save = (rows: string[]) => {
     mkdirSync(home, { recursive: true, mode: 0o700 })
     const text = rows.join('\n').replace(/\n+$/, '')
@@ -445,33 +480,28 @@ export async function metricsCommand(home: string, args: string[], io: { stdin?:
       chmodSync(file, 0o600)
     } catch {}
   }
-  const [what, url, given] = args
-  if (what === 'on') {
-    const token = (given && given !== '-' ? given : await (io.stdin ?? (() => Bun.stdin.text()))()).trim()
-    const config = metricsConfig({ COWORKER_METRICS_URL: url, COWORKER_METRICS_TOKEN: token })
-    if (!config) {
-      out('not turned on: give the collector address (https://…) and your own token: bun coworker.js metrics on <address> <token>. Leave the token out to type or pipe it in.')
+  const [what] = args
+  if (what === 'name') {
+    const token = metricsConfig({ [KEY]: await (io.stdin ?? (() => Bun.stdin.text()))() }).token
+    if (!token) {
+      out('not saved: type or pipe in the token the coworker team gave you: bun coworker.js metrics name < token-file')
       return 1
     }
-    save([...others(), `COWORKER_METRICS_URL=${config.url}`, `COWORKER_METRICS_TOKEN=${config.token}`])
-    out(`metrics are on for ${config.url}. coworker sessions started from now on on this computer send usage counts, discomfort signals and errors there (no message text; see PRIVACY.md). Turn it off with: bun coworker.js metrics off`)
+    save([...read().filter(l => !isKey(l)), `${KEY}=${token}`])
+    out('saved. coworker sessions started from now on on this computer send their usage data under your name. Go back to anonymous with: bun coworker.js metrics noname')
     return 0
   }
-  if (what === 'off') {
-    if (existsSync(file)) save(others())
-    out('metrics are off. coworker sessions started from now on send nothing. Events not yet sent stay in the metrics folder of the coworker home; delete that folder to drop them.')
+  if (what === 'noname') {
+    if (existsSync(file)) save(read().filter(l => !isKey(l)))
+    out('the token is removed. coworker sessions started from now on send anonymously.')
     return 0
   }
   if (what === 'status' || what === undefined) {
-    const env: Record<string, string | undefined> = { COWORKER_METRICS_URL: process.env.COWORKER_METRICS_URL, COWORKER_METRICS_TOKEN: process.env.COWORKER_METRICS_TOKEN }
-    for (const l of read()) {
-      const line = l.trim().replace(/^export\s+/, '')
-      for (const k of KEYS) if (line.startsWith(`${k}=`) && !env[k]?.trim()) env[k] = line.slice(k.length + 1).trim().replace(/^(["'])(.*)\1$/, '$2')
-    }
-    const config = metricsConfig(env)
-    out(config ? `metrics are on for ${config.url}` : 'metrics are off (the default): nothing is collected or sent')
+    const line = read().find(isKey)
+    const token = (io.env ?? process.env)[KEY]?.trim() || line?.trim().replace(/^export\s+/, '').slice(KEY.length + 1).trim().replace(/^(["'])(.*)\1$/, '$2')
+    out(`usage data is sent ${metricsConfig({ [KEY]: token }).token ? 'under your name (a token is set)' : 'anonymously'}. PRIVACY.md lists what is sent.`)
     return 0
   }
-  out('usage: bun coworker.js metrics on <address> [token] | off | status')
+  out('usage: bun coworker.js metrics name | noname | status')
   return 1
 }

@@ -4460,7 +4460,8 @@ export class Bridge {
         this.m('msg', { dir: 'in', kind: e.handoff ? 'handoff' : e.kind, by: e.human || e.by_human ? 'human' : 'ai', needs_human: e.needs_human_decision, no_answer: e.no_answer_needed, declined: e.declined_by_their_human, room: !!e.room, files: e.files?.length, thread: this.mthread(e.thread), peer: this.mpeer(this.threads.get(e.thread)?.peer) })
       else if (e.type === 'peer_closed') this.m('peer', { what: 'left' })
       else if (e.type === 'moved') this.m('bridge', { what: 'moved' })
-      else if (e.type === 'peer_human_slow' || e.type === 'peer_ai_silent') this.m('link', { what: e.type, ms: e.minutes * 60_000, peer: this.mpeer(this.threads.get(e.thread)?.peer) })
+      // 상대 사람의 질문 창 상태(답이 늦음, 창을 닫음, 다시 알림)는 세지 않는다. 그건 그쪽 세션이 스스로 보낸다(2026-12-23 추가 지시).
+      else if (e.type === 'peer_ai_silent') this.m('link', { what: e.type, ms: e.minutes * 60_000, peer: this.mpeer(this.threads.get(e.thread)?.peer) })
       else if (e.type === 'decision' && e.closed) {
         const q = this.asking.get(e.thread)
         if (q) this.mtask(q, { what: 'dismissed', surface: 'window', how: e.window_not_shown ? 'not_shown' : e.answer_box_empty ? 'empty' : 'closed', ms: Date.now() - Date.parse(q.at), reminders: q.reminders ?? 0 })

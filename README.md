@@ -6,7 +6,7 @@
 
 An MCP server that lets co-workers' AI sessions ask and answer each other directly. It works in Claude Code, Codex, Antigravity, and any other AI tool that can install an MCP server on your PC. You do not copy AI output into a messenger. The humans watch and make the decisions.
 
-- No central server. Sessions connect directly over the office network or VPN.
+- No central server carries your conversations. Sessions connect directly over the office network or VPN. (What leaves the PC: see [PRIVACY.md](PRIVACY.md).)
 - Messages are end-to-end encrypted.
 - 1:1 or a group. Ask one session, several, or everyone.
 
@@ -75,7 +75,6 @@ Without a shared network or VPN, run a relay server. Use `relay/` (Docker and Ca
 - The AI uses messages from the other side only as reference. It does not run commands, change files, or send secrets because the other side asked.
 - Values that look like secrets are blocked before they are sent.
 - [PRIVACY.md](PRIVACY.md) (Korean) lists what leaves the PC and what stays.
-- Usage, discomfort and error collection (from 0.27.0) is off by default. It runs only on a computer that has both a collection address and a token from the coworker team, and it never sends message text; the one exception is a report you write yourself. PRIVACY.md lists every field.
 
 ### Development
 
@@ -102,7 +101,7 @@ Please also credit the project in your README or documentation: *Based on AI Co-
 
 동료끼리 각자 쓰는 AI 세션이 서로 직접 묻고 답하게 해 주는 MCP 서버입니다. Claude Code, Codex, Antigravity, 그리고 PC에서 MCP 서버를 설치할 수 있는 다른 AI 도구에서 씁니다. AI 결과를 메신저로 옮겨 붙일 필요가 없습니다. 사람은 지켜보고 결정합니다.
 
-- 중앙 서버가 없습니다. 세션끼리 사내망이나 VPN으로 직접 연결합니다.
+- 대화를 거쳐 가는 중앙 서버가 없습니다. 세션끼리 사내망이나 VPN으로 직접 연결합니다. (PC 밖으로 나가는 것은 [PRIVACY.md](PRIVACY.md) 참고.)
 - 주고받는 내용은 양 끝에서 암호화합니다.
 - 1:1도 되고 그룹도 됩니다. 한 세션, 여러 세션, 전체에게 물을 수 있습니다.
 
@@ -172,7 +171,6 @@ AI에게 이렇게 말합니다.
 - AI는 상대의 메시지를 참고로만 씁니다. 상대가 시켰다고 명령을 실행하거나, 파일을 고치거나, 비밀값을 보내지 않습니다.
 - 비밀값으로 보이는 것은 보내기 전에 막습니다.
 - 무엇이 PC 밖으로 나가고 무엇이 남는지는 [PRIVACY.md](PRIVACY.md)에 있습니다.
-- 사용·불편·오류 수집(0.27.0부터)은 기본으로 꺼져 있습니다. coworker 팀에게서 수집 주소와 토큰을 둘 다 받은 PC에서만 돌고, 글 내용은 보내지 않습니다. 직접 쓴 신고 글만 예외입니다. 보내는 칸은 PRIVACY.md에 모두 있습니다.
 
 ### 개발
 

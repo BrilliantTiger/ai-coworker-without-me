@@ -1,7 +1,6 @@
 'use strict'
-// 「켜는 방법」 화면. 사람마다의 한 줄을 만든다. 토큰은 people.js(저장소에 없다, NAS 에만 있다)에서 온다.
+// 「이름으로 보이게 하기」 화면. 사람마다의 한 줄을 만든다. 토큰은 people.js(저장소에 없다, NAS 에만 있다)에서 온다.
 ;(function () {
-  var url = (window.METRICS_CONFIG || {}).url || 'https://metrics.15-164-19-34.sslip.io'
   var people = window.METRICS_PEOPLE || []
   function el(tag, cls, text) {
     var e = document.createElement(tag)
@@ -9,12 +8,15 @@
     if (text !== undefined) e.textContent = text
     return e
   }
-  // relay.env 에 두 줄을 넣는다. 이미 있던 수집 줄은 지우고 넣어서 여러 번 붙여도 같다.
+  // relay.env 에 토큰 한 줄을 넣는다. 이미 있던 토큰 줄은 지우고 넣어서 여러 번 붙여도 같다.
+  var MAC_DROP = "mkdir -p ~/.coworker && touch ~/.coworker/relay.env && grep -v '^COWORKER_METRICS_TOKEN=' ~/.coworker/relay.env > ~/.coworker/relay.env.new; "
+  var MAC_KEEP = "mv ~/.coworker/relay.env.new ~/.coworker/relay.env && chmod 600 ~/.coworker/relay.env"
+  var WIN_READ = "$d=\"$HOME\\.coworker\"; $f=\"$d\\relay.env\"; New-Item -ItemType Directory -Force $d | Out-Null; $l=@(); if (Test-Path $f) { $l=@(Get-Content $f | Where-Object { $_ -notmatch 'PATTERN' }) }; "
   function mac(token) {
-    return "mkdir -p ~/.coworker && touch ~/.coworker/relay.env && grep -v '^COWORKER_METRICS_' ~/.coworker/relay.env > ~/.coworker/relay.env.new; printf 'COWORKER_METRICS_URL=%s\\nCOWORKER_METRICS_TOKEN=%s\\n' '" + url + "' '" + token + "' >> ~/.coworker/relay.env.new && mv ~/.coworker/relay.env.new ~/.coworker/relay.env && chmod 600 ~/.coworker/relay.env"
+    return MAC_DROP + "printf 'COWORKER_METRICS_TOKEN=%s\\n' '" + token + "' >> ~/.coworker/relay.env.new && " + MAC_KEEP
   }
   function win(token) {
-    return "$d=\"$HOME\\.coworker\"; $f=\"$d\\relay.env\"; New-Item -ItemType Directory -Force $d | Out-Null; $l=@(); if (Test-Path $f) { $l=@(Get-Content $f | Where-Object { $_ -notmatch '^COWORKER_METRICS_' }) }; $l+='COWORKER_METRICS_URL=" + url + "'; $l+='COWORKER_METRICS_TOKEN=" + token + "'; Set-Content -Path $f -Value $l -Encoding ascii"
+    return WIN_READ.replace('PATTERN', '^COWORKER_METRICS_TOKEN=') + "$l+='COWORKER_METRICS_TOKEN=" + token + "'; Set-Content $f $l"
   }
   function block(title, text) {
     var wrap = el('div', 'cmdwrap')
@@ -43,6 +45,6 @@
       box.appendChild(d)
     })
   }
-  document.getElementById('status').textContent = "Mac:      grep -c '^COWORKER_METRICS_' ~/.coworker/relay.env      (2 가 나오면 켜짐)\nWindows:  (Select-String '^COWORKER_METRICS_' \"$HOME\\.coworker\\relay.env\").Count"
-  document.getElementById('off').textContent = "Mac:      grep -v '^COWORKER_METRICS_' ~/.coworker/relay.env > ~/.coworker/relay.env.new; mv ~/.coworker/relay.env.new ~/.coworker/relay.env; chmod 600 ~/.coworker/relay.env\nWindows:  $f=\"$HOME\\.coworker\\relay.env\"; Set-Content $f (Get-Content $f | Where-Object { $_ -notmatch '^COWORKER_METRICS_' }) -Encoding ascii"
+  document.getElementById('status').textContent = "Mac:      grep -c '^COWORKER_METRICS_TOKEN=' ~/.coworker/relay.env      (1 이 나오면 이름으로 보냄)\nWindows:  (Select-String '^COWORKER_METRICS_TOKEN=' \"$HOME\\.coworker\\relay.env\").Count"
+  document.getElementById('noname').textContent = 'Mac:      ' + MAC_DROP + MAC_KEEP + '\nWindows:  ' + WIN_READ.replace('PATTERN', '^COWORKER_METRICS_TOKEN=') + 'Set-Content $f $l'
 })()

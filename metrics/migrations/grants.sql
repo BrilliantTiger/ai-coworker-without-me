@@ -6,7 +6,7 @@ grant usage on schema coworker_metrics to :writer, :reader;
 revoke all on all tables in schema coworker_metrics from :writer, :reader;
 grant select on all tables in schema coworker_metrics to :reader;
 grant insert on coworker_metrics.events, coworker_metrics.batches, coworker_metrics.reports to :writer;
--- 넣은 것을 돌려받는 데(returning) 읽기 권한이 든다.
+-- 넣은 것을 돌려받는 데(returning) 읽기 권한이 든다. (002 가 batches 를 다시 만들므로 이 파일은 002 뒤에 돌린다.)
 grant select on coworker_metrics.batches to :writer;
 grant select, insert, update on coworker_metrics.errors to :writer;
 grant select on coworker_metrics.events, coworker_metrics.reports to :writer;

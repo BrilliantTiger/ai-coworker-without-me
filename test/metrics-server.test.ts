@@ -1,10 +1,10 @@
 import { expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { createCollector, MAX_BODY, MAX_EVENTS } from '../metrics/server'
+import { ANON, createCollector, MAX_BODY, MAX_EVENTS } from '../metrics/server'
 import { MemoryStore, PgStore, type Store } from '../metrics/store'
 import { summarize, type Summary } from '../metrics/summary'
 
-// 수집 서버(metrics/server.ts). 토큰 없이, 틀린 토큰으로, 읽기 토큰으로 쓰려 할 때 막는지, 목록에 없는 종류와 칸을 버리는지,
+// 수집 서버(metrics/server.ts). 토큰 없는(익명) 쓰기를 설치 id 로 받고 더 엄하게 막는지, 틀린 토큰과 읽기 토큰으로 쓰려 할 때 막는지, 목록에 없는 종류와 칸을 버리는지,
 // 같은 묶음을 두 번 넣지 않는지, 집계가 정의대로 나오는지를 본다. METRICS_TEST_DB 가 있으면(CI) 진짜 PostgreSQL 로도 같은 것을 본다.
 
 const WRITE = 'write-token-0123456789abcdef'
@@ -23,24 +23,28 @@ function memory() {
   store.tokens.set(sha(READ), { id: 3, name: 'board', kind: 'read' })
   return store
 }
-function client(store: Store, logs: string[] = []) {
-  const handle = createCollector(store, { log: l => void logs.push(l), now: () => NOW })
-  const post = (events: unknown, token: string | null = WRITE, raw?: string) =>
-    handle(new Request('http://x/v1/events', { method: 'POST', headers: token ? { authorization: `Bearer ${token}` } : {}, body: raw ?? JSON.stringify({ events }) }))
+const IID = 'install-id-00001'
+const IID2 = 'install-id-00002'
+function client(store: Store, logs: string[] = [], anon: Partial<typeof ANON> = {}, clock = { now: NOW }) {
+  const handle = createCollector(store, { log: l => void logs.push(l), now: () => clock.now, anon })
+  const post = (events: unknown, token: string | null = WRITE, raw?: string, ip?: string) =>
+    handle(new Request('http://x/v1/events', { method: 'POST', headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(ip ? { 'x-forwarded-for': ip } : {}) }, body: raw ?? JSON.stringify({ events }) }))
   const get = (path: string, token: string | null = READ, origin?: string) => handle(new Request(`http://x${path}`, { headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(origin ? { origin } : {}) } }))
   return { handle, post, get, summary: async (q = '') => (await (await get(`/v1/summary?days=7${q}`)).json()) as Summary }
 }
 
-test('writing needs a write token, reading needs a token, and nothing else is served', async () => {
+test('a write with a token must have the right one, reading needs a read token, and nothing else is served', async () => {
   const store = memory()
   const { handle, post, get } = client(store)
   const one = [{ t: 'listen', what: 'hint', at: ago(1000) }]
-  expect((await post(one, null)).status).toBe(401)
   expect((await post(one, 'wrong-token-0123456789abcdef')).status).toBe(401)
   expect((await post(one, 'short')).status).toBe(401)
   expect((await post(one, READ)).status).toBe(403)
   expect((await get('/v1/summary', null)).status).toBe(401)
   expect((await get('/v1/summary', 'wrong-token-0123456789abcdef')).status).toBe(401)
+  // 사람마다의 쓰기 토큰으로는 숫자를 읽지 못한다.
+  expect((await get('/v1/summary', WRITE)).status).toBe(403)
+  expect((await get('/v1/changes?since=-1', WRITE)).status).toBe(403)
   expect(store.events.length).toBe(0)
   expect(await (await post(one)).json()).toEqual({ accepted: 1, dropped: 0, duplicate: false })
   // 주소에 실은 토큰은 받지 않는다.
@@ -48,6 +52,57 @@ test('writing needs a write token, reading needs a token, and nothing else is se
   expect((await handle(new Request('http://x/v1/events', { headers: { authorization: `Bearer ${WRITE}` } }))).status).toBe(404)
   expect((await handle(new Request('http://x/v1/tokens', { headers: { authorization: `Bearer ${READ}` } }))).status).toBe(404)
   expect((await handle(new Request('http://x/health'))).status).toBe(200)
+})
+
+test('a write without a token is taken as anonymous under its install id, with tighter limits, and the address it came from is kept nowhere', async () => {
+  const store = memory()
+  const logs: string[] = []
+  const clock = { now: NOW }
+  const { post, summary } = client(store, logs, { ipPerMin: 5, iidPerMin: 3, iidPerDay: 7, allPerDay: 10, maxRows: 14 }, clock)
+  const ev = (i: number, iid: string | null = IID) => ({ t: 'listen', what: 'hint', at: ago(1000 + i), ...(iid ? { iid } : {}), v: '0.27.0' })
+  const IP = '203.0.113.77'
+  // 설치 id 가 없으면 받지 않는다. 다른 설치 id 가 섞인 사건은 버린다.
+  expect((await post([ev(0, null)], null, undefined, IP)).status).toBe(400)
+  expect(await (await post([ev(1), ev(2, IID2), ev(3, 'bad id!')], null, undefined, IP)).json()).toEqual({ accepted: 1, dropped: 2, duplicate: false })
+  expect(store.events[0]).toMatchObject({ who: '익명-instal', named: false, iid: IID })
+  // 같은 묶음을 다시 보내면 두 번 넣지 않는다.
+  expect(await (await post([ev(1), ev(2, IID2), ev(3, 'bad id!')], null, undefined, IP)).json()).toMatchObject({ accepted: 0, duplicate: true })
+  // 익명은 본문과 사건 수의 상한이 작다.
+  expect((await post(Array.from({ length: ANON.events + 1 }, (_, i) => ev(i)), null, undefined, IP)).status).toBe(413)
+  expect((await post(undefined, null, JSON.stringify({ events: [ev(1)], pad: 'x'.repeat(ANON.body) }), IP)).status).toBe(413)
+  // 설치 id 하나가 1분에 보낼 수 있는 요청 수(3: 위에서 둘을 썼다).
+  expect((await post([ev(10)], null, undefined, IP)).status).toBe(200)
+  expect(await (await post([ev(11)], null, undefined, IP)).json()).toEqual({ error: 'too many requests' })
+  // IP 하나가 1분에 보낼 수 있는 요청 수(5): 설치 id 를 바꿔도 막힌다.
+  expect((await post([ev(12, IID2)], null, undefined, IP)).status).toBe(200)
+  expect((await post([ev(13, 'install-id-00003')], null, undefined, IP)).status).toBe(429)
+  expect((await post([ev(13, 'install-id-00003')], null, undefined, '203.0.113.78')).status).toBe(200)
+  // 분이 바뀌면 다시 받는다. 설치 id 하나의 하루 한도(7: 다시 보낸 묶음도 센다).
+  clock.now += 61_000
+  expect((await post([ev(20), ev(21), ev(22), ev(23)], null, undefined, IP)).status).toBe(200)
+  expect(await (await post([ev(24)], null, undefined, IP)).json()).toEqual({ error: 'daily limit reached' })
+  // 익명 전체의 하루 한도(10): 다른 설치도 막힌다.
+  clock.now += 61_000
+  expect((await post([ev(30, IID2)], null, undefined, '203.0.113.79')).status).toBe(200)
+  expect((await post([ev(31, IID2)], null, undefined, '203.0.113.79')).status).toBe(429)
+  // 이름 붙은(토큰) 쓰기는 익명 한도와 따로다.
+  expect((await post([ev(40)])).status).toBe(200)
+  // 쌓인 사건이 상한에 닿으면 익명은 더 받지 않는다(날이 바뀌어도).
+  clock.now += 86_400_000
+  expect((await post([ev(50), ev(51), ev(52), ev(53)], null, undefined, IP)).status).toBe(200)
+  clock.now += 6 * 60_000
+  expect(await (await post([ev(60)], null, undefined, IP)).json()).toEqual({ error: 'storage is full' })
+  // 주소는 어디에도 남지 않는다: 기록에도, 저장한 것에도.
+  expect(logs.join('\n') + JSON.stringify(store.events)).not.toContain('203.0.113')
+  expect(logs.find(l => l.includes('anonymous'))).toBe('POST /v1/events 200 anonymous accepted=1 dropped=2')
+  // 전체와 이름 붙은 사람을 갈라 볼 수 있고, 설치 수와 판별 분포가 나온다.
+  clock.now = NOW
+  const all = await summary()
+  expect(all.people).toEqual(['one', '익명-instal'])
+  expect(all.named).toEqual(['one'])
+  expect(all.installs).toMatchObject({ n: 3, anonymous: 3, byVersion: { '0.27.0': 3 } })
+  expect((await summary('&who=named')).people).toEqual(['one'])
+  expect((await summary('&who=anon')).people).toEqual(['익명-instal'])
 })
 
 test('unknown kinds and fields are dropped, bodies that are too big or not a list are refused', async () => {
@@ -151,6 +206,7 @@ const SCENARIO_TWO = [task('task0001', 26 * HOUR, { sid: 'sess0002' }), answered
 
 function expectScenario(s: Summary) {
   expect(s.people).toEqual(['one', 'two'])
+  expect(s.named).toEqual(['one', 'two'])
   // ① one: 0001(넘김) 0002(넘김) 0003(제때) / two: 0001(제때) → 2/4
   expect(s.prd.stale).toMatchObject({ num: 2, den: 4, value: 0.5, target: 0.1, byPerson: { one: { num: 2, den: 3 }, two: { num: 0, den: 1 } } })
   // ② 12초, 20초, 40초의 가운데
@@ -200,7 +256,7 @@ test('the dashboard puts what it received in as text only, runs no inline script
     expect(csp).toContain("default-src 'none'")
     expect(csp).toContain("script-src 'self'")
     expect(csp).not.toContain('unsafe')
-    if (page === 'index.html') expect(csp).toContain('connect-src https://metrics.15-164-19-34.sslip.io;')
+    if (page === 'index.html') expect(csp).toContain('connect-src https://coworker-metrics.brillianttiger.io;')
     else expect(csp).not.toContain('connect-src')
     // 스크립트는 모두 따로 둔 파일이고, 글 안에 넣은 스크립트와 이벤트 속성과 style 속성이 없다.
     expect(html.match(/<script(?![^>]*\bsrc="[\w.-]+")[^>]*>/g)).toBeNull()
@@ -225,8 +281,7 @@ test.skipIf(!DB)('with PostgreSQL: the schema file, the two roles, the same numb
   const { SQL } = await import('bun')
   const admin = new SQL({ url: DB!, max: 1 })
   await admin.unsafe('drop schema if exists coworker_metrics cascade')
-  await admin.unsafe(await Bun.file(new URL('../metrics/migrations/001_init.sql', import.meta.url)).text())
-  await admin.unsafe(await Bun.file(new URL('../metrics/migrations/001_init.sql', import.meta.url)).text())
+  for (const file of ['001_init.sql', '002_anonymous.sql', '001_init.sql', '002_anonymous.sql']) await admin.unsafe(await Bun.file(new URL(`../metrics/migrations/${file}`, import.meta.url)).text())
   await admin.unsafe(`
     do $$ begin
       if not exists (select from pg_roles where rolname = 'cm_test_writer') then create role cm_test_writer login password 'writer-pw'; end if;
@@ -248,13 +303,22 @@ test.skipIf(!DB)('with PostgreSQL: the schema file, the two roles, the same numb
     await post(SCENARIO_TWO, WRITE2)
     expectScenario(await summary())
     expect((await admin`select count(*)::int as n from coworker_metrics.events`)[0].n).toBe(SCENARIO_ONE.length + SCENARIO_TWO.length)
-    expect([...(await admin`select kind, body, test from coworker_metrics.reports order by id`)].map(r => ({ ...r }))).toEqual([{ kind: 'bug', body: '<script>alert(1)</script> 창이 닫힌다', test: false }, { kind: 'idea', body: 'only a test', test: true }])
+    // 익명: 토큰 없이, 설치 id 로. 같은 묶음은 한 번만.
+    const anon = [{ t: 'listen', what: 'hint', at: ago(1000), iid: IID, v: '0.27.0', test: true }, { t: 'report', kind: 'idea', text: 'from nobody', via: 'viewer', at: ago(900), iid: IID, test: true }]
+    expect(await (await post(anon, null)).json()).toEqual({ accepted: 2, dropped: 0, duplicate: false })
+    expect(await (await post(anon, null)).json()).toMatchObject({ accepted: 0, duplicate: true })
+    expect([...(await admin`select token_id, iid, type from coworker_metrics.events where iid is not null order by id`)].map(r => ({ ...r }))).toEqual([{ token_id: null, iid: IID, type: 'listen' }, { token_id: null, iid: IID, type: 'report' }])
+    const t = await summary('&test=1')
+    expect(t.people).toEqual(['one', '익명-instal'])
+    expect(t.installs).toMatchObject({ anonymous: 1 })
+    expect((await summary('&test=1&who=anon')).reports).toMatchObject([{ who: '익명-instal', text: 'from nobody' }])
+    expect([...(await admin`select kind, body, test from coworker_metrics.reports order by id`)].map(r => ({ ...r }))).toEqual([{ kind: 'bug', body: '<script>alert(1)</script> 창이 닫힌다', test: false }, { kind: 'idea', body: 'only a test', test: true }, { kind: 'idea', body: 'from nobody', test: true }])
     expect([...(await admin`select fp, count::int as count, first_v, last_v from coworker_metrics.errors where not test`)].map(r => ({ ...r }))).toEqual([{ fp: 'fp000001', count: 6, first_v: '0.27.0', last_v: '0.27.1' }])
     // 읽기 역할은 쓰지 못하고, 쓰기 역할은 토큰을 만들거나 고치지 못하고 사건을 지우지 못한다.
     const reader = new SQL({ url: as('cm_test_reader', 'reader-pw'), max: 1 })
     const writer = new SQL({ url: as('cm_test_writer', 'writer-pw'), max: 1 })
     const refused = (q: Promise<unknown>) => q.then(() => 'allowed', (e: unknown) => String(e))
-    expect(await refused(reader`insert into coworker_metrics.batches (token_id, hash) values (1, 'x')`)).toContain('permission denied')
+    expect(await refused(reader`insert into coworker_metrics.batches (who, hash) values ('t:1', 'x')`)).toContain('permission denied')
     expect(await refused(reader`delete from coworker_metrics.events`)).toContain('permission denied')
     expect(await refused(writer`insert into coworker_metrics.tokens (name, kind, hash) values ('x', 'write', 'y')`)).toContain('permission denied')
     expect(await refused(writer`delete from coworker_metrics.events`)).toContain('permission denied')

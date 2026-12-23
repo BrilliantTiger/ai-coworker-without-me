@@ -19,7 +19,7 @@ const bump = (m: Record<string, number>, k: string, n = 1) => void (m[k] = (m[k]
 // 불편 신호로 세는 사건. 종류.what 이 열쇠다.
 const PAIN: Record<string, string[] | 'all'> = {
   task: ['dismissed', 'reminded'],
-  link: ['down', 'still_down', 'connect_failed', 'rejoin_failed', 'cannot_rejoin', 'relay_error', 'pc_paused', 'pc_moved', 'clock_differs', 'undelivered', 'refused_in', 'refused_out', 'peer_human_slow', 'peer_ai_silent'],
+  link: ['down', 'still_down', 'connect_failed', 'rejoin_failed', 'cannot_rejoin', 'relay_error', 'pc_paused', 'pc_moved', 'clock_differs', 'undelivered', 'refused_in', 'refused_out', 'peer_ai_silent'],
   blocked: 'all',
   tool: 'all',
   listen: 'all',
@@ -41,6 +41,12 @@ export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days: numbe
   for (let i = opts.days - 1; i >= 0; i--) days.push(dayOf(now - i * DAY))
   const inDays = new Set(days)
   const people = [...new Set(rows.map(r => r.who))].sort()
+  // 설치 수와 판별 분포: 설치 id(없으면 사람)마다 마지막으로 보낸 판 하나.
+  const lastV = new Map<string, string>()
+  for (const r of rows) if (typeof r.fields.v === 'string') lastV.set(r.iid ?? `who:${r.who}`, r.fields.v)
+  const installsByVersion: Record<string, number> = {}
+  for (const v of lastV.values()) bump(installsByVersion, v)
+  const named = [...new Set(rows.filter(r => r.named).map(r => r.who))].sort()
   const perDay = <T>(make: () => T) => Object.fromEntries(days.map(d => [d, make()])) as Record<string, T>
 
   // ── 할 일(사람 결정 요청) ──
@@ -177,6 +183,8 @@ export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days: numbe
     last: opts.lastId ?? 0,
     days,
     people,
+    named,
+    installs: { n: new Set(rows.map(r => r.iid ?? `who:${r.who}`)).size, anonymous: new Set(rows.filter(r => !r.named).map(r => r.iid)).size, byVersion: installsByVersion },
     versions,
     events: rows.length,
     prd: {

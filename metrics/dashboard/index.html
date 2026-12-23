@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://metrics.15-164-19-34.sslip.io; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://coworker-metrics.brillianttiger.io; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>coworker 수집 현황</title>
@@ -12,10 +12,11 @@
 <header class="top">
   <div>
     <h1>coworker 수집 현황</h1>
-    <p class="sub">수집을 켠 세션이 보낸 사건으로 센 숫자입니다. 대화 내용은 여기에 오지 않습니다. <a href="setup.html">켜는 방법과 수집하는 것</a></p>
+    <p class="sub">coworker 세션이 보낸 사건으로 센 숫자입니다. 수집은 늘 켜져 있고, 토큰이 없는 설치는 익명으로 옵니다. 대화 내용은 여기에 오지 않습니다. <a href="setup.html">이름으로 보이게 하기 · 수집하는 것</a></p>
   </div>
   <div class="tools">
     <label>기간 <select id="days"><option value="7">7일</option><option value="14" selected>14일</option><option value="30">30일</option><option value="90">90일</option></select></label>
+    <label>누구 <select id="who"><option value="all" selected>전체</option><option value="named">이름 붙은 사람</option><option value="anon">익명 설치</option></select></label>
     <label class="check"><input type="checkbox" id="test"> 시험으로 넣은 것 보기</label>
     <span id="live" class="live" role="status">○ 불러오는 중</span>
   </div>
