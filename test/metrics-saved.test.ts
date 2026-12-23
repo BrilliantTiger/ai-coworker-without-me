@@ -63,6 +63,9 @@ async function exercise(store: Store, handle: (req: Request) => Promise<Response
   expect(await no({ op: 'save', kind: 'query', name: 'x', body: { sql: '' } })).toBe('query: sql is missing or too long')
   expect(await no({ op: 'save', kind: 'query', name: 'x', body: { sql: 'select 1', chart: 'bar' } })).toBe('query: chart is not a small object')
   expect(await no({ op: 'save', kind: 'query', name: 'x', body: { sql: 'select 1', chart: { title: 'x'.repeat(3000) } } })).toBe('query: chart is not a small object')
+  // jsonb 가 받지 않는 NUL 은 서버 오류가 아니라 거절이다.
+  expect(await no({ op: 'save', kind: 'query', name: 'x', body: { sql: 'select 1\u0000' } })).toBe('body: a NUL character cannot be stored')
+  expect(await no({ op: 'save', kind: 'query', name: 'x', body: { sql: 'select 1', chart: { title: 'a\u0000b' } } })).toBe('body: a NUL character cannot be stored')
   expect(await no({ op: 'save', kind: 'board', name: 'x', body: { items: ['1'] } })).toMatch(/^board:/)
   expect(await no({ op: 'save', kind: 'board', name: 'x', body: { items: Array.from({ length: SAVED.board + 1 }, (_, i) => i + 1) } })).toMatch(/^board:/)
   expect(await no({ op: 'save', kind: 'query', name: 'x', body: { sql: `select '${'가'.repeat(30_000)}'` } })).toBe('too large')
@@ -86,6 +89,38 @@ test('saved queries and boards: save, edit, copy, delete as a mark, restore', as
   expect((await post({ op: 'save', kind: 'query', name: 'one more', body: { sql: 'select 1' } })).status).toBe(400)
   expect((await post({ op: 'delete', id: 1 })).status).toBe(200)
   expect((await post({ op: 'save', kind: 'query', name: 'one more', body: { sql: 'select 1' } })).status).toBe(200)
+  // 되살리는 것도 그 수에 든다: 꽉 찬 채로는 되살리지 못한다. 꽉 찬 채로도 있는 것을 고칠 수는 있다.
+  const back = await post({ op: 'restore', id: 1 })
+  expect(back.status).toBe(400)
+  expect(((await back.json()) as { error: string }).error).toMatch(/^at most 500 saved items/)
+  expect((await full.saved()).filter(i => !i.deleted_at).length).toBe(SAVED.items)
+  expect((await post({ op: 'save', id: 2, kind: 'query', name: 'renamed', body: { sql: 'select 2' } })).status).toBe(200)
+  expect((await post({ op: 'delete', id: 2 })).status).toBe(200)
+  expect((await post({ op: 'restore', id: 1 })).status).toBe(200)
+})
+
+test('saved items cannot fill the table: a cap on all rows, deleted ones included, and on writes a minute', async () => {
+  let clock = Date.parse('2026-12-23T00:00:00Z')
+  const store = new MemoryStore()
+  store.tokens.set(sha(READ), { id: 3, name: 'board', kind: 'read' })
+  const handle = createCollector(store, { now: () => clock })
+  const post = (body: unknown) => handle(new Request('http://x/v1/saved', { method: 'POST', headers: { authorization: `Bearer ${READ}` }, body: JSON.stringify(body) }))
+  const one = { op: 'save', kind: 'query', name: 'q', body: { sql: 'select 1' } }
+  // 1분에 받는 쓰기.
+  for (let i = 0; i < SAVED.writes; i++) expect((await post(one)).status).toBe(200)
+  expect((await post(one)).status).toBe(429)
+  expect((await post({ op: 'delete', id: 1 })).status).toBe(429)
+  clock += 61_000
+  expect((await post({ op: 'delete', id: 1 })).status).toBe(200)
+  // 지운 것까지 합친 수: 지우고 새로 만들기를 되풀이해도 표가 끝없이 자라지 않는다.
+  for (let i = store.items.length; i < SAVED.total; i++) { const made = await store.saveItem({ kind: 'query', name: 'old', body: { sql: 'select 1' } }); await store.markSaved(made!.id, true) }
+  clock += 61_000
+  const refused = await post(one)
+  expect(refused.status).toBe(400)
+  expect(((await refused.json()) as { error: string }).error).toMatch(/^at most 5000 saved items in all/)
+  // 지운 것을 되살려 고쳐 쓰는 길은 열려 있다.
+  expect((await post({ op: 'restore', id: 1 })).status).toBe(200)
+  expect((await post({ op: 'save', id: 1, kind: 'query', name: 'reused', body: { sql: 'select 2' } })).status).toBe(200)
 })
 
 const DB = process.env.METRICS_TEST_DB

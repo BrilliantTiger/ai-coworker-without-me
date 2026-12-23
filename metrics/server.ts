@@ -22,10 +22,14 @@ import { dayOf, summarize } from './summary'
 
 export const MAX_BODY = 256 * 1024
 // 저장한 조회 · 보드의 한도.
-export const SAVED = { bytes: 64 * 1024, name: 80, items: 500, board: 24 }
+// items: 살아 있는 것. total: 지운 것까지(지운 것은 때가 지나도 없애지 않으므로, 표가 끝없이 자라지 않게 여기서 막는다). writes: 1분에 받는 저장 · 지우기 · 되살리기.
+export const SAVED = { bytes: 64 * 1024, name: 80, items: 500, total: 5000, board: 24, writes: 30 }
+// PostgreSQL 의 jsonb 는 글 안의 NUL 을 받지 않는다.
+const hasNul = (v: unknown): boolean => (typeof v === 'string' ? v.includes('\0') : Array.isArray(v) ? v.some(hasNul) : v !== null && typeof v === 'object' ? Object.entries(v).some(([k, x]) => k.includes('\0') || hasNul(x)) : false)
 // 저장할 것의 꼴을 본다. 아는 칸만 남긴다. 틀리면 까닭을 글로 돌려준다.
 export function savedBody(kind: 'query' | 'board', input: unknown): Record<string, unknown> | string {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return 'body: not an object'
+  if (hasNul(input)) return 'body: a NUL character cannot be stored'
   const b = input as Record<string, unknown>
   if (kind === 'board') {
     const items = b.items
@@ -290,6 +294,7 @@ export function createCollector(store: Store, opts: CollectorOptions = {}) {
 
   // 팀이 이름 붙여 저장한 조회와 보드. 읽기 토큰으로 읽고 쓴다(대시보드에 로그인한 팀이 쓴다). 조회 글과 그래프 설정만 두고 결과는 두지 않는다.
   // 지우기는 표시만 한다: 되살릴 수 있고, 때가 지났다고 없애지 않는다.
+  let savedWrites: number[] = []
   async function savedItems(req: Request): Promise<Response> {
     const headers = cors(req)
     const token = await auth(req)
@@ -308,8 +313,16 @@ export function createCollector(store: Store, opts: CollectorOptions = {}) {
     }
     const id = body.id === undefined ? undefined : Number(body.id)
     if (id !== undefined && !(Number.isSafeInteger(id) && id > 0)) return json(400, { error: 'bad id' }, headers)
+    const at = now()
+    savedWrites = savedWrites.filter(t => at - t < 60_000)
+    if (savedWrites.length >= SAVED.writes) return json(429, { error: 'too many requests' }, headers)
+    savedWrites.push(at)
+    const full = async () => ((await store.saved()).filter(i => !i.deleted_at && i.id !== id).length >= SAVED.items ? json(400, { error: `at most ${SAVED.items} saved items: delete some first` }, headers) : undefined)
     if (body.op === 'delete' || body.op === 'restore') {
       if (id === undefined) return json(400, { error: 'bad id' }, headers)
+      // 되살리는 것도 살아 있는 것의 수에 든다.
+      const over = body.op === 'restore' ? await full() : undefined
+      if (over) return over
       const item = await store.markSaved(id, body.op === 'delete')
       return item ? json(200, { item }, headers) : json(404, { error: 'no such saved item' }, headers)
     }
@@ -320,7 +333,11 @@ export function createCollector(store: Store, opts: CollectorOptions = {}) {
     if (!name || name.length > SAVED.name || /[\u0000-\u001f]/.test(name)) return json(400, { error: `name: 1 to ${SAVED.name} characters` }, headers)
     const content = savedBody(kind, body.body)
     if (typeof content === 'string') return json(400, { error: content }, headers)
-    if (id === undefined && (await store.saved()).filter(i => !i.deleted_at).length >= SAVED.items) return json(400, { error: `at most ${SAVED.items} saved items: delete some first` }, headers)
+    if (id === undefined) {
+      const over = await full()
+      if (over) return over
+      if ((await store.saved()).length >= SAVED.total) return json(400, { error: `at most ${SAVED.total} saved items in all, deleted ones included: restore and reuse a deleted one` }, headers)
+    }
     const item = await store.saveItem({ id, kind, name, body: content })
     return item ? json(200, { item }, headers) : json(404, { error: 'no such saved item' }, headers)
   }
