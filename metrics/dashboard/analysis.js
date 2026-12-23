@@ -11,16 +11,25 @@
   var editor, schema, chart
   var result = null
   var view = { sort: null, hidden: {}, order: [], page: 0 }
+  var boardId = 0
   var running = null
   var pending = null
+  // 그래프를 다른 자리(보드의 칸)에 그릴 때만 채운다. 비어 있으면 분석 화면의 그래프 자리다.
+  var stage = null
+  var saved = []
+  var current = null
+  var lastBuild = null
+  var lastHist = null
+  var boardCharts = []
 
   // 주소의 # 뒤에 지금 보는 것(조회, 날짜 기준, 그래프 설정)을 싣는다. 그 주소를 받은 팀원에게 같은 것이 열린다.
   // # 뒤는 서버로 가지 않는다. 결과가 아니라 조회만 실리므로, 여는 사람이 그때의 DB 에 다시 묻는다.
   function encode(o) { return btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') }
   function decode(s) { try { return JSON.parse(decodeURIComponent(escape(atob(s.replace(/-/g, '+').replace(/_/g, '/'))))) } catch (e) { return null } }
   function remember() {
-    if (!result) return
+    if (!result || stage || boardId) return
     var s = { sql: result.sql, tz: $('tz').value, test: $('test').checked, tab: $('chartview').hidden ? 'table' : 'chart', chart: cf }
+    if (current) s.id = current.id
     try { history.replaceState(null, '', '#s=' + encode(s)) } catch (e) {}
   }
   function fromAddress() {
@@ -84,6 +93,7 @@
     ["판 · OS 마다 설치 수","select v as 판, os, count(distinct iid) as 설치\nfrom events\ngroup by 1, 2\norder by 1, 2",{"kind":"stack","x":0,"ys":[2],"series":1,"agg":"sum","sort":"none","top":0,"log":false,"labels":false,"second":-1,"title":"","size":-1}],
     ["읽기까지 걸린 시간(가운데값, 초)","select fields->>'stage' as 단계,\n  round((percentile_cont(0.5) within group (order by (fields->>'ms')::int) / 1000)::numeric, 1) as 가운데값_초,\n  count(*) as 건수\nfrom events\nwhere type = 'delay'\ngroup by 1",{"kind":"bar","x":0,"ys":[1],"series":-1,"agg":"sum","sort":"none","top":0,"log":false,"labels":true,"second":-1,"title":"","size":-1}],
     ["질문과 그 답 붙이기(events 끼리)","select q.id, q.at as 물은_때, a.at as 답한_때, a.fields->>'by' as 답한_쪽,\n  round(extract(epoch from a.at - q.at)) as 걸린_초\nfrom events q\njoin events a on a.fields->>'thread' = q.fields->>'thread' and a.sid = q.sid\n  and a.type = 'msg' and a.fields->>'kind' = 'answer' and a.fields->>'dir' = 'in' and a.at > q.at\nwhere q.type = 'msg' and q.fields->>'kind' = 'question' and q.fields->>'dir' = 'out'\norder by q.at desc"],
+    ["할 일의 기록: 칸이 채워진 수","-- 생긴 결정 요청마다 담당 · 책임자 · 공개 범위 · 출처가 함께 기록됐는지 (PRD 05절).\nselect date_trunc('day', at)::date as 날, count(*) as 결정_요청,\n  count(*) filter (where fields ? 'assignee') as 담당,\n  count(*) filter (where fields ? 'owner') as 책임자,\n  count(*) filter (where fields ? 'visibility') as 공개_범위,\n  count(*) filter (where fields ? 'source') as 출처\nfrom events\nwhere type = 'task' and fields->>'what' = 'created'\ngroup by 1\norder by 1",{"kind":"line","x":0,"ys":[1,2,3,4,5],"series":-1,"agg":"sum","sort":"none","top":0,"log":false,"labels":false,"second":-1,"title":"","size":-1}],
     ["신고 목록","select r.at as 때, r.kind as 종류, r.body as 글, r.screen as 화면, r.v as 판, e.iid as 설치\nfrom reports r join events e on e.id = r.event_id\norder by r.at desc"]
   ]
   function fieldExpr(f) {
@@ -189,8 +199,10 @@
       if (r.status !== 200) return build ? builderError(r.body) : showError(r.body, sql)
       result = r.body
       // 고른 것으로 만든 조회: 서버가 만든 SQL 이 함께 온다. 편집기에 넣어, 거기서 고쳐 다시 돌릴 수 있게 한다.
-      if (build) { sql = String(r.body.sql || ''); editor.set(sql) }
+      if (build) { sql = String(r.body.sql || ''); editor.set(sql); lastBuild = { spec: build, sql: sql } }
       result.sql = sql
+      // 고르기로 만든 조회 그대로면, 그래프에서 누른 묶음의 원본 행까지 내려갈 수 있다.
+      result.build = lastBuild && lastBuild.sql === sql ? lastBuild.spec : null
       result.took = Date.now() - started
       view = { sort: null, hidden: {}, order: result.columns.map(function (_, i) { return i }), page: 0 }
       drawResult()
@@ -281,15 +293,17 @@
     if (pending) {
       var p = pending, n2 = result.columns.length
       pending = null
-      var inRange = function (i) { return Number.isInteger(i) && i >= -1 && i < n2 }
-      if (p.chart && typeof p.chart === 'object' && KINDS.some(function (k) { return k[0] === p.chart.kind }) && AGGS.some(function (a) { return a[0] === p.chart.agg }) && inRange(p.chart.x) && p.chart.x >= 0 && Array.isArray(p.chart.ys) && p.chart.ys.every(function (y) { return inRange(y) && y >= 0 }) && inRange(p.chart.series) && inRange(p.chart.second) && inRange(p.chart.size)) {
-        var d0 = defaults()
-        cf = { kind: p.chart.kind, x: p.chart.x, ys: p.chart.ys.slice(0, 12), series: p.chart.series, agg: p.chart.agg, sort: /^(none|desc|asc|name)$/.test(p.chart.sort) ? p.chart.sort : d0.sort, top: [0, 5, 10, 20, 50].indexOf(p.chart.top) >= 0 ? p.chart.top : 0, log: p.chart.log === true, labels: p.chart.labels === true, second: p.chart.second, title: typeof p.chart.title === 'string' ? p.chart.title.slice(0, 120) : '', size: p.chart.size }
-        drawChartForm(false)
-      }
+      var c0 = chartFrom(p.chart, n2)
+      if (c0) { cf = c0; drawChartForm(false) }
       if (p.tab === 'chart') tab('chart')
     }
     if (!$('chartview').hidden) drawChart()
+  }
+  // 받은 그래프 설정(주소, 저장한 조회)을 이 결과에 맞는 것일 때만 쓴다: 아는 종류, 이 결과에 있는 칸 번호.
+  function chartFrom(c, n2) {
+    var inRange = function (i) { return Number.isInteger(i) && i >= -1 && i < n2 }
+    if (!(c && typeof c === 'object' && KINDS.some(function (k) { return k[0] === c.kind }) && AGGS.some(function (a) { return a[0] === c.agg }) && inRange(c.x) && c.x >= 0 && Array.isArray(c.ys) && c.ys.every(function (y) { return inRange(y) && y >= 0 }) && inRange(c.series) && inRange(c.second) && inRange(c.size))) return null
+    return { kind: c.kind, x: c.x, ys: c.ys.slice(0, 12), series: c.series, agg: c.agg, sort: /^(none|desc|asc|name)$/.test(c.sort) ? c.sort : 'none', top: [0, 5, 10, 20, 50].indexOf(c.top) >= 0 ? c.top : 0, log: c.log === true, labels: c.labels === true, second: c.second, title: typeof c.title === 'string' ? c.title.slice(0, 120) : '', size: c.size }
   }
   function drawPicker() {
     var box = $('colpick')
@@ -576,12 +590,13 @@
     }
   }
   var axisCommon = function () { return { axisLine: { lineStyle: { color: LINE } }, axisTick: { show: false }, axisLabel: text(11), splitLine: { lineStyle: { color: LINE } }, nameTextStyle: text(11) } }
-  function note(msg) { $('chartnote').textContent = msg || '' }
+  function note(msg) { (stage ? stage.note : $('chartnote')).textContent = msg || '' }
   function drawChart() {
     if (!result) return
-    var el = $('chart'), alt = $('chartalt')
+    var el = stage ? stage.el : $('chart'), alt = stage ? stage.alt : $('chartalt')
     alt.textContent = ''
     note('')
+    if (!stage) hideDrill()
     var k = cf.kind, cols = result.columns
     var needY = !/^(hist)$/.test(k)
     if (!result.rows.length) { el.hidden = true; return note('행이 없어 그릴 것이 없습니다.') }
@@ -614,7 +629,11 @@
     }
     if (!window.CoworkerCharts) { el.hidden = true; return note('그래프 부품을 읽지 못했습니다. 표로 보거나 「피벗 표」 · 「숫자 하나」를 골라 주세요.') }
     el.hidden = false
-    if (!chart) chart = window.CoworkerCharts.init(el, null, { renderer: 'canvas' })
+    if (!chart) {
+      chart = window.CoworkerCharts.init(el, null, { renderer: 'canvas' })
+      // 막대 · 점 · 조각 · 칸을 누르면 그것을 이루는 행을 아래에 보인다.
+      if (!stage) chart.on('click', drill)
+    }
     var o = base()
     var label = cf.labels ? { show: true, fontSize: 11, color: INK, fontFamily: text().fontFamily } : { show: false }
     var valueAxis = function (name) { return Object.assign(axisCommon(), { type: cf.log ? 'log' : 'value', name: name || '', minorSplitLine: { show: false } }) }
@@ -701,6 +720,7 @@
       var lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals)
       var bins = Math.min(40, Math.max(5, Math.ceil(Math.log2(vals.length) + 1)))
       var step = (hi - lo) / bins || 1
+      if (!stage) lastHist = { lo: lo, step: step, bins: bins }
       var counts = []
       for (var b = 0; b < bins; b++) counts.push(0)
       vals.forEach(function (v) { counts[Math.min(bins - 1, Math.floor((v - lo) / step))]++ })
@@ -953,6 +973,347 @@
     $('bstatus').textContent = known ? known[1] : '조회를 만들지 못했습니다: ' + msg
   }
 
+  // ── 그래프에서 고른 것의 행 ─────────────────────────────────────────────
+  function hideDrill() { $('drill').hidden = true; $('drill').textContent = '' }
+  function miniTable(cols, rows, max) {
+    var t = h('table', 'grid'), hr = h('tr')
+    cols.forEach(function (c) { hr.appendChild(h('th', isNum(c.type) ? 'num' : null, c.name)) })
+    t.appendChild(h('thead', null, null, hr))
+    var tb = h('tbody')
+    rows.slice(0, max).forEach(function (r) { var tr = h('tr'); cols.forEach(function (c, i) { tr.appendChild(cell(r[i], c.type)) }); tb.appendChild(tr) })
+    t.appendChild(tb)
+    return h('div', 'scroll', null, t)
+  }
+  // 묶은 칸의 값 하나를, 그 묶음에 드는 원본 행을 고르는 조건으로 바꾼다. 시간 단위로 묶었으면 그 시 · 일 · 주 · 월의 처음과 끝.
+  function groupConds(g, v) {
+    if (v === null || v === undefined) return [{ ref: g.ref, op: 'null' }]
+    if (!g.unit) return [{ ref: g.ref, op: 'eq', value: String(v) }]
+    if (g.unit === 'hour') {
+      var t = Date.parse(v)
+      if (!isFinite(t)) return null
+      return [{ ref: g.ref, op: 'ge', value: new Date(t).toISOString() }, { ref: g.ref, op: 'lt', value: new Date(t + 3600000).toISOString() }]
+    }
+    var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v))
+    if (!m) return null
+    var d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])))
+    var from = d.toISOString().slice(0, 10)
+    if (g.unit === 'month') d.setUTCMonth(d.getUTCMonth() + 1)
+    else d.setUTCDate(d.getUTCDate() + (g.unit === 'week' ? 7 : 1))
+    // 날짜만 쓰면 서버가 조회의 날짜 기준(한국 시간 또는 UTC)의 자정으로 읽는다.
+    return [{ ref: g.ref, op: 'ge', value: from }, { ref: g.ref, op: 'lt', value: d.toISOString().slice(0, 10) }]
+  }
+  function drill(p) {
+    if (!result || stage) return
+    var cols = result.columns, k = cf.kind, x = cf.x, said = [], rows, picks = []
+    var bySeries = cf.series >= 0 && /^(bar|stack|percent|hbar|line|area|heat)$/.test(k)
+    if (k === 'hist') {
+      if (!lastHist) return
+      var a = lastHist.lo + p.dataIndex * lastHist.step, b = a + lastHist.step, last = p.dataIndex === lastHist.bins - 1
+      rows = result.rows.filter(function (r) { return typeof r[x] === 'number' && r[x] >= a && (last ? r[x] <= b : r[x] < b) })
+      said.push(cols[x].name + ' ' + fmt(Math.round(a * 100) / 100) + '–' + fmt(Math.round(b * 100) / 100))
+    } else if (k === 'scatter' || k === 'bubble') {
+      var v = p.value, yi = cf.ys[0]
+      if (!Array.isArray(v)) return
+      rows = result.rows.filter(function (r) { return r[x] !== null && r[yi] !== null && (isTime(cols[x].type) ? Date.parse(r[x]) : Number(r[x])) === v[0] && Number(r[yi]) === v[1] && (cf.series < 0 || keyOf(r[cf.series], cols[cf.series].type) === p.seriesName) })
+      if (rows.length) said.push(cols[x].name + ' = ' + show(rows[0][x], cols[x].type), cols[yi].name + ' = ' + fmt(v[1]))
+    } else {
+      var cat = p.name, sname = p.seriesName
+      if (k === 'heat') {
+        var g = grouped(), hv = p.value
+        if (!Array.isArray(hv)) return
+        cat = g.cats[hv[0]]
+        sname = g.series[hv[1]] && g.series[hv[1]].name
+      }
+      rows = result.rows.filter(function (r) { return keyOf(r[x], cols[x].type) === cat && (!bySeries || keyOf(r[cf.series], cols[cf.series].type) === sname) })
+      said.push(cols[x].name + ' = ' + cat)
+      if (bySeries) said.push(cols[cf.series].name + ' = ' + sname)
+      if (rows.length) { picks.push([x, rows[0][x]]); if (bySeries) picks.push([cf.series, rows[0][cf.series]]) }
+    }
+    var box = $('drill')
+    box.textContent = ''
+    box.hidden = false
+    var head = h('div', 'drillhead')
+    head.appendChild(h('h3', null, '고른 것: ' + said.join(' · ')))
+    head.appendChild(small('닫기', hideDrill))
+    box.appendChild(head)
+    if (!rows.length) { box.appendChild(h('p', 'note', '이 조각은 여러 묶음을 합친 것(「기타」)이거나 그래프에서 셈한 값이라, 결과에서 짚을 행이 없습니다.')); return }
+    box.appendChild(h('p', 'note', '결과에서 이것을 이루는 ' + fmt(rows.length) + '행' + (rows.length > 100 ? ' 가운데 앞의 100행' : '') + '입니다.'))
+    box.appendChild(miniTable(cols, rows, 100))
+    // 고르기로 만든 조회면, 묶기 전의 원본 행까지 내려간다: 같은 표 · 잇기 · 거르기에, 누른 묶음의 조건을 더해 다시 묻는다.
+    var b0 = result.build, groups = b0 && Array.isArray(b0.group) ? b0.group : []
+    var conds = []
+    var ok = picks.length > 0 && picks.every(function (pk) { if (pk[0] >= groups.length) return false; var c = groupConds(groups[pk[0]], pk[1]); if (!c) return false; conds = conds.concat(c); return true })
+    if (ok && (b0.where || []).length + conds.length <= 12) {
+      var open = h('button', 'btn', '이 묶음의 원본 행 보기')
+      open.type = 'button'
+      open.addEventListener('click', function () {
+        var s = { from: b0.from, limit: 1000, where: (b0.where || []).concat(conds) }
+        if (b0.joins) s.joins = b0.joins
+        hideDrill()
+        tab('table')
+        go(s)
+      })
+      box.appendChild(open)
+      box.appendChild(h('p', 'note', '묶기와 셈을 빼고 같은 조건으로 다시 묻습니다(1,000행까지).'))
+    } else box.appendChild(h('p', 'note', b0 ? '이 그래프의 가로 칸이 묶은 칸이 아니어서, 결과의 행까지만 보입니다.' : '직접 쓴 조회는 결과의 행까지 보입니다. 「고르기로 만들기」로 만든 조회에서는 묶기 전의 원본 행까지 내려갑니다.'))
+    box.scrollIntoView({ block: 'nearest' })
+  }
+
+  // ── 저장한 조회와 보드 ──────────────────────────────────────────────────
+  // 조회 글과 그래프 설정만 저장한다(결과는 두지 않는다: 열 때 다시 묻는다). 지운 것은 없어지지 않고, 되살릴 수 있다.
+  var SAVE_ERRORS = [
+    [/^name:/, '이름은 1자에서 80자까지, 한 줄로 써 주세요.'],
+    [/^at most/, '저장한 것이 너무 많습니다(500개까지). 쓰지 않는 것을 지운 뒤 다시 저장해 주세요.'],
+    [/^query: sql/, '조회 글이 비었거나 너무 깁니다.'],
+    [/^board:/, '보드 하나에는 조회를 24개까지 넣습니다.'],
+    [/^no such saved item/, '그 사이에 지워졌거나 없는 것입니다. 목록을 다시 읽었습니다.'],
+    [/^too large/, '저장하기에 너무 깁니다.'],
+    [/^too many requests/, '요청이 너무 잦습니다. 1분 뒤 다시 해 주세요.'],
+  ]
+  function savedNote(msg) { $('savednote').textContent = msg || '' }
+  function loadSaved() {
+    return api('/v1/saved').then(function (r) {
+      if (r.status !== 200) { $('saved').textContent = ''; $('saved').appendChild(h('p', 'empty', '저장한 것을 읽지 못했습니다(' + r.status + ').')); return }
+      saved = r.body.items || []
+      drawSaved()
+    }, function () { $('saved').textContent = ''; $('saved').appendChild(h('p', 'empty', '수집 서버에 닿지 않습니다.')) })
+  }
+  var posting = false
+  function post(body, done) {
+    // 보드는 목록을 통째로 바꿔 저장한다. 앞의 저장이 끝나기 전에 또 보내면 앞의 것이 덮인다.
+    if (posting) { savedNote('앞의 저장이 끝난 뒤 다시 해 주세요.'); return Promise.resolve(null) }
+    posting = true
+    savedNote('')
+    return api('/v1/saved', body).then(function (r) {
+      posting = false
+      if (r.status !== 200) {
+        var msg = String((r.body && r.body.error) || '')
+        var known = SAVE_ERRORS.filter(function (e) { return e[0].test(msg) })[0]
+        savedNote(known ? known[1] : '저장하지 못했습니다(' + r.status + ').')
+        if (r.status === 404) loadSaved()
+        return null
+      }
+      return loadSaved().then(function () { if (done) done(r.body.item); return r.body.item })
+    }, function () { posting = false; savedNote('수집 서버에 닿지 않습니다.'); return null })
+  }
+  function copyText(text, button, back) {
+    var done = function (ok) { button.textContent = ok ? '복사했습니다' : '복사하지 못했습니다'; if (!ok) savedNote(text); setTimeout(function () { button.textContent = back }, 2500) }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(function () { done(true) }, function () { done(false) })
+    else done(false)
+  }
+  var here = function (hash) { return location.href.replace(/#.*$/, '') + hash }
+  var liveQueries = function () { return saved.filter(function (i) { return i.kind === 'query' && !i.deleted_at }) }
+  var liveBoards = function () { return saved.filter(function (i) { return i.kind === 'board' && !i.deleted_at }) }
+  function openSaved(it) {
+    current = { id: it.id, name: it.name }
+    var b = it.body || {}
+    $('tz').value = b.tz === 'UTC' ? 'UTC' : 'Asia/Seoul'
+    $('test').checked = b.test === true
+    pending = { chart: b.chart, tab: b.tab }
+    if (b.tab !== 'chart') tab('table')
+    $('keepbox').hidden = true
+    setSql(String(b.sql || ''), true)
+  }
+  function drawSaved() {
+    var box = $('saved')
+    box.textContent = ''
+    var queries = liveQueries(), boards = liveBoards(), gone = saved.filter(function (i) { return i.deleted_at })
+    box.appendChild(h('h3', null, '조회'))
+    if (!queries.length) box.appendChild(h('p', 'empty', '아직 없습니다. 조회를 돌린 뒤 결과 위의 「저장」으로 이름을 붙여 둡니다.'))
+    queries.forEach(function (it) {
+      var row = h('div', 'srow')
+      var name = h('button', 'slink', it.name)
+      name.type = 'button'
+      if (current && current.id === it.id) name.setAttribute('aria-current', 'true')
+      name.addEventListener('click', function () { openSaved(it); drawSaved() })
+      row.appendChild(name)
+      var acts = h('div', 'sacts')
+      acts.appendChild(small('복제', function () { post({ op: 'save', kind: 'query', name: (it.name + ' (복사)').slice(0, 80), body: it.body }) }))
+      var addr = small('주소', function () { copyText(here('#q=' + it.id), addr, '주소') })
+      addr.setAttribute('aria-label', it.name + ' 의 주소 복사')
+      acts.appendChild(addr)
+      acts.appendChild(small('지우기', function () { post({ op: 'delete', id: it.id }, function () { if (current && current.id === it.id) current = null; savedNote('「' + it.name + '」을(를) 지웠습니다. 아래 「지운 것」에서 되살릴 수 있습니다.') }) }))
+      if (boards.length) {
+        var to = h('select')
+        to.setAttribute('aria-label', it.name + ' 을(를) 보드에 넣기')
+        to.appendChild(option('', '보드에 넣기…'))
+        boards.forEach(function (b) { to.appendChild(option(b.id, b.name)) })
+        to.addEventListener('change', function () {
+          var b = boards.filter(function (x) { return String(x.id) === to.value })[0]
+          to.value = ''
+          if (!b) return
+          var items = ((b.body && b.body.items) || []).slice()
+          if (items.indexOf(it.id) >= 0) return savedNote('「' + b.name + '」에 이미 있습니다.')
+          items.push(it.id)
+          post({ op: 'save', id: b.id, kind: 'board', name: b.name, body: { items: items } }, function () { savedNote('「' + b.name + '」에 넣었습니다.') })
+        })
+        acts.appendChild(to)
+      }
+      row.appendChild(acts)
+      box.appendChild(row)
+    })
+    box.appendChild(h('h3', null, '보드'))
+    if (!boards.length) box.appendChild(h('p', 'empty', '저장한 조회 여럿을 한 화면에 모아 봅니다. 열 때마다 다시 묻습니다.'))
+    boards.forEach(function (b) {
+      var row = h('div', 'srow')
+      var a = h('a', 'slink', b.name + ' · ' + ((b.body && b.body.items) || []).length + '개')
+      a.href = '#b=' + b.id
+      row.appendChild(a)
+      var acts = h('div', 'sacts')
+      acts.appendChild(small('지우기', function () { post({ op: 'delete', id: b.id }, function () { savedNote('보드 「' + b.name + '」을(를) 지웠습니다. 아래 「지운 것」에서 되살릴 수 있습니다.') }) }))
+      row.appendChild(acts)
+      box.appendChild(row)
+    })
+    var make = h('div', 'srow newboard')
+    var bn = h('input')
+    bn.type = 'text'; bn.maxLength = 80; bn.placeholder = '새 보드 이름'; bn.setAttribute('aria-label', '새 보드 이름'); bn.autocomplete = 'off'
+    var create = function () { if (!bn.value.trim()) return bn.focus(); post({ op: 'save', kind: 'board', name: bn.value, body: { items: [] } }) }
+    bn.addEventListener('keydown', function (e) { if (e.key === 'Enter') create() })
+    make.appendChild(bn)
+    make.appendChild(small('만들기', create))
+    box.appendChild(make)
+    if (gone.length) {
+      var d = h('details', 'gone')
+      d.appendChild(h('summary', null, '지운 것 ' + gone.length + '개'))
+      d.appendChild(h('p', 'note', '지운 것은 없어지지 않습니다. 언제든 되살릴 수 있습니다.'))
+      gone.forEach(function (it) {
+        var row = h('div', 'srow')
+        row.appendChild(h('span', 'sname', (it.kind === 'board' ? '보드 · ' : '') + it.name))
+        var acts = h('div', 'sacts')
+        acts.appendChild(small('되살리기', function () { post({ op: 'restore', id: it.id }) }))
+        row.appendChild(acts)
+        d.appendChild(row)
+      })
+      box.appendChild(d)
+    }
+  }
+  function keepForm() {
+    var box = $('keepbox')
+    if (!box.hidden) { box.hidden = true; return }
+    if (!result) return
+    box.textContent = ''
+    box.hidden = false
+    var name = h('input')
+    name.type = 'text'; name.maxLength = 80; name.placeholder = '이름 (예: 주마다 새 설치)'; name.setAttribute('aria-label', '저장할 이름'); name.autocomplete = 'off'
+    name.value = current ? current.name : cf.title || ''
+    box.appendChild(name)
+    var keep = function (id) {
+      if (!name.value.trim()) return name.focus()
+      var body = { sql: result.sql, tz: $('tz').value, test: $('test').checked, tab: $('chartview').hidden ? 'table' : 'chart', chart: cf }
+      var req = { op: 'save', kind: 'query', name: name.value, body: body }
+      if (id) req.id = id
+      post(req, function (item) { current = { id: item.id, name: item.name }; box.hidden = true; savedNote('「' + item.name + '」(으)로 저장했습니다.'); drawSaved(); remember() }).then(function (item) { if (!item) $('keepnote').textContent = $('savednote').textContent })
+    }
+    var b
+    if (current) {
+      b = h('button', 'btn primary', '고쳐 저장'); b.type = 'button'; b.addEventListener('click', function () { keep(current.id) }); box.appendChild(b)
+      b = h('button', 'btn', '새 이름으로 따로 저장'); b.type = 'button'; b.addEventListener('click', function () { keep(0) }); box.appendChild(b)
+    } else {
+      b = h('button', 'btn primary', '저장'); b.type = 'button'; b.addEventListener('click', function () { keep(0) }); box.appendChild(b)
+    }
+    name.addEventListener('keydown', function (e) { if (e.key === 'Enter') keep(current ? current.id : 0) })
+    b = h('button', 'btn', '취소'); b.type = 'button'; b.addEventListener('click', function () { box.hidden = true }); box.appendChild(b)
+    var kn = h('span', 'status'); kn.id = 'keepnote'; kn.setAttribute('role', 'status'); box.appendChild(kn)
+    box.appendChild(h('p', 'note', '조회 글과 날짜 기준, 지금의 그래프 설정을 저장합니다. 결과는 저장하지 않고, 열 때마다 다시 묻습니다. 팀 모두에게 보입니다.'))
+    name.focus()
+  }
+
+  // 보드: 저장한 조회 여럿을 한 화면에. 열 때마다 하나씩 차례로 다시 묻는다.
+  function renderInto(res, conf, st) {
+    var keep = [result, cf, chart]
+    result = res; cf = conf; chart = null; stage = st
+    try { drawChart() } finally { st.chart = chart; result = keep[0]; cf = keep[1]; chart = keep[2]; stage = null }
+    if (st.chart) boardCharts.push(st.chart)
+  }
+  function showBoard(id) {
+    boardId = id
+    $('work').hidden = true
+    var box = $('board')
+    box.hidden = false
+    document.title = 'coworker 분석 · 보드'
+    var draw = function () {
+      boardCharts.forEach(function (c) { c.dispose() })
+      boardCharts = []
+      box.textContent = ''
+      var b = saved.filter(function (i) { return i.id === id && i.kind === 'board' })[0]
+      var back = h('a', 'tolink', '← 분석으로')
+      back.href = here('')
+      if (!b) { box.appendChild(h('h2', null, '그 번호의 보드가 없습니다')); box.appendChild(back); return }
+      document.title = b.name + ' · coworker 분석'
+      var items = ((b.body && b.body.items) || []).slice()
+      var put = function (next, say) { return post({ op: 'save', id: b.id, kind: 'board', name: b.name, body: { items: next } }).then(function (item) { if (item) draw(); else say.textContent = $('savednote').textContent }) }
+      var head = h('div', 'boardhead')
+      head.appendChild(h('h2', null, b.name))
+      var say = h('span', 'status'); say.setAttribute('role', 'status')
+      if (b.deleted_at) {
+        head.appendChild(small('되살리기', function () { post({ op: 'restore', id: b.id }).then(draw) }))
+      } else {
+        var rename = small('이름 바꾸기', function () {
+          var inp = h('input'); inp.type = 'text'; inp.maxLength = 80; inp.value = b.name; inp.setAttribute('aria-label', '보드 이름')
+          var okb = small('바꾸기', function () { if (!inp.value.trim()) return inp.focus(); post({ op: 'save', id: b.id, kind: 'board', name: inp.value, body: { items: items } }).then(function (item) { if (item) draw(); else say.textContent = $('savednote').textContent }) })
+          inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') okb.click() })
+          rename.replaceWith(inp, okb)
+          inp.focus()
+        })
+        head.appendChild(rename)
+        var addr = small('주소 복사', function () { copyText(here('#b=' + b.id), addr, '주소 복사') })
+        head.appendChild(addr)
+        head.appendChild(small('다시 묻기', draw))
+      }
+      head.appendChild(back)
+      head.appendChild(say)
+      box.appendChild(head)
+      box.appendChild(h('p', 'note', b.deleted_at ? '지운 보드입니다. 되살릴 수 있습니다.' : '열 때마다 지금의 DB 에 다시 묻습니다. 조회를 넣으려면 분석 화면의 「저장한 조회」에서 「보드에 넣기」를 고릅니다.'))
+      if (!items.length) { box.appendChild(h('p', 'empty', '아직 넣은 조회가 없습니다.')); return }
+      var grid = h('div', 'tiles')
+      box.appendChild(grid)
+      var jobs = []
+      items.forEach(function (qid, pos) {
+        var it = saved.filter(function (i) { return i.id === qid && i.kind === 'query' })[0]
+        var tile = h('section', 'tile')
+        var th = h('div', 'tilehead')
+        th.appendChild(h('h3', null, it ? it.name : '없는 조회 (#' + qid + ')'))
+        var acts = h('div', 'sacts')
+        if (it && !it.deleted_at) { var open = h('a', 'tolink', '분석에서 열기'); open.href = here('#q=' + it.id); acts.appendChild(open) }
+        if (!b.deleted_at) {
+          if (pos > 0) { var up = small('앞으로', function () { var n = items.slice(); n.splice(pos, 1); n.splice(pos - 1, 0, qid); put(n, say) }); up.setAttribute('aria-label', (it ? it.name : qid) + ' 을(를) 앞으로'); acts.appendChild(up) }
+          var out = small('빼기', function () { put(items.filter(function (x) { return x !== qid }), say) }); out.setAttribute('aria-label', (it ? it.name : qid) + ' 을(를) 보드에서 빼기'); acts.appendChild(out)
+        }
+        th.appendChild(acts)
+        tile.appendChild(th)
+        var info = h('p', 'note', '')
+        tile.appendChild(info)
+        grid.appendChild(tile)
+        if (!it) { info.textContent = '저장한 조회를 찾지 못했습니다.'; return }
+        if (it.deleted_at) { info.textContent = '지운 조회입니다.'; tile.appendChild(small('되살리기', function () { post({ op: 'restore', id: it.id }).then(draw) })); return }
+        var st = { el: h('div', 'chartbox tilechart'), alt: h('div'), note: h('p', 'note') }
+        st.el.setAttribute('role', 'img'); st.el.setAttribute('aria-label', it.name + ' 그래프')
+        st.el.hidden = true
+        tile.appendChild(st.note); tile.appendChild(st.el); tile.appendChild(st.alt)
+        info.textContent = '기다리는 중…'
+        var ask = function (tries) {
+          info.textContent = '묻는 중…'
+          var body = it.body || {}
+          return api('/v1/query', { sql: String(body.sql || ''), tz: body.tz === 'UTC' ? 'UTC' : 'Asia/Seoul', limit: 1000, test: body.test === true }).then(function (r) {
+            if (r.status === 429 && tries < 3) return new Promise(function (res) { setTimeout(res, 1500) }).then(function () { return ask(tries + 1) })
+            if (r.status !== 200) { info.textContent = '조회가 되지 않았습니다: ' + String((r.body && r.body.error) || r.status).slice(0, 200) + ' — 「분석에서 열기」로 고칠 수 있습니다.'; return }
+            var res = r.body
+            res.sql = body.sql
+            info.textContent = fmt(res.rows.length) + '행' + (res.truncated ? ' (더 있음: 앞의 것만 가져왔습니다)' : '') + ' · ' + (body.tz === 'UTC' ? 'UTC' : '한국 시간') + (body.test === true ? ' · 시험으로 넣은 것 포함' : '')
+            var conf = body.tab === 'chart' ? chartFrom(body.chart, res.columns.length) : null
+            if (conf) renderInto(res, conf, st)
+            else { st.alt.appendChild(miniTable(res.columns, res.rows, 12)); if (res.rows.length > 12) st.note.textContent = '앞의 12행입니다. 전부는 「분석에서 열기」로 봅니다.' }
+          }, function () { info.textContent = '수집 서버에 닿지 않습니다.' })
+        }
+        jobs.push(ask)
+      })
+      // 한 번에 하나씩 묻는다(서버가 동시에 받는 조회 수가 적다).
+      var next = function (i) { if (i < jobs.length && boardId === id) jobs[i](0).then(function () { next(i + 1) }) }
+      next(0)
+    }
+    loadSaved().then(draw)
+  }
+
   // ── 시작 ────────────────────────────────────────────────────────────────
   editor = makeEditor()
   STARTERS.forEach(function (s, i) { $('starter').appendChild(option(i, s[0])) })
@@ -979,10 +1340,11 @@
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(location.href).then(function () { done(true) }, function () { done(false) })
     else done(false)
   })
+  $('keep').addEventListener('click', keepForm)
   $('csv').addEventListener('click', csv)
   $('json').addEventListener('click', json)
   ;['tz', 'test', 'limit'].forEach(function (id) { $(id).addEventListener('change', function () { if (result) run() }) })
-  window.addEventListener('resize', function () { if (chart) chart.resize() })
+  window.addEventListener('resize', function () { if (chart) chart.resize(); boardCharts.forEach(function (c) { c.resize() }) })
   if (window.matchMedia('(max-width: 980px)').matches) $('sidebox').open = false
   api('/v1/schema').then(function (r) {
     if (r.status !== 200) { $('schema').textContent = ''; $('schema').appendChild(h('p', 'empty', r.status === 503 ? '이 서버에는 분석용 DB 계정이 아직 없습니다.' : '표 목록을 읽지 못했습니다(' + r.status + ').')); return }
@@ -990,11 +1352,32 @@
     drawSchema()
     drawBuilder()
   }, function () { $('schema').textContent = ''; $('schema').appendChild(h('p', 'empty', '수집 서버에 닿지 않습니다.')) })
-  pending = fromAddress()
-  if (pending) {
-    editor.set(pending.sql)
-    if (pending.tz === 'UTC') $('tz').value = 'UTC'
-    $('test').checked = pending.test === true
+  // 주소가 가리키는 것: 보드(#b=번호), 저장한 조회(#q=번호), 예시(#ex=이름), 그때 보던 것(#s=…).
+  window.addEventListener('hashchange', function () { location.reload() })
+  var at = /^#(b|q)=(\d{1,12})$/.exec(location.hash)
+  var ex = /^#ex=(.+)$/.exec(location.hash)
+  if (at && at[1] === 'b') showBoard(Number(at[2]))
+  else if (at) {
+    loadSaved().then(function () {
+      var it = saved.filter(function (i) { return i.id === Number(at[2]) && i.kind === 'query' })[0]
+      if (it && !it.deleted_at) return openSaved(it)
+      savedNote(it ? '지운 조회입니다. 아래 「지운 것」에서 되살릴 수 있습니다.' : '그 번호로 저장한 조회가 없습니다.')
+      run()
+    })
+  } else {
+    var title = ex ? (function () { try { return decodeURIComponent(ex[1]) } catch (e) { return '' } })() : ''
+    var st = title ? STARTERS.filter(function (s) { return s[0] === title })[0] : null
+    pending = st ? (st[2] ? { sql: st[1], chart: st[2], tab: 'chart' } : { sql: st[1] }) : fromAddress()
+    if (pending) {
+      editor.set(pending.sql)
+      if (pending.tz === 'UTC') $('tz').value = 'UTC'
+      $('test').checked = pending.test === true
+    }
+    var wantId = pending && Number.isInteger(pending.id) ? pending.id : 0
+    run()
+    loadSaved().then(function () {
+      var it = wantId ? saved.filter(function (i) { return i.id === wantId && i.kind === 'query' && !i.deleted_at })[0] : null
+      if (it) current = { id: it.id, name: it.name }
+    })
   }
-  run()
 })()

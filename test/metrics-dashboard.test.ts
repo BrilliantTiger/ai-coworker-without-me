@@ -40,6 +40,10 @@ test('the five read routes are passed on with the token, and the token never com
     'GET https://collector.test/v1/schema',
     'POST https://collector.test/v1/query',
   ])
+  // 저장한 조회 · 보드는 읽고 쓴다.
+  expect((await d.get('/api/v1/saved', DASH)).status).toBe(200)
+  expect((await d.post('/api/v1/saved', '{"op":"delete","id":1}', DASH)).status).toBe(200)
+  expect(d.calls.slice(5).map(c => `${c.method} ${c.url} ${c.body ?? ''}`)).toEqual(['GET https://collector.test/v1/saved ', 'POST https://collector.test/v1/saved {"op":"delete","id":1}'])
   expect(d.calls.every(c => c.auth === `Bearer ${TOKEN}`)).toBe(true)
   expect(d.calls[4]!.body).toBe('{"sql":"select 1"}')
 })
@@ -55,6 +59,9 @@ test('nothing else is passed on: no write route, no other method, no other path,
   expect((await d.get('/api/v1/rows/../events', DASH)).status).toBe(404)
   // 다른 사이트의 페이지는 이 머리글을 붙이지 못한다(붙이면 브라우저가 먼저 허락을 묻고, 이 서버는 허락하지 않는다).
   expect((await d.get('/api/v1/rows')).status).toBe(403)
+  expect((await d.post('/api/v1/saved', '{"op":"delete","id":1}')).status).toBe(403)
+  expect((await handle0('PUT', '/api/v1/saved')).status).toBe(404)
+  expect((await handle0('DELETE', '/api/v1/saved')).status).toBe(404)
   expect((await d.post('/api/v1/query', '{"sql":"select 1"}')).status).toBe(403)
   expect((await d.post('/api/v1/query', '{"sql":"select 1"}', { 'x-coworker-dash': 'yes' })).status).toBe(403)
   expect((await handle0('OPTIONS', '/api/v1/query')).headers.get('access-control-allow-origin')).toBeNull()
@@ -110,4 +117,15 @@ test('the pages load nothing from another site and carry no token', () => {
       expect([name, /<script(?![^>]*\bsrc=)[^>]*>|<style|\sstyle=|\son[a-z]+=/.test(text)]).toEqual([name, false])
     }
   }
+})
+
+test('every "open in analysis" link on the overview names an example the analysis screen has', () => {
+  const read = (name: string) => readFileSync(new URL(`../metrics/dashboard/${name}`, import.meta.url), 'utf8')
+  const app = read('app.js')
+  const analysis = read('analysis.js')
+  const names = [...app.matchAll(/section\('[^\n]*, '([^']+)'\)$/gm)].map(m => m[1]!)
+  expect(names.length).toBe(12)
+  for (const name of names) expect(analysis).toContain(`[${JSON.stringify(name)},`)
+  // 주소의 # 뒤만 쓴다: 서버로 가지 않는다.
+  expect(app).toContain("a.href = 'analysis.html#ex=' + encodeURIComponent(ex)")
 })

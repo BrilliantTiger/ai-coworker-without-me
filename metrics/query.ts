@@ -40,7 +40,7 @@ export function bare(sql: string): string | undefined {
       pad(j)
     } else if (c === "'" || c === '"') {
       // E'…' 는 역슬래시로도 따옴표를 넣는다.
-      const escapes = c === "'" && /[eE]$/.test(sql.slice(0, i)) && !/[A-Za-z0-9_$][eE]$/.test(sql.slice(0, i))
+      const escapes = c === "'" && /[eE]$/.test(sql.slice(0, i)) && !/[A-Za-z0-9_$\u0080-\uffff][eE]$/.test(sql.slice(0, i))
       let j = i + 1
       for (;;) {
         if (j >= sql.length) return undefined
@@ -93,7 +93,9 @@ export function checkSql(input: unknown): Checked {
   if (STARTS.includes(head)) return { ok: true, kind: 'rows', sql }
   if (head === 'explain') {
     // explain [ ( 옵션 … ) | analyze | verbose ] 뒤에 오는 문장도 읽는 문장이어야 한다.
-    const lead = /^\s*explain\b\s*(\([^)]*\))?(\s*\b(analyze|verbose)\b)*/.exec(words)![0]
+    // 괄호로 싼 EXPLAIN 은 PostgreSQL 에 없는 꼴이다.
+    const lead = /^\s*explain\b\s*(\([^)]*\))?(\s*\b(analyze|verbose)\b)*/.exec(words)?.[0]
+    if (lead === undefined) return { ok: false, error: 'EXPLAIN only of a SELECT' }
     if (STARTS.includes(first(words.slice(lead.length)))) return { ok: true, kind: 'explain', sql, body: lead.length }
     return { ok: false, error: 'EXPLAIN only of a SELECT' }
   }

@@ -17,8 +17,13 @@
     <p class="sub">수집 DB 에 직접 묻습니다. 읽기만 되고, 방금 들어온 행도 나옵니다. 설치는 무작위 id 로만 구분하고 사람을 가리는 이름은 어디에도 없습니다.</p>
   </div>
 </header>
-<main class="work">
+<main id="work" class="work">
   <aside id="side" class="side" aria-label="표와 칸">
+    <details id="savedbox" open>
+      <summary>저장한 조회 · 보드</summary>
+      <p id="savednote" class="note" role="status"></p>
+      <div id="saved"><p class="empty">불러오는 중입니다.</p></div>
+    </details>
     <details id="sidebox" open>
       <summary>표와 칸</summary>
       <p class="note">이름을 누르면 편집기에 들어갑니다.</p>
@@ -57,10 +62,12 @@
         </div>
         <p id="info" class="info"></p>
         <span class="grow"></span>
+        <button id="keep" type="button" class="btn">저장</button>
         <button id="share" type="button" class="btn">주소 복사</button>
         <button id="csv" type="button" class="btn">CSV 내려받기</button>
         <button id="json" type="button" class="btn">JSON 내려받기</button>
       </div>
+      <div id="keepbox" class="keepbox" hidden></div>
       <p id="cut" class="cut" hidden></p>
       <div id="tableview" role="tabpanel" aria-labelledby="tabtable">
         <details class="cols"><summary>칸 고르기 · 순서</summary><div id="colpick" class="colpick"></div></details>
@@ -72,10 +79,12 @@
         <p id="chartnote" class="note" role="status"></p>
         <div id="chart" class="chartbox" role="img" aria-label="그래프"></div>
         <div id="chartalt"></div>
+        <section id="drill" class="drill" aria-label="고른 것의 행" hidden></section>
       </div>
     </section>
   </div>
 </main>
+<main id="board" class="board" hidden></main>
 <script src="config.js"></script>
 <script src="vendor/editor.js"></script>
 <script src="vendor/charts.js"></script>

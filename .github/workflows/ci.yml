@@ -119,7 +119,7 @@ jobs:
         env:
           METRICS_TEST_DB: postgres://postgres:ci-only@127.0.0.1:5432/postgres
           METRICS_TEST_DB_REQUIRED: '1'
-        run: bun test --timeout=20000 test/metrics-server.test.ts test/metrics-query.test.ts
+        run: bun test --timeout=20000 test/metrics-server.test.ts test/metrics-query.test.ts test/metrics-saved.test.ts
       - name: Build the dashboard's bundled parts
         # The chart and editor code the analysis page loads from its own origin (no CDN): the bundle must build from the lockfile.
         run: bun metrics/dashboard/build.ts

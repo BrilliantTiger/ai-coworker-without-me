@@ -15,6 +15,10 @@ const whoOf = (iid: string | undefined | null) => iid || 'none'
 export type ErrorGroup = { fp: string; name?: string; place?: string; msg?: string; stack?: string; first_seen: string; last_seen: string; first_v?: string; last_v?: string; count: number }
 export type Stored = MetricEvent & { at: string }
 
+// 저장한 조회(query)와 보드(board). 누가 저장했는지는 없다.
+export type Saved = { id: number; kind: 'query' | 'board'; name: string; body: unknown; created_at: string; updated_at: string; deleted_at?: string }
+export type SavedInput = { id?: number; kind: 'query' | 'board'; name: string; body: unknown }
+
 export interface Store {
   token(hash: string): Promise<Token | undefined>
   // 같은 묶음(batch)이 같은 설치 id 에서 이미 들어왔으면 넣지 않고 false 를 돌려준다.
@@ -25,6 +29,11 @@ export interface Store {
   raw(q: RawQuery): Promise<RawRow[]>
   errors(test: boolean): Promise<ErrorGroup[]>
   lastId(): Promise<number>
+  // 지운 것도 함께 준다(deleted_at 이 있다). 지운 것은 되살릴 수 있고, 때가 지났다고 없애지 않는다.
+  saved(): Promise<Saved[]>
+  // id 가 없으면 새로 넣고, 있으면 같은 종류의 지우지 않은 것을 고친다(없으면 undefined).
+  saveItem(item: SavedInput): Promise<Saved | undefined>
+  markSaved(id: number, deleted: boolean): Promise<Saved | undefined>
 }
 
 export class MemoryStore implements Store {
@@ -70,12 +79,38 @@ export class MemoryStore implements Store {
   async lastId() {
     return this.events.length
   }
+  items: Saved[] = []
+  async saved() {
+    return this.items.map(i => ({ ...i }))
+  }
+  async saveItem(item: SavedInput) {
+    const at = new Date().toISOString()
+    if (item.id === undefined) {
+      const made: Saved = { id: this.items.length + 1, kind: item.kind, name: item.name, body: JSON.parse(JSON.stringify(item.body)), created_at: at, updated_at: at }
+      this.items.push(made)
+      return { ...made }
+    }
+    const found = this.items.find(i => i.id === item.id && i.kind === item.kind && !i.deleted_at)
+    if (!found) return undefined
+    Object.assign(found, { name: item.name, body: JSON.parse(JSON.stringify(item.body)), updated_at: at })
+    return { ...found }
+  }
+  async markSaved(id: number, deleted: boolean) {
+    const found = this.items.find(i => i.id === id)
+    if (!found) return undefined
+    if (deleted) found.deleted_at = new Date().toISOString()
+    else delete found.deleted_at
+    return { ...found }
+  }
 }
 
 const str = (v: unknown) => (typeof v === 'string' ? v : undefined)
 const whoKey = (events: Stored[]) => `i:${str(events[0]?.iid) ?? ''}`
 
 // 연결은 적게 쓴다(DB 가 1GB 다): 쓰기 둘, 읽기 하나. 쓰기 역할은 이 스키마에 넣기만 하고, 읽기 역할은 읽기만 한다.
+type SavedRow = { id: string | number; kind: 'query' | 'board'; name: string; body: unknown; created_at: Date | string; updated_at: Date | string; deleted_at: Date | string | null }
+const savedOf = (r: SavedRow): Saved => ({ id: Number(r.id), kind: r.kind, name: r.name, body: typeof r.body === 'string' ? JSON.parse(r.body) : r.body, created_at: new Date(r.created_at).toISOString(), updated_at: new Date(r.updated_at).toISOString(), ...(r.deleted_at ? { deleted_at: new Date(r.deleted_at).toISOString() } : {}) })
+
 export class PgStore implements Store {
   private rw: SQL
   private ro: SQL
@@ -144,6 +179,20 @@ export class PgStore implements Store {
   async lastId() {
     const rows = (await this.ro`select coalesce(max(id), 0) as id from coworker_metrics.events`) as { id: string | number }[]
     return Number(rows[0]?.id ?? 0)
+  }
+  async saved() {
+    return ((await this.ro`select id, kind, name, body, created_at, updated_at, deleted_at from coworker_metrics.saved order by id`) as SavedRow[]).map(savedOf)
+  }
+  async saveItem(item: SavedInput) {
+    const body = JSON.stringify(item.body)
+    const rows = (item.id === undefined
+      ? await this.rw`insert into coworker_metrics.saved (kind, name, body) values (${item.kind}, ${item.name}, (${body}::text)::jsonb) returning id, kind, name, body, created_at, updated_at, deleted_at`
+      : await this.rw`update coworker_metrics.saved set name = ${item.name}, body = (${body}::text)::jsonb, updated_at = now() where id = ${item.id} and kind = ${item.kind} and deleted_at is null returning id, kind, name, body, created_at, updated_at, deleted_at`) as SavedRow[]
+    return rows[0] ? savedOf(rows[0]) : undefined
+  }
+  async markSaved(id: number, deleted: boolean) {
+    const rows = (await this.rw`update coworker_metrics.saved set deleted_at = case when ${deleted} then now() else null end, updated_at = now() where id = ${id} returning id, kind, name, body, created_at, updated_at, deleted_at`) as SavedRow[]
+    return rows[0] ? savedOf(rows[0]) : undefined
   }
   async close() {
     await Promise.all([this.rw.close(), this.ro.close()])

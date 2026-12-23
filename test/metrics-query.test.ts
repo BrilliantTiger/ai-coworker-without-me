@@ -78,6 +78,13 @@ test('a quote tag in any script, and a parenthesis that closes too early, do not
   // 감싸는 괄호를 닫고 나가는 꼴.
   expect(no('select 1 as g) as q union all select * from (select 2 as g')).toBe('a parenthesis is not closed, or is closed twice')
   expect(no('select (1')).toBe('a parenthesis is not closed, or is closed twice')
+  // 괄호로 싼 EXPLAIN 은 거절한다(전에는 여기서 서버 오류가 났다).
+  expect(no('(explain select 1)')).toBe('EXPLAIN only of a SELECT')
+  expect(no('((explain (analyze) select 1))')).toBe('EXPLAIN only of a SELECT')
+  // 한글 같은 글자 뒤의 e 는 이름의 끝이지 E'…' 의 시작이 아니다.
+  expect(no("explain select 가e'\\'; commit; select 1 -- '")).toMatch(/^one statement/)
+  expect(no("select 가e'\\'; select 2 -- '")).toMatch(/^one statement/)
+  expect(checkSql("select e'it\\'s; one' as v")).toMatchObject({ ok: true })
   expect(no('select 1)')).toBe('a parenthesis is not closed, or is closed twice')
   expect(checkSql("select ')' as a, \"(\" as b, (1 + (2)) -- )\n from (select 1 as \"(\") q")).toMatchObject({ ok: true })
   expect(checkSql('explain (analyze, verbose) select 1')).toMatchObject({ ok: true, kind: 'explain', body: 26 })

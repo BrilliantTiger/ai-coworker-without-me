@@ -95,3 +95,30 @@
   .blabel { padding-top: 0; }
   .builder > summary .about { display: block; margin-left: 0; }
 }
+/* 저장한 조회 · 보드, 그래프에서 고른 것의 행 */
+.work[hidden], .board[hidden], .keepbox[hidden], .drill[hidden] { display: none; }
+.side > details + details { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.srow { display: grid; gap: 2px; padding: 6px 0; border-bottom: 1px solid var(--line); min-width: 0; }
+.srow:last-of-type { border-bottom: 0; }
+.slink { font: inherit; font-weight: 600; color: var(--navy); background: none; border: 0; padding: 0; text-align: left; cursor: pointer; text-decoration: none; overflow-wrap: anywhere; }
+.slink:hover { text-decoration: underline; }
+.slink[aria-current="true"] { box-shadow: inset 3px 0 0 var(--coral); padding-left: 8px; }
+.sname { overflow-wrap: anywhere; }
+.sacts { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
+.sacts select, .newboard input, .keepbox input, .boardhead input { font: inherit; font-size: 13px; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 2px 8px; background: var(--paper); min-width: 0; max-width: 100%; }
+.newboard { grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: center; }
+.gone { margin-top: 12px; color: var(--muted); }
+.gone > summary { cursor: pointer; }
+.keepbox { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; margin: 12px 0 0; padding: 12px 14px; border-left: 3px solid var(--navy); background: var(--soft); border-radius: 0 8px 8px 0; }
+.keepbox input { font-size: 14px; padding: 5px 10px; flex: 1 1 240px; }
+.keepbox .note { flex-basis: 100%; margin: 0; }
+.drill { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
+.drillhead, .boardhead, .tilehead { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; }
+.drillhead h3, .tilehead h3 { font-size: 15px; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
+.drill .btn { margin: 12px 0 6px; }
+.boardhead h2 { margin: 0; overflow-wrap: anywhere; }
+.boardhead { margin-bottom: 6px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); gap: 28px 36px; margin-top: 20px; }
+.tile { min-width: 0; border-top: 2px solid var(--navy); padding-top: 12px; }
+.tile .note { margin: 4px 0 6px; }
+.tilechart { height: 300px; }

@@ -114,6 +114,9 @@ test('what cannot be built is refused with a line that says why', () => {
   expect(err({ from: 'events', where: [{ ref: E('type'), op: 'like', value: 'x' }] })).toBe('where: no such comparison: like')
   expect(err({ from: 'events', where: [{ ref: E('type'), op: '= 1 or 1', value: 'x' }] })).toMatch(/^where: no such comparison/)
   expect(err({ from: 'events', where: [{ ref: E('n'), op: 'eq', value: '1 or 1=1' }] })).toBe('value: not a number')
+  // 너무 긴 수는 JS 에서 Infinity 가 된다. 풀어 쓴 글에 Infinity 가 들어가지 않게 받지 않는다.
+  expect(err({ from: 'events', where: [{ ref: E('n'), op: 'eq', value: '9'.repeat(400) }] })).toBe('value: not a number')
+  expect(err({ from: 'events', where: [{ ref: E('n'), op: 'eq', value: '9'.repeat(41) }] })).toBe('value: not a number')
   expect(err({ from: 'events', where: [{ ref: E('test'), op: 'eq', value: 'maybe' }] })).toBe('value: not true or false')
   expect(err({ from: 'events', where: [{ ref: E('at'), op: 'ge', value: "now(); select pg_sleep(9)" }] })).toMatch(/^value: a date like/)
   expect(err({ from: 'events', where: [{ ref: E('at'), op: 'last_days', value: 0 }] })).toBe('last days: 1 to 3650')

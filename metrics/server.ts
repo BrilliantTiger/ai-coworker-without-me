@@ -21,6 +21,23 @@ import { dayOf, summarize } from './summary'
 // IP 는 쓰기의 속도 제한에만, 메모리에서만 쓴다(앞의 프록시가 X-Forwarded-For 로 넘긴 것). DB 에도 기록에도 넣지 않는다.
 
 export const MAX_BODY = 256 * 1024
+// 저장한 조회 · 보드의 한도.
+export const SAVED = { bytes: 64 * 1024, name: 80, items: 500, board: 24 }
+// 저장할 것의 꼴을 본다. 아는 칸만 남긴다. 틀리면 까닭을 글로 돌려준다.
+export function savedBody(kind: 'query' | 'board', input: unknown): Record<string, unknown> | string {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return 'body: not an object'
+  const b = input as Record<string, unknown>
+  if (kind === 'board') {
+    const items = b.items
+    if (!Array.isArray(items) || items.length > SAVED.board || !items.every(i => Number.isSafeInteger(i) && (i as number) > 0)) return `board: items is a list of at most ${SAVED.board} saved query ids`
+    return { items: [...new Set(items as number[])] }
+  }
+  // 조회 글은 여기서 돌리지 않는다. 열 때 /v1/query 가 다른 조회와 똑같이 검사하고 분석 역할로 돌린다.
+  if (typeof b.sql !== 'string' || !b.sql.trim() || b.sql.length > QUERY.maxSql) return 'query: sql is missing or too long'
+  const chart = b.chart
+  if (chart !== undefined && chart !== null && (typeof chart !== 'object' || Array.isArray(chart) || JSON.stringify(chart).length > 2000)) return 'query: chart is not a small object'
+  return { sql: b.sql, tz: b.tz === 'UTC' ? 'UTC' : 'Asia/Seoul', test: b.test === true, tab: b.tab === 'chart' ? 'chart' : 'table', ...(chart ? { chart } : {}) }
+}
 // 읽기 토큰 하나가 1분에 보낼 수 있는 요청 수.
 const MAX_REQUESTS = 120
 // 원본 행을 한 번에 주는 수(기본, 상한).
@@ -271,6 +288,43 @@ export function createCollector(store: Store, opts: CollectorOptions = {}) {
     }
   }
 
+  // 팀이 이름 붙여 저장한 조회와 보드. 읽기 토큰으로 읽고 쓴다(대시보드에 로그인한 팀이 쓴다). 조회 글과 그래프 설정만 두고 결과는 두지 않는다.
+  // 지우기는 표시만 한다: 되살릴 수 있고, 때가 지났다고 없애지 않는다.
+  async function savedItems(req: Request): Promise<Response> {
+    const headers = cors(req)
+    const token = await auth(req)
+    if (!token) return json(401, { error: 'unauthorized' }, headers)
+    if (token.kind !== 'read') return json(403, { error: 'this token cannot read' }, headers)
+    if (limited(token)) return json(429, { error: 'too many requests' }, headers)
+    if (req.method === 'GET') return json(200, { items: await store.saved() }, headers)
+    let body: { op?: unknown; id?: unknown; kind?: unknown; name?: unknown; body?: unknown }
+    try {
+      const text = await req.text()
+      if (Buffer.byteLength(text) > SAVED.bytes) return json(413, { error: 'too large' }, headers)
+      body = JSON.parse(text) as typeof body
+      if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('shape')
+    } catch {
+      return json(400, { error: 'send JSON: { "op": "save", "kind": "query", "name": "…", "body": { … } }' }, headers)
+    }
+    const id = body.id === undefined ? undefined : Number(body.id)
+    if (id !== undefined && !(Number.isSafeInteger(id) && id > 0)) return json(400, { error: 'bad id' }, headers)
+    if (body.op === 'delete' || body.op === 'restore') {
+      if (id === undefined) return json(400, { error: 'bad id' }, headers)
+      const item = await store.markSaved(id, body.op === 'delete')
+      return item ? json(200, { item }, headers) : json(404, { error: 'no such saved item' }, headers)
+    }
+    if (body.op !== 'save') return json(400, { error: 'op: save, delete or restore' }, headers)
+    const kind = body.kind === 'query' || body.kind === 'board' ? body.kind : undefined
+    const name = typeof body.name === 'string' ? body.name.trim() : ''
+    if (!kind) return json(400, { error: 'kind: query or board' }, headers)
+    if (!name || name.length > SAVED.name || /[\u0000-\u001f]/.test(name)) return json(400, { error: `name: 1 to ${SAVED.name} characters` }, headers)
+    const content = savedBody(kind, body.body)
+    if (typeof content === 'string') return json(400, { error: content }, headers)
+    if (id === undefined && (await store.saved()).filter(i => !i.deleted_at).length >= SAVED.items) return json(400, { error: `at most ${SAVED.items} saved items: delete some first` }, headers)
+    const item = await store.saveItem({ id, kind, name, body: content })
+    return item ? json(200, { item }, headers) : json(404, { error: 'no such saved item' }, headers)
+  }
+
   return async function handle(req: Request): Promise<Response> {
     try {
       const url = new URL(req.url)
@@ -279,6 +333,10 @@ export function createCollector(store: Store, opts: CollectorOptions = {}) {
       if (url.pathname === '/v1/summary' || url.pathname === '/v1/changes' || url.pathname === '/v1/rows') {
         if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(req) })
         if (req.method === 'GET') return await read(req, url)
+      }
+      if (url.pathname === '/v1/saved') {
+        if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(req) })
+        if (req.method === 'GET' || req.method === 'POST') return await savedItems(req)
       }
       if (url.pathname === '/v1/schema' || url.pathname === '/v1/query') {
         if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(req) })

@@ -76,7 +76,8 @@ function build(spec: BuildSpec, catalog: Catalog): Built {
     return { sql: `${a}."${ref.c}"`, kind: kindOf(cols[ref.c!]!), label: ref.c! }
   }
   const scalar = (v: unknown, kind: Kind): string | number | boolean => {
-    if (kind === 'num') return typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v.trim()) ? Number(v) : bad('value: not a number')
+    // 수는 40자리까지만 받는다. 더 길면 JS 의 수로 읽을 때 Infinity 가 되어, 풀어 쓴 글이 깨진다.
+    if (kind === 'num') return typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'string' && /^-?\d{1,40}(\.\d{1,20})?$/.test(v.trim()) && Number.isFinite(Number(v)) ? Number(v) : bad('value: not a number')
     if (kind === 'bool') return v === true || v === 'true' ? true : v === false || v === 'false' ? false : bad('value: not true or false')
     if (typeof v === 'number' && Number.isFinite(v)) v = String(v)
     if (typeof v === 'boolean') v = String(v)
