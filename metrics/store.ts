@@ -75,7 +75,7 @@ export class PgStore implements Store {
         with rows as (
           insert into coworker_metrics.events (at, token_id, type, v, app, os, sid, n, test, fields)
           select (e->>'at')::timestamptz, ${token.id}, e->>'t', e->>'v', e->>'app', e->>'os', e->>'sid', coalesce((e->>'n')::int, 1), coalesce((e->>'test')::boolean, false), e
-          from jsonb_array_elements(${payload}::jsonb) as e
+          from jsonb_array_elements((${payload}::text)::jsonb) as e
           returning id, at, type, v, test, fields
         ), rep as (
           insert into coworker_metrics.reports (event_id, at, token_id, kind, body, screen, via, v, test)
