@@ -122,6 +122,20 @@ test('a bridge the keeper brings back with no environment variable ticks every 5
   expect(kept.threads.get(silent)!.silentNudges).toBe(3)
 })
 
+test('a saved state whose waiting times cannot be read tells nothing and stores no broken count', async () => {
+  const { saved, human, silent } = await waitingState()
+  const th = (id: string) => saved.threads.find(t => t.id === id)!
+  th(human).humanSince = 'not a time'
+  th(silent).messages.findLast(m => m.from === 'me')!.marks!.read_by_ai = 'not a time'
+  const back = restore(saved, { keeper: true, ...timeOptions({}) })
+  ;(back as unknown as { deliver: (...a: unknown[]) => Promise<unknown> }).deliver = async () => ({ type: 'pong' })
+  for (let i = 0; i < 50; i++) tick(back)
+  expect(nudges(await back.wait(50))).toEqual([])
+  const again = JSON.parse(JSON.stringify(back.snapshot())) as SavedBridge
+  expect(again.threads.find(t => t.id === human)!.nudges ?? 0).toBe(0)
+  expect(again.threads.find(t => t.id === silent)!.silentNudges ?? 0).toBe(0)
+})
+
 test('a saved state that an older version left with null counts and hundreds of the same notice is brought back as one notice per conversation', async () => {
   const { saved, human, silent } = await waitingState()
   // 0.27.0 이하의 지킴이가 남긴 꼴: 횟수가 null(NaN 이 저장된 것)이고, 같은 알림이 수백 개 쌓여 있다.
