@@ -28,7 +28,7 @@ export function createDashboard(o: ServeOptions) {
       let body: string | undefined
       if (method === 'POST') {
         body = await req.text()
-        if (body.length > MAX_BODY) return Response.json({ error: 'too large' }, { status: 413 })
+        if (Buffer.byteLength(body) > MAX_BODY) return Response.json({ error: 'too large' }, { status: 413 })
       }
       try {
         const res = await call(`${o.upstream}${url.pathname.slice('/api'.length)}${url.search}`, { method, headers: { authorization: `Bearer ${o.token}`, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) }, body, signal: req.signal })
@@ -40,7 +40,13 @@ export function createDashboard(o: ServeOptions) {
     if (req.method !== 'GET' && req.method !== 'HEAD') return new Response('not found\n', { status: 404 })
     // 화면이 읽는 설정. 수집 서버는 이 서버를 거쳐 부르고, 토큰은 없다.
     if (url.pathname === '/config.js') return new Response("window.METRICS_CONFIG = { url: 'api' }\n", { headers: { 'content-type': TYPES['.js']!, 'cache-control': 'no-store', ...safe } })
-    const path = normalize(decodeURIComponent(url.pathname)).replace(/^[/\\]+/, '') || 'index.html'
+    let decoded: string
+    try {
+      decoded = decodeURIComponent(url.pathname)
+    } catch {
+      return new Response('not found\n', { status: 404, headers: safe })
+    }
+    const path = normalize(decoded).replace(/^[/\\]+/, '') || 'index.html'
     const ext = /\.[a-z0-9]+$/.exec(path)?.[0] ?? ''
     // 화면 파일만 준다: 점으로 시작하는 것, 소스(.ts), 폴더 밖은 없다.
     if (path.split(/[/\\]/).some(part => part.startsWith('.') || part === '..') || !TYPES[ext]) return new Response('not found\n', { status: 404, headers: safe })

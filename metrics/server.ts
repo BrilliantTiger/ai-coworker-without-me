@@ -232,7 +232,7 @@ export function createCollector(store: Store, opts: CollectorOptions = {}) {
     let body: { sql?: unknown; params?: unknown; tz?: unknown; limit?: unknown; test?: unknown; build?: unknown; dry?: unknown }
     try {
       const text = await req.text()
-      if (text.length > MAX_BODY) return json(413, { error: 'too large' }, headers)
+      if (Buffer.byteLength(text) > MAX_BODY) return json(413, { error: 'too large' }, headers)
       body = JSON.parse(text) as typeof body
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('shape')
     } catch {

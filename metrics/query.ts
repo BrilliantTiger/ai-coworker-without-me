@@ -8,7 +8,8 @@ import { COMMON, EVENTS, type Spec } from '../src/metrics-schema'
 
 export const QUERY = { maxSql: 20_000, maxParams: 50, timeoutMs: 8000, wallMs: 12_000, maxRows: 5000, defaultRows: 1000, maxBytes: 4 * 1024 * 1024, concurrent: 2 }
 
-export type Checked = { ok: true; kind: 'rows' | 'explain'; sql: string } | { ok: false; error: string }
+// body: EXPLAIN 일 때, 설명할 문장이 시작하는 자리(explain 과 그 옵션 뒤).
+export type Checked = { ok: true; kind: 'rows' | 'explain'; sql: string; body?: number } | { ok: false; error: string }
 const STARTS = ['select', 'with', 'values', 'table']
 
 // 주석은 빈칸으로, 문자열 · 따옴표 이름 · 달러 따옴표는 FILL 로 바꾼 글. 그 밖의 글자는 자리 그대로 둔다. 닫히지 않았으면 undefined.
@@ -50,9 +51,10 @@ export function bare(sql: string): string | undefined {
       }
       pad(j + 1, FILL)
     } else if (c === '$') {
-      const tag = /^\$([A-Za-z_][A-Za-z0-9_]*)?\$/.exec(sql.slice(i))
+      // 달러 따옴표의 이름표에는 ASCII 밖의 글자도 올 수 있다($가$). 그것을 놓치면 그 안의 ' 를 글의 시작으로 잘못 읽어 뒤의 ; 를 못 본다.
+      const tag = /^\$([A-Za-z_\u0080-\uffff][A-Za-z0-9_\u0080-\uffff]*)?\$/.exec(sql.slice(i))
       // 이름 뒤에 붙은 $ 는 이름의 일부다(a$b$). 매개변수 $1 은 여기 걸리지 않는다.
-      if (tag && !/[A-Za-z0-9_]$/.test(sql.slice(0, i))) {
+      if (tag && !/[A-Za-z0-9_\u0080-\uffff]$/.test(sql.slice(0, i))) {
         const end = sql.indexOf(tag[0], i + tag[0].length)
         if (end < 0) return undefined
         pad(end + tag[0].length, FILL)
@@ -79,13 +81,20 @@ export function checkSql(input: unknown): Checked {
   if (plain.slice(0, end).includes(';')) return { ok: false, error: 'one statement at a time: remove the ";" in the middle' }
   const sql = input.slice(0, end)
   const words = plain.slice(0, end).toLowerCase()
+  // 괄호는 짝이 맞아야 한다. 서버는 조회를 select * from ( … ) limit 으로 감싸 돌리는데, 닫는 괄호가 남으면 그 감싸기 밖으로 나간다.
+  let depth = 0
+  for (const ch of words) {
+    if (ch === '(') depth++
+    else if (ch === ')' && --depth < 0) break
+  }
+  if (depth !== 0) return { ok: false, error: 'a parenthesis is not closed, or is closed twice' }
   const first = (text: string) => /^[\s(]*([a-z]+)/.exec(text)?.[1] ?? ''
   const head = first(words)
   if (STARTS.includes(head)) return { ok: true, kind: 'rows', sql }
   if (head === 'explain') {
     // explain [ ( 옵션 … ) | analyze | verbose ] 뒤에 오는 문장도 읽는 문장이어야 한다.
-    const rest = words.replace(/^\s*explain\b\s*(\([^)]*\))?(\s*\b(analyze|verbose)\b)*/, '')
-    if (STARTS.includes(first(rest))) return { ok: true, kind: 'explain', sql }
+    const lead = /^\s*explain\b\s*(\([^)]*\))?(\s*\b(analyze|verbose)\b)*/.exec(words)![0]
+    if (STARTS.includes(first(words.slice(lead.length)))) return { ok: true, kind: 'explain', sql, body: lead.length }
     return { ok: false, error: 'EXPLAIN only of a SELECT' }
   }
   return { ok: false, error: 'only reading is possible here: start with SELECT, WITH, VALUES, TABLE or EXPLAIN' }
@@ -118,20 +127,26 @@ export class PgAnalyst implements Analyst {
     // 수집(쓰기) 연결과 따로 둔다. 동시에 도는 조회 수 + 취소를 보낼 하나.
     this.sql = new SQL({ url, max: this.limits.concurrent + 1, idleTimeout: 30, connectionTimeout: 15, tls })
   }
-  async run(checked: { kind: 'rows' | 'explain'; sql: string }, params: unknown[], opts: { tz: string; limit: number; test?: boolean }): Promise<Result> {
+  async run(checked: { kind: 'rows' | 'explain'; sql: string; body?: number }, given: unknown[], opts: { tz: string; limit: number; test?: boolean }): Promise<Result> {
     const { timeoutMs, wallMs, maxBytes } = this.limits
     const tz = TZ.test(opts.tz) ? opts.tz : 'Asia/Seoul'
     const limit = opts.limit
-    // 행 수 한도: 조회를 감싸서 하나 더 받아 본다. 줄 주석으로 끝나도 되게 줄을 바꾼다.
-    const prefix = 'select * from (\n'
-    const text = checked.kind === 'rows' ? `${prefix}${checked.sql}\n) as q limit ${limit + 1}` : checked.sql
-    const shift = checked.kind === 'rows' ? prefix.length : 0
+    // 행 수 한도: 조회를 감싸서 하나 더 받아 본다. 줄 주석으로 끝나도 되게 줄을 바꾼다. EXPLAIN 은 설명할 문장을 같은 꼴로 감싼다.
+    // 한도는 매개변수로 넘긴다. 매개변수가 하나라도 있으면 준비된 문장으로 가고, PostgreSQL 은 준비된 문장에 문장 하나만 받는다:
+    // 위의 검사(checkSql)가 무엇을 놓치더라도 여러 문장은 DB 가 거절한다. 그래서 읽기 전용 트랜잭션을 문장으로 빠져나갈 수 없다.
+    const prefix = ' select * from (\n'
+    const cut = checked.kind === 'explain' ? (checked.body ?? 0) : 0
+    const params = [...given, limit + 1]
+    const text = `${checked.sql.slice(0, cut)}${prefix}${checked.sql.slice(cut)}\n) as q limit $${params.length}::int`
+    const shift = prefix.length
     try {
       return await this.sql.begin('read only', async tx => {
         const [{ pid }] = (await tx`select pg_backend_pid() as pid`) as [{ pid: number }]
         // 접속은 여러 조회가 돌려 쓴다. 앞선 조회가 set_config(…, false)로 세션에 남긴 설정(시험 행 보기, search_path 등)을
         // 역할의 기본값으로 되돌린 뒤에 이 조회의 것을 건다. 읽기 전용은 RESET ALL 이 건드리지 않는다.
         await tx.unsafe('reset all')
+        // 앞선 조회가 세션에 잡아 둔 잠금(pg_advisory_lock)도 푼다.
+        await tx.unsafe('select pg_advisory_unlock_all()')
         await tx.unsafe(`set local statement_timeout = ${Math.round(timeoutMs)}`)
         await tx.unsafe(`set local timezone = '${tz}'`)
         // 시험으로 넣은 행은 켰을 때만 보인다(004_analysis.sql 의 행 단위 정책).
@@ -157,6 +172,8 @@ export class PgAnalyst implements Analyst {
             }
             rows.push(row)
           }
+          // 이 조회가 세션에 잡은 잠금은 여기서 푼다(오류로 끝난 조회의 것은 이 접속의 다음 조회 앞에서, 또는 접속이 쉬다 닫힐 때 풀린다).
+          await tx.unsafe('select pg_advisory_unlock_all()')
           return { columns, rows, truncated }
         } finally {
           clearTimeout(timer)

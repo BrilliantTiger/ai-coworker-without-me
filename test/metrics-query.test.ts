@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import { EVENTS } from '../src/metrics-schema'
-import { bare, checkSql, FILL, EVENT_ABOUT, PgAnalyst, QUERY, TABLES, type Result } from '../metrics/query'
+import { bare, checkSql, FILL, EVENT_ABOUT, PgAnalyst, QUERY, TABLES, type Result, SqlError } from '../metrics/query'
 import { createCollector } from '../metrics/server'
 import { MemoryStore, PgStore } from '../metrics/store'
 
@@ -65,6 +65,23 @@ test('the server takes one reading statement: SELECT, WITH, VALUES, TABLE or EXP
   // 자리를 지킨다(오류의 자리를 원문에 맞출 수 있게).
   expect(bare("select 'a;b', 1 -- c;")).toBe(`select ${FILL.repeat(5)}, 1 ${' '.repeat(5)}`)
   expect(checkSql("select 1 where 'a' = 'b' -- why; \n ;")).toMatchObject({ ok: true, sql: "select 1 where 'a' = 'b'" })
+})
+
+test('a quote tag in any script, and a parenthesis that closes too early, do not hide a second statement', () => {
+  const no = (sql: string) => { const c = checkSql(sql); return c.ok ? `accepted: ${sql}` : c.error }
+  // PostgreSQL 은 달러 따옴표의 이름표에 한글 같은 글자도 받는다. 그 안의 ' 는 글의 시작이 아니다.
+  for (const tag of ['$가$', '$tag$', '$é$', '$_1$', '$日本$', '$\u{1F600}$', '$$'])
+    expect(no(`explain select ${tag} ' ${tag}; commit; begin read write; select lo_create(0) -- '`)).toBe('one statement at a time: remove the ";" in the middle')
+  expect(no("select $가$ ' $가$; drop table events -- '")).toMatch(/^one statement/)
+  expect(checkSql("select $가$ it's; one $가$ as v")).toMatchObject({ ok: true, kind: 'rows' })
+  expect(checkSql('select 가$1$ from (select 1 as 가$1$) q')).toMatchObject({ ok: true })
+  // 감싸는 괄호를 닫고 나가는 꼴.
+  expect(no('select 1 as g) as q union all select * from (select 2 as g')).toBe('a parenthesis is not closed, or is closed twice')
+  expect(no('select (1')).toBe('a parenthesis is not closed, or is closed twice')
+  expect(no('select 1)')).toBe('a parenthesis is not closed, or is closed twice')
+  expect(checkSql("select ')' as a, \"(\" as b, (1 + (2)) -- )\n from (select 1 as \"(\") q")).toMatchObject({ ok: true })
+  expect(checkSql('explain (analyze, verbose) select 1')).toMatchObject({ ok: true, kind: 'explain', body: 26 })
+  expect(checkSql('EXPLAIN ANALYZE VERBOSE with x as (select 1) select * from x')).toMatchObject({ ok: true, kind: 'explain', body: 23 })
 })
 
 test('every table column and every event kind in the list has a line that says what it is', () => {
@@ -176,7 +193,8 @@ test.skipIf(!DB)('with PostgreSQL: the analysis role reads the three tables and 
     expect((await one("select to_char(date_trunc('day', at), 'YYYY-MM-DD HH24') from events where id = (select min(id) from events)", { tz: 'UTC' })).rows).toEqual([['2026-12-23 00']])
     expect((await one("select current_setting('timezone')", { tz: 'UTC' })).rows).toEqual([['UTC']])
     expect((await one("select current_setting('timezone')", { tz: "x'; drop table events; --" })).rows).toEqual([['Asia/Seoul']])
-    expect((await one('explain select * from events')).rows[0]![0]).toContain('Seq Scan')
+    // EXPLAIN 도 행 한도로 감싸 돌리므로 맨 위에 Limit 이 붙는다.
+    expect((await one('explain select * from events')).rows.join('\n')).toMatch(/^Limit[\s\S]*Seq Scan on events/)
     expect((await one('values (1, 2), (3, 4)')).rows).toEqual([[1, 2], [3, 4]])
 
     // 시험으로 넣은 행은 따로 거르지 않아도 빠지고, 켜면 보인다. 다른 역할이 보는 것은 그대로다.
@@ -289,6 +307,32 @@ test.skipIf(!DB)('with PostgreSQL: the analysis role reads the three tables and 
     expect((await ask('', { build: { from: 'batches' } })).body.error).toBe('no such table: batches')
     expect((await ask('', { build: { from: 'events', columns: [{ t: 0, c: 'token_id' }] } })).body.error).toBe('no such column: token_id')
     expect((await ask('', { build: 'select 1' })).status).toBe(400)
+
+    // 검사(checkSql)를 건너뛰어도 DB 가 여러 문장을 받지 않는다: 조회는 준비된 문장으로 가고, 준비된 문장은 문장 하나다.
+    // 그래서 읽기 전용 트랜잭션을 commit 으로 끝내고 쓰는 트랜잭션을 새로 열 수 없다.
+    const forged = async (kind: 'rows' | 'explain', sql: string, body?: number) => {
+      try {
+        const got = await analyst.run({ kind, sql, body }, [], { tz: 'Asia/Seoul', limit: 10 })
+        return `ran: ${JSON.stringify(got.rows).slice(0, 80)}`
+      } catch (e) {
+        return e instanceof SqlError ? (e.info.code ?? e.info.error) : `threw ${String(e).slice(0, 80)}`
+      }
+    }
+    expect(await forged('rows', 'select 1; select 2')).toBe('42601')
+    expect(await forged('rows', 'select 1) as q; commit; begin read write; create temp table cm_t (x int); select * from (select 2')).toBe('42601')
+    expect(await forged('explain', 'explain select 1; commit; begin read write; select lo_create(0)', 8)).toBe('42601')
+    expect(await forged('explain', "explain select $가$ ' $가$; commit; begin read write; alter role cm_test_analyst set statement_timeout = 0 -- '", 8)).toBe('42601')
+    expect(await forged('explain', 'explain analyze insert into events (type) values (1)', 16)).toBe('42601')
+    expect(await forged('rows', 'select lo_create(0)')).toBe('25006')
+    expect(await forged('rows', 'select 1 into temp cm_t2')).toMatch(/^(42601|25006|0A000)$/)
+    expect([...(await admin`select 1 from pg_largeobject_metadata`)]).toEqual([])
+    expect([...(await admin`select rolconfig from pg_roles where rolname = 'cm_test_analyst'`)][0]!.rolconfig.join(' ')).toContain('statement_timeout=8s')
+    // EXPLAIN 은 그대로 된다(설명할 문장을 같은 꼴로 감싼다).
+    expect((await one('explain (analyze, verbose) select count(*) from events')).rows.join('\n')).toMatch(/Aggregate[\s\S]*events/)
+    expect((await ask('explain select nope from events')).body).toMatchObject({ error: 'column "nope" does not exist', position: 16 })
+    // 조회가 세션에 잡아 둔 잠금도 다음 조회 앞에서 풀린다.
+    for (let i = 0; i < 4; i++) expect((await one('select pg_try_advisory_lock(4242)')).rows).toEqual([[true]])
+    for (let i = 0; i < 4; i++) expect((await one("select count(*)::int from pg_locks where locktype = 'advisory'")).rows).toEqual([[0]])
 
     // 분석 역할로 읽히는 표는 셋뿐이다(시스템 카탈로그 말고).
     const direct = new SQL({ url: as('cm_test_analyst', 'analyst-pw'), max: 1 })

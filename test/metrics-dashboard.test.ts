@@ -59,6 +59,8 @@ test('nothing else is passed on: no write route, no other method, no other path,
   expect((await d.post('/api/v1/query', '{"sql":"select 1"}', { 'x-coworker-dash': 'yes' })).status).toBe(403)
   expect((await handle0('OPTIONS', '/api/v1/query')).headers.get('access-control-allow-origin')).toBeNull()
   expect((await d.post('/api/v1/query', 'x'.repeat(300 * 1024), DASH)).status).toBe(413)
+  // 크기는 글자 수가 아니라 바이트로 잰다.
+  expect((await d.post('/api/v1/query', '가'.repeat(100 * 1024), DASH)).status).toBe(413)
   expect(d.calls).toEqual([])
 })
 const handle0 = (method: string, path: string) => createDashboard({ dir: DIR, upstream: 'https://collector.test', token: TOKEN, fetch: (async () => Response.json({})) as unknown as typeof fetch })(new Request(`http://dash.test${path}`, { method, headers: { origin: 'https://evil.example', 'access-control-request-headers': 'x-coworker-dash' } }))
@@ -81,6 +83,9 @@ test('only screen files are served: no source, no dot files, nothing outside the
   for (const path of ['/serve.ts', '/build.ts', '/src/vendor-editor.ts', '/.gitignore', '/config.example.ts', '/../server.ts', '/..%2fserver.ts', '/%2e%2e/%2e%2e/package.json', '/vendor/../../server.ts', '/nope.html', '/src'])
     expect([path, (await d.get(path)).status]).toEqual([path, 404])
   expect((await d.post('/index.html', '')).status).toBe(404)
+  // 잘못된 % 표기는 오류 화면(서버의 파일 경로가 찍힌다)이 아니라 없는 것으로 답한다.
+  expect((await d.get('/%E0%A4%A')).status).toBe(404)
+  expect((await d.get('/%')).status).toBe(404)
   const config = await d.get('/config.js')
   expect(await config.text()).toBe("window.METRICS_CONFIG = { url: 'api' }\n")
   expect(d.calls).toEqual([])
