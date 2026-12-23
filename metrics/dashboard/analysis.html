@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>coworker 분석</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="analysis.css">
+</head>
+<body class="an">
+<header class="top">
+  <div>
+    <nav class="nav" aria-label="화면"><a href="./">현황</a><a href="analysis.html" aria-current="page">분석</a></nav>
+    <h1>coworker 분석</h1>
+    <p class="sub">수집 DB 에 직접 묻습니다. 읽기만 되고, 방금 들어온 행도 나옵니다. 설치는 무작위 id 로만 구분하고 사람을 가리는 이름은 어디에도 없습니다.</p>
+  </div>
+</header>
+<main class="work">
+  <aside id="side" class="side" aria-label="표와 칸">
+    <details id="sidebox" open>
+      <summary>표와 칸</summary>
+      <p class="note">이름을 누르면 편집기에 들어갑니다.</p>
+      <div id="schema"><p class="empty">불러오는 중입니다.</p></div>
+    </details>
+  </aside>
+  <div class="bench">
+    <div class="starters">
+      <label>예시에서 시작 <select id="starter"><option value="">고르기…</option></select></label>
+    </div>
+    <div id="editor" class="editor"></div>
+    <div class="runbar">
+      <button id="run" type="button" class="btn primary">돌리기</button>
+      <span class="keys" aria-hidden="true">⌘ / Ctrl + Enter</span>
+      <label>날짜 기준 <select id="tz"><option value="Asia/Seoul">한국 시간</option><option value="UTC">UTC</option></select></label>
+      <label>행 수 <select id="limit"><option value="1000">1,000행까지</option><option value="5000">5,000행까지</option></select></label>
+      <label class="check"><input type="checkbox" id="test"> 시험으로 넣은 것 보기</label>
+      <span id="status" class="status" role="status"></span>
+    </div>
+    <div id="error" class="sqlerror" role="alert" hidden></div>
+    <section id="result" class="result" hidden>
+      <div class="resulthead">
+        <div class="seg" role="tablist" aria-label="결과 보기">
+          <button id="tabtable" type="button" role="tab" aria-selected="true" aria-controls="tableview">표</button>
+          <button id="tabchart" type="button" role="tab" aria-selected="false" aria-controls="chartview">그래프</button>
+        </div>
+        <p id="info" class="info"></p>
+        <span class="grow"></span>
+        <button id="share" type="button" class="btn">주소 복사</button>
+        <button id="csv" type="button" class="btn">CSV 내려받기</button>
+        <button id="json" type="button" class="btn">JSON 내려받기</button>
+      </div>
+      <p id="cut" class="cut" hidden></p>
+      <div id="tableview" role="tabpanel" aria-labelledby="tabtable">
+        <details class="cols"><summary>칸 고르기 · 순서</summary><div id="colpick" class="colpick"></div></details>
+        <div class="scroll"><table id="grid" class="grid"><thead></thead><tbody></tbody></table></div>
+        <div id="pager" class="pager"></div>
+      </div>
+      <div id="chartview" role="tabpanel" aria-labelledby="tabchart" hidden>
+        <div id="chartform" class="chartform"></div>
+        <p id="chartnote" class="note" role="status"></p>
+        <div id="chart" class="chartbox" role="img" aria-label="그래프"></div>
+        <div id="chartalt"></div>
+      </div>
+    </section>
+  </div>
+</main>
+<script src="config.js"></script>
+<script src="vendor/editor.js"></script>
+<script src="vendor/charts.js"></script>
+<script src="analysis.js"></script>
+</body>
+</html>

@@ -38,7 +38,7 @@ If the collection server cannot be reached (for example because your network blo
 
 ### Where it goes, and who runs it
 
-To `https://coworker-metrics.brillianttiger.io`, over HTTPS. The server is run by the coworker team at Brilliant Tiger Corp., the authors of this project, on a virtual server in AWS's Seoul region, and it keeps the events in a PostgreSQL database there. Only the coworker team can read the database. A page only the team can open (company account login) shows the numbers and charts and, under them, each stored event as it is (the fields listed in "Everything that is sent" below: time, install id, version, kind of AI tool and OS, kind of event and its fields); the team can download them as a file. The coworker process sends by itself in the background, on its own timer, whether or not the AI is doing anything: the AI does not send it, has no tool for it, and nothing is put into the AI session because of it. The data is not sold and not given to anyone else. The server's code is in this repository (`metrics/`).
+To `https://coworker-metrics.brillianttiger.io`, over HTTPS. The server is run by the coworker team at Brilliant Tiger Corp., the authors of this project, on a virtual server in AWS's Seoul region, and it keeps the events in a PostgreSQL database there. Only the coworker team can read the database. A page only the team can open (company account login) shows the numbers and charts and, under them, each stored event as it is (the fields listed in "Everything that is sent" below: time, install id, version, kind of AI tool and OS, kind of event and its fields); the team can download them as a file, and can run read-only queries over those stored events (filter, join, count, chart) on the same page. The coworker process sends by itself in the background, on its own timer, whether or not the AI is doing anything: the AI does not send it, has no tool for it, and nothing is put into the AI session because of it. The data is not sold and not given to anyone else. The server's code is in this repository (`metrics/`).
 
 ### Why
 
@@ -137,7 +137,7 @@ Open an issue at https://github.com/BrilliantTiger/ai-coworker-without-me/issues
 
 ### 어디로 가는지, 누가 운영하는지
 
-`https://coworker-metrics.brillianttiger.io`로 HTTPS로 간다. 이 서버는 이 프로젝트를 만든 Brilliant Tiger Corp.의 coworker 팀이 AWS 서울 리전의 가상 서버에서 운영하고, 사건을 그곳의 PostgreSQL 데이터베이스에 둔다. 데이터베이스는 coworker 팀만 읽을 수 있다. 팀만 열 수 있는 화면(회사 계정 로그인)에 숫자와 그래프, 그리고 그 바탕인 사건 하나하나(아래 「보내는 것 전부」의 칸 그대로: 때, 설치 id, 판, AI 도구 · OS 종류, 사건의 종류와 칸)가 보이고, 팀은 그것을 파일로 내려받을 수 있다. 보내는 일은 coworker 프로세스가 자기 타이머로 뒤에서 스스로 한다. AI가 일하고 있든 아니든 같다. AI가 보내지 않고, AI에게는 그런 도구가 없고, 수집 때문에 AI 세션에 들어가는 글도 없다. 팔지 않고 다른 누구에게도 주지 않는다. 서버 코드는 이 저장소(`metrics/`)에 있다.
+`https://coworker-metrics.brillianttiger.io`로 HTTPS로 간다. 이 서버는 이 프로젝트를 만든 Brilliant Tiger Corp.의 coworker 팀이 AWS 서울 리전의 가상 서버에서 운영하고, 사건을 그곳의 PostgreSQL 데이터베이스에 둔다. 데이터베이스는 coworker 팀만 읽을 수 있다. 팀만 열 수 있는 화면(회사 계정 로그인)에 숫자와 그래프, 그리고 그 바탕인 사건 하나하나(아래 「보내는 것 전부」의 칸 그대로: 때, 설치 id, 판, AI 도구 · OS 종류, 사건의 종류와 칸)가 보이고, 팀은 그것을 파일로 내려받을 수 있고, 같은 화면에서 쌓인 사건에 읽기만 하는 조회(거르기 · 잇기 · 세기 · 그래프)를 할 수 있다. 보내는 일은 coworker 프로세스가 자기 타이머로 뒤에서 스스로 한다. AI가 일하고 있든 아니든 같다. AI가 보내지 않고, AI에게는 그런 도구가 없고, 수집 때문에 AI 세션에 들어가는 글도 없다. 팔지 않고 다른 누구에게도 주지 않는다. 서버 코드는 이 저장소(`metrics/`)에 있다.
 
 ### 왜 모으는지
 

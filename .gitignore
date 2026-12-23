@@ -7,3 +7,5 @@ relay/.env
 # 수집 대시보드의 토큰 파일
 metrics/dashboard/config.js
 metrics/dashboard/people.js
+# 분석 화면의 묶은 부품(bun metrics/dashboard/build.ts 가 만든다)
+metrics/dashboard/vendor/

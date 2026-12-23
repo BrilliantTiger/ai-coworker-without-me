@@ -1,0 +1,778 @@
+'use strict'
+// coworker 분석. 수집 DB 에 SELECT 한 문장을 묻고(api/v1/query), 결과를 표와 고른 종류의 그래프로 본다.
+// 받은 값은 모두 textContent 로만 넣는다. 그래프는 캔버스에 그리고 풍선말도 캔버스에 그린다(HTML 로 풀어 넣는 길이 없다).
+;(function () {
+  var cfg = window.METRICS_CONFIG || { url: 'api' }
+  var $ = function (id) { return document.getElementById(id) }
+  var PALETTE = ['#4353c4', '#f2845c', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#8b5fd6', '#ec4647']
+  var NAVY = '#24295c', INK = '#1c1f3a', MUTED = '#5d6183', LINE = '#dcdeea'
+  var PAGE = 100
+  var MAX_SERIES = 8
+  var editor, schema, chart
+  var result = null
+  var view = { sort: null, hidden: {}, order: [], page: 0 }
+  var running = null
+  var pending = null
+
+  // 주소의 # 뒤에 지금 보는 것(조회, 날짜 기준, 그래프 설정)을 싣는다. 그 주소를 받은 팀원에게 같은 것이 열린다.
+  // # 뒤는 서버로 가지 않는다. 결과가 아니라 조회만 실리므로, 여는 사람이 그때의 DB 에 다시 묻는다.
+  function encode(o) { return btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') }
+  function decode(s) { try { return JSON.parse(decodeURIComponent(escape(atob(s.replace(/-/g, '+').replace(/_/g, '/'))))) } catch (e) { return null } }
+  function remember() {
+    if (!result) return
+    var s = { sql: result.sql, tz: $('tz').value, test: $('test').checked, tab: $('chartview').hidden ? 'table' : 'chart', chart: cf }
+    try { history.replaceState(null, '', '#s=' + encode(s)) } catch (e) {}
+  }
+  function fromAddress() {
+    var m = /^#s=([A-Za-z0-9_-]+)$/.exec(location.hash)
+    var s = m && decode(m[1])
+    return s && typeof s.sql === 'string' ? s : null
+  }
+
+  function h(tag, cls, text) {
+    var e = document.createElement(tag)
+    if (cls) e.className = cls
+    if (text !== undefined && text !== null) e.textContent = String(text)
+    for (var i = 3; i < arguments.length; i++) if (arguments[i]) e.appendChild(arguments[i])
+    return e
+  }
+  var fmt = function (n) { return typeof n === 'number' ? n.toLocaleString('ko-KR', { maximumFractionDigits: 3 }) : String(n) }
+  var isNum = function (t) { return /^(bigint|smallint|integer|real|double|numeric)$/.test(t) }
+  var isTime = function (t) { return /^(timestamptz|timestamp|date)$/.test(t) }
+  var pad2 = function (n) { return (n < 10 ? '0' : '') + n }
+
+  // 때는 고른 날짜 기준(한국 시간 / UTC)으로 보인다.
+  function showTime(iso, type) {
+    var d = new Date(iso)
+    if (isNaN(d.getTime())) return String(iso)
+    if (type === 'date' || type === 'timestamp') return String(iso).replace('T', ' ').replace(/(\.000)?Z$/, '').replace(/ 00:00:00$/, '')
+    var shift = $('tz').value === 'UTC' ? 0 : 9 * 60
+    var t = new Date(d.getTime() + shift * 60000)
+    var day = t.getUTCFullYear() + '-' + pad2(t.getUTCMonth() + 1) + '-' + pad2(t.getUTCDate())
+    var clock = pad2(t.getUTCHours()) + ':' + pad2(t.getUTCMinutes()) + ':' + pad2(t.getUTCSeconds())
+    return clock === '00:00:00' ? day : day + ' ' + clock
+  }
+  function show(v, type) {
+    if (v === null || v === undefined) return ''
+    if (typeof v === 'object') return JSON.stringify(v)
+    if (isTime(type) && typeof v === 'string') return showTime(v, type)
+    return String(v)
+  }
+
+  function api(path, body) {
+    var ctl = new AbortController()
+    var p = fetch(cfg.url + path, { method: body ? 'POST' : 'GET', headers: body ? { 'x-coworker-dash': '1', 'content-type': 'application/json' } : { 'x-coworker-dash': '1' }, body: body ? JSON.stringify(body) : undefined, cache: 'no-store', signal: ctl.signal }).then(function (r) {
+      return r.json().catch(function () { return { error: '서버의 답을 읽지 못했습니다(' + r.status + ').' } }).then(function (j) { return { status: r.status, body: j } })
+    })
+    p.abort = function () { ctl.abort() }
+    return p
+  }
+
+  // ── 표와 칸 ──────────────────────────────────────────────────────────────
+  var STARTERS = [
+    ['사건 종류마다 몇 건', "select type as 종류, fields->>'what' as 갈래, sum(n) as 건수\nfrom events\ngroup by 1, 2\norder by 건수 desc"],
+    ['날마다 사건 수와 설치 수', "select date_trunc('day', at)::date as 날, count(*) as 사건, count(distinct iid) as 설치\nfrom events\ngroup by 1\norder by 1"],
+    ['판 · OS 마다 설치 수', 'select v as 판, os, count(distinct iid) as 설치\nfrom events\ngroup by 1, 2\norder by 1, 2'],
+    ['읽기까지 걸린 시간(가운데값, 초)', "select fields->>'stage' as 단계,\n  round((percentile_cont(0.5) within group (order by (fields->>'ms')::int) / 1000)::numeric, 1) as 가운데값_초,\n  count(*) as 건수\nfrom events\nwhere type = 'delay'\ngroup by 1"],
+    ['질문과 그 답 붙이기(events 끼리)', "select q.id, q.at as 물은_때, a.at as 답한_때, a.fields->>'by' as 답한_쪽,\n  round(extract(epoch from a.at - q.at)) as 걸린_초\nfrom events q\njoin events a on a.fields->>'thread' = q.fields->>'thread' and a.sid = q.sid\n  and a.type = 'msg' and a.fields->>'kind' = 'answer' and a.fields->>'dir' = 'in' and a.at > q.at\nwhere q.type = 'msg' and q.fields->>'kind' = 'question' and q.fields->>'dir' = 'out'\norder by q.at desc"],
+    ['오류 묶음', 'select name as 오류, place as 난_곳, count as 횟수, first_v as 처음_판, last_v as 마지막_판, last_seen as 마지막\nfrom errors\norder by last_seen desc'],
+    ['신고 목록', 'select r.at as 때, r.kind as 종류, r.body as 글, r.screen as 화면, r.v as 판, e.iid as 설치\nfrom reports r join events e on e.id = r.event_id\norder by r.at desc'],
+  ]
+  function fieldExpr(f) {
+    if (f.kind === '수') return "(fields->>'" + f.name + "')::bigint as " + f.name
+    if (f.kind === '참 · 거짓') return "(fields->>'" + f.name + "')::boolean as " + f.name
+    return "fields->>'" + f.name + "' as " + f.name
+  }
+  function drawSchema() {
+    var box = $('schema')
+    box.textContent = ''
+    box.appendChild(h('h3', null, '표'))
+    schema.tables.forEach(function (t) {
+      var d = h('details', 'tbl')
+      var sum = h('summary', null, null, h('span', 'name', t.name), h('span', 'about', t.about))
+      d.appendChild(sum)
+      var see = h('button', 'tolink', '이 표의 행 보기')
+      see.type = 'button'
+      see.addEventListener('click', function () { setSql('select *\nfrom ' + t.name + '\norder by ' + (t.columns.some(function (c) { return c.name === 'id' }) ? 'id' : t.columns[0].name) + ' desc\nlimit 100', true) })
+      d.appendChild(see)
+      var ul = h('ul', 'fieldlist')
+      t.columns.forEach(function (c) {
+        var b = h('button', 'ins', c.name)
+        b.type = 'button'
+        b.title = '편집기에 넣기'
+        b.addEventListener('click', function () { editor.insert(c.name) })
+        ul.appendChild(h('li', null, null, b, h('span', 'ftype', c.type), h('span', 'fabout', c.about)))
+      })
+      d.appendChild(ul)
+      box.appendChild(d)
+    })
+    box.appendChild(h('h3', null, '사건의 종류 (events.type) 와 fields 의 칸'))
+    schema.events.forEach(function (ev) {
+      var d = h('details', 'tbl')
+      d.appendChild(h('summary', null, null, h('span', 'name', ev.type), h('span', 'about', ev.about)))
+      var see = h('button', 'tolink', '이 종류의 행 보기')
+      see.type = 'button'
+      see.addEventListener('click', function () {
+        setSql('select id, at, iid, v,\n  ' + ev.fields.map(fieldExpr).join(',\n  ') + "\nfrom events\nwhere type = '" + ev.type + "'\norder by id desc\nlimit 100", true)
+      })
+      d.appendChild(see)
+      var ul = h('ul', 'fieldlist')
+      ev.fields.forEach(function (f) {
+        var b = h('button', 'ins', f.name)
+        b.type = 'button'
+        b.title = "편집기에 fields->>'" + f.name + "' 넣기"
+        b.addEventListener('click', function () { editor.insert("fields->>'" + f.name + "'") })
+        ul.appendChild(h('li', null, null, b, h('span', 'ftype', f.kind), f.values ? h('span', 'fabout', f.values.join(' · ')) : null))
+      })
+      d.appendChild(ul)
+      box.appendChild(d)
+    })
+    box.appendChild(h('h3', null, '모든 사건에 붙는 칸'))
+    box.appendChild(h('p', 'fabout', schema.common.map(function (c) { return c.name }).join(' · ')))
+    box.appendChild(h('p', 'note', '한 번에 ' + fmt(schema.limits.rows) + '행, ' + schema.limits.seconds + '초까지입니다.'))
+    var names = {}
+    schema.tables.forEach(function (t) { names[t.name] = t.columns.map(function (c) { return c.name }) })
+    if (editor.schema) editor.schema(names)
+  }
+
+  // ── 편집기 ──────────────────────────────────────────────────────────────
+  function makeEditor() {
+    var first = "select type as 종류, fields->>'what' as 갈래, sum(n) as 건수\nfrom events\ngroup by 1, 2\norder by 건수 desc"
+    if (window.CoworkerEditor) return window.CoworkerEditor.create($('editor'), { doc: first, onRun: run, label: 'SQL 편집기' })
+    // 편집기 부품을 읽지 못했을 때: 보통 글 상자로 같은 일을 한다.
+    var ta = h('textarea')
+    ta.value = first
+    ta.spellcheck = false
+    ta.setAttribute('aria-label', 'SQL 편집기')
+    ta.addEventListener('keydown', function (e) { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); run() } })
+    $('editor').appendChild(ta)
+    return {
+      get: function () { return ta.value },
+      set: function (t) { ta.value = t },
+      insert: function (t) { ta.setRangeText(t, ta.selectionStart, ta.selectionEnd, 'end'); ta.focus() },
+      goto: function (p) { ta.focus(); ta.setSelectionRange(p - 1, p - 1) },
+      focus: function () { ta.focus() },
+    }
+  }
+  function setSql(text, go) {
+    editor.set(text)
+    if (go) run()
+  }
+
+  // ── 돌리기 ──────────────────────────────────────────────────────────────
+  function run() {
+    if (running) running.abort()
+    var sql = editor.get()
+    var started = Date.now()
+    $('error').hidden = true
+    $('run').disabled = true
+    $('status').textContent = '묻는 중…'
+    var mine = (running = api('/v1/query', { sql: sql, tz: $('tz').value, limit: Number($('limit').value), test: $('test').checked }))
+    mine.then(function (r) {
+      if (running !== mine) return
+      running = null
+      $('run').disabled = false
+      $('status').textContent = ''
+      if (r.status !== 200) return showError(r.body, sql)
+      result = r.body
+      result.sql = sql
+      result.took = Date.now() - started
+      view = { sort: null, hidden: {}, order: result.columns.map(function (_, i) { return i }), page: 0 }
+      drawResult()
+      remember()
+    }, function (e) {
+      if (running !== mine) return
+      running = null
+      $('run').disabled = false
+      $('status').textContent = ''
+      if (e && e.name === 'AbortError') return
+      showError({ error: '수집 서버에 닿지 않습니다. 잠시 뒤 다시 돌려 보세요.' }, sql)
+    })
+  }
+  var KNOWN = [
+    [/^one statement at a time/, '한 번에 한 문장만 돌립니다. 가운데의 ; 를 지워 주세요.'],
+    [/^only reading is possible here/, '여기서는 읽기만 됩니다. SELECT, WITH, VALUES, TABLE, EXPLAIN 으로 시작해 주세요.'],
+    [/^EXPLAIN only of a SELECT/, 'EXPLAIN 은 SELECT 에만 쓸 수 있습니다.'],
+    [/^write a SELECT/, 'SELECT 를 써 주세요.'],
+    [/^a quote or a comment is not closed/, '따옴표나 주석이 닫히지 않았습니다.'],
+    [/^the query was stopped: it ran longer than (\d+) seconds/, '$1초를 넘어 조회를 멈췄습니다. 기간을 좁히거나 거르는 조건을 더해 주세요.'],
+    [/^other queries are running/, '다른 조회가 돌고 있습니다. 잠시 뒤 다시 돌려 주세요.'],
+    [/^too many requests/, '요청이 너무 잦습니다. 1분 뒤 다시 돌려 주세요.'],
+    [/^analysis is not set up/, '이 서버에는 분석용 DB 계정이 아직 없습니다.'],
+    [/^permission denied for (\w+) (\S+)/, '$2 은(는) 분석에서 읽을 수 없습니다(권한 없음).'],
+    [/^cannot execute (.+) in a read-only transaction/, '읽기만 됩니다: $1 은(는) 돌릴 수 없습니다.'],
+  ]
+  function showError(body, sql) {
+    var box = $('error')
+    box.textContent = ''
+    var text = String((body && body.error) || '알 수 없는 오류')
+    var known = null
+    KNOWN.forEach(function (k) { if (!known && k[0].test(text)) known = text.replace(k[0], k[1]).replace(/\. Narrow.*$/, '') })
+    box.appendChild(h('div', 'what', known || text))
+    // PostgreSQL 이 준 글은 그대로도 보인다(찾아보기 쉽게).
+    if (known && body.code) box.appendChild(h('div', 'more', 'PostgreSQL: ' + text))
+    if (body.detail) box.appendChild(h('div', 'more', body.detail))
+    if (body.hint) box.appendChild(h('div', 'more', '도움말: ' + body.hint))
+    if (body.position) {
+      var at = body.position - 1
+      var before = sql.slice(0, at)
+      var line = before.split('\n').length
+      var col = at - before.lastIndexOf('\n')
+      var lineStart = before.lastIndexOf('\n') + 1
+      var lineEnd = sql.indexOf('\n', at)
+      var whole = sql.slice(lineStart, lineEnd < 0 ? sql.length : lineEnd)
+      var word = /^[^\s,()]+/.exec(sql.slice(at))
+      var pre = h('pre')
+      pre.appendChild(document.createTextNode(whole.slice(0, at - lineStart)))
+      pre.appendChild(h('mark', null, word ? word[0] : sql.charAt(at) || ' '))
+      pre.appendChild(document.createTextNode(whole.slice(at - lineStart + (word ? word[0].length : 1))))
+      var go = h('button', 'tolink', line + '번째 줄 ' + col + '번째 글자로 가기')
+      go.type = 'button'
+      go.addEventListener('click', function () { editor.goto(body.position) })
+      box.appendChild(pre)
+      box.appendChild(go)
+    }
+    box.hidden = false
+  }
+
+  // ── 결과 표 ──────────────────────────────────────────────────────────────
+  function sorted() {
+    var rows = result.rows
+    if (!view.sort) return rows
+    var i = view.sort.col, dir = view.sort.dir
+    return rows.slice().sort(function (a, b) {
+      var x = a[i], y = b[i]
+      if (x === null || x === undefined) return y === null || y === undefined ? 0 : 1
+      if (y === null || y === undefined) return -1
+      if (typeof x === 'number' && typeof y === 'number') return (x - y) * dir
+      x = typeof x === 'object' ? JSON.stringify(x) : String(x)
+      y = typeof y === 'object' ? JSON.stringify(y) : String(y)
+      return x < y ? -dir : x > y ? dir : 0
+    })
+  }
+  var shown = function () { return view.order.filter(function (i) { return !view.hidden[i] }) }
+  function drawResult() {
+    $('result').hidden = false
+    var n = result.rows.length
+    $('info').textContent = fmt(n) + '행 · ' + (result.ms < 1000 ? result.ms + '밀리초' : Math.round(result.ms / 100) / 10 + '초')
+    var cut = $('cut')
+    cut.hidden = !result.truncated
+    if (result.truncated === 'rows') cut.textContent = '결과가 더 있습니다. 앞의 ' + fmt(n) + '행만 가져왔습니다(한 번에 ' + fmt(result.limit) + '행까지). 묶거나 거르는 조건을 더하면 전부를 볼 수 있습니다. 내려받는 것도 이 ' + fmt(n) + '행입니다.'
+    if (result.truncated === 'size') cut.textContent = '결과가 너무 커서 앞의 ' + fmt(n) + '행만 가져왔습니다. 칸을 줄이거나 조건을 더해 주세요. 내려받는 것도 이 ' + fmt(n) + '행입니다.'
+    drawPicker()
+    drawGrid()
+    drawChartForm(true)
+    // 주소로 받은 그래프 설정: 칸 번호가 이 결과에 있는 것일 때만 쓴다.
+    if (pending) {
+      var p = pending, n2 = result.columns.length
+      pending = null
+      var inRange = function (i) { return Number.isInteger(i) && i >= -1 && i < n2 }
+      if (p.chart && typeof p.chart === 'object' && KINDS.some(function (k) { return k[0] === p.chart.kind }) && AGGS.some(function (a) { return a[0] === p.chart.agg }) && inRange(p.chart.x) && p.chart.x >= 0 && Array.isArray(p.chart.ys) && p.chart.ys.every(function (y) { return inRange(y) && y >= 0 }) && inRange(p.chart.series) && inRange(p.chart.second) && inRange(p.chart.size)) {
+        var d0 = defaults()
+        cf = { kind: p.chart.kind, x: p.chart.x, ys: p.chart.ys.slice(0, 12), series: p.chart.series, agg: p.chart.agg, sort: /^(none|desc|asc|name)$/.test(p.chart.sort) ? p.chart.sort : d0.sort, top: [0, 5, 10, 20, 50].indexOf(p.chart.top) >= 0 ? p.chart.top : 0, log: p.chart.log === true, labels: p.chart.labels === true, second: p.chart.second, title: typeof p.chart.title === 'string' ? p.chart.title.slice(0, 120) : '', size: p.chart.size }
+        drawChartForm(false)
+      }
+      if (p.tab === 'chart') tab('chart')
+    }
+    if (!$('chartview').hidden) drawChart()
+  }
+  function drawPicker() {
+    var box = $('colpick')
+    box.textContent = ''
+    view.order.forEach(function (ci, pos) {
+      var c = result.columns[ci]
+      var lab = h('label', 'colitem')
+      var cb = h('input')
+      cb.type = 'checkbox'
+      cb.checked = !view.hidden[ci]
+      cb.addEventListener('change', function () { view.hidden[ci] = !cb.checked; view.page = 0; drawGrid() })
+      lab.appendChild(cb)
+      lab.appendChild(document.createTextNode(' ' + c.name))
+      var move = function (by, text, label) {
+        var b = h('button', null, text)
+        b.type = 'button'
+        b.setAttribute('aria-label', c.name + ' ' + label)
+        b.disabled = pos + by < 0 || pos + by >= view.order.length
+        b.addEventListener('click', function (e) {
+          e.preventDefault()
+          var o = view.order
+          o.splice(pos + by, 0, o.splice(pos, 1)[0])
+          drawPicker()
+          drawGrid()
+        })
+        return b
+      }
+      lab.appendChild(move(-1, '◀', '앞으로'))
+      lab.appendChild(move(1, '▶', '뒤로'))
+      box.appendChild(lab)
+    })
+  }
+  function cell(v, type) {
+    var td = h('td')
+    if (v === null || v === undefined) { td.className = 'null'; td.textContent = '없음'; return td }
+    if (typeof v === 'number') { td.className = 'num'; td.textContent = fmt(v); return td }
+    var text = show(v, type)
+    if (typeof v === 'object' || text.length > 90) {
+      var d = h('details', 'long')
+      d.appendChild(h('summary', null, text.slice(0, 80) + (text.length > 80 ? ' …' : '')))
+      d.appendChild(h('pre', 'json', typeof v === 'object' ? JSON.stringify(v, null, 2) : text))
+      td.appendChild(d)
+      return td
+    }
+    td.textContent = text
+    return td
+  }
+  function drawGrid() {
+    var cols = shown()
+    var head = $('grid').tHead, body = $('grid').tBodies[0]
+    head.textContent = ''
+    body.textContent = ''
+    var tr = h('tr')
+    cols.forEach(function (ci) {
+      var c = result.columns[ci]
+      var th = h('th', isNum(c.type) ? 'num' : null, c.name, h('span', 'ctype', c.type))
+      th.tabIndex = 0
+      th.scope = 'col'
+      if (view.sort && view.sort.col === ci) th.setAttribute('aria-sort', view.sort.dir > 0 ? 'ascending' : 'descending')
+      var flip = function () {
+        view.sort = view.sort && view.sort.col === ci ? (view.sort.dir > 0 ? { col: ci, dir: -1 } : null) : { col: ci, dir: 1 }
+        view.page = 0
+        drawGrid()
+      }
+      th.addEventListener('click', flip)
+      th.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip() } })
+      tr.appendChild(th)
+    })
+    head.appendChild(tr)
+    var rows = sorted()
+    var pages = Math.max(1, Math.ceil(rows.length / PAGE))
+    view.page = Math.min(view.page, pages - 1)
+    rows.slice(view.page * PAGE, view.page * PAGE + PAGE).forEach(function (r) {
+      var row = h('tr')
+      cols.forEach(function (ci) { row.appendChild(cell(r[ci], result.columns[ci].type)) })
+      body.appendChild(row)
+    })
+    if (!rows.length) body.appendChild(h('tr', null, null, h('td', 'null', '행이 없습니다.')))
+    var pager = $('pager')
+    pager.textContent = ''
+    if (pages > 1) {
+      var nav = function (text, to) {
+        var b = h('button', 'btn', text)
+        b.type = 'button'
+        b.disabled = to < 0 || to >= pages
+        b.addEventListener('click', function () { view.page = to; drawGrid(); $('grid').scrollIntoView({ block: 'nearest' }) })
+        return b
+      }
+      pager.appendChild(nav('이전', view.page - 1))
+      pager.appendChild(h('span', null, fmt(view.page * PAGE + 1) + '–' + fmt(Math.min(rows.length, (view.page + 1) * PAGE)) + ' / ' + fmt(rows.length) + '행'))
+      pager.appendChild(nav('다음', view.page + 1))
+    }
+  }
+
+  // ── 내려받기 ─────────────────────────────────────────────────────────────
+  function save(name, type, text) {
+    var a = h('a')
+    a.href = URL.createObjectURL(new Blob([text], { type: type }))
+    a.download = name
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(function () { URL.revokeObjectURL(a.href) }, 1000)
+  }
+  var stamp = function () { var d = new Date(); return d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()) + '-' + pad2(d.getHours()) + pad2(d.getMinutes()) }
+  function csv() {
+    var cols = shown()
+    var q = function (v, type) {
+      var s = show(v, type)
+      // 표 계산 앱이 수식으로 읽지 않게 한다(글로 온 값만. 수는 그대로 둔다).
+      if (typeof v !== 'number' && /^[=+\-@\t\r]/.test(s)) s = "'" + s
+      return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s
+    }
+    var lines = [cols.map(function (ci) { return q(result.columns[ci].name) }).join(',')]
+    sorted().forEach(function (r) { lines.push(cols.map(function (ci) { return q(r[ci], result.columns[ci].type) }).join(',')) })
+    // 맨 앞의 BOM: 엑셀이 UTF-8 로 읽어 한글이 깨지지 않는다.
+    save('coworker-' + stamp() + '.csv', 'text/csv;charset=utf-8', '\ufeff' + lines.join('\r\n') + '\r\n')
+  }
+  function json() {
+    var cols = shown()
+    var names = cols.map(function (ci) { return result.columns[ci].name })
+    var dup = names.some(function (n, i) { return names.indexOf(n) !== i })
+    var rows = sorted().map(function (r) {
+      // 같은 이름의 칸이 둘이면 이름표로는 하나가 사라지므로 차례대로 둔다.
+      if (dup) return cols.map(function (ci) { return r[ci] })
+      var o = {}
+      cols.forEach(function (ci, i) { o[names[i]] = r[ci] })
+      return o
+    })
+    save('coworker-' + stamp() + '.json', 'application/json', JSON.stringify({ sql: result.sql, columns: cols.map(function (ci) { return result.columns[ci] }), truncated: result.truncated, rows: rows }, null, 1))
+  }
+
+  // ── 그래프 ──────────────────────────────────────────────────────────────
+  var KINDS = [
+    ['bar', '막대 (나란히)'], ['stack', '막대 (쌓기)'], ['percent', '막대 (100%)'], ['hbar', '가로 막대'], ['line', '선'], ['area', '영역'],
+    ['scatter', '산점도'], ['bubble', '버블'], ['pie', '원'], ['donut', '도넛'], ['hist', '히스토그램'], ['box', '상자 그림'], ['heat', '히트맵'], ['funnel', '깔때기'], ['number', '숫자 하나'], ['pivot', '피벗 표'],
+  ]
+  var AGGS = [['sum', '합'], ['count', '개수'], ['distinct', '고유 수'], ['avg', '평균'], ['median', '중앙값'], ['min', '최소'], ['max', '최대'], ['p90', '90번째 백분위']]
+  var cf = null
+  function quantile(sortedNums, q) {
+    if (!sortedNums.length) return null
+    var pos = (sortedNums.length - 1) * q, lo = Math.floor(pos), hi = Math.ceil(pos)
+    return sortedNums[lo] + (sortedNums[hi] - sortedNums[lo]) * (pos - lo)
+  }
+  function aggregate(values, how) {
+    if (how === 'count') return values.length
+    if (how === 'distinct') { var seen = {}; values.forEach(function (v) { seen[typeof v === 'object' ? JSON.stringify(v) : String(v)] = 1 }); return Object.keys(seen).length }
+    var nums = values.map(Number).filter(function (v) { return isFinite(v) })
+    if (!nums.length) return null
+    if (how === 'sum') return nums.reduce(function (a, b) { return a + b }, 0)
+    if (how === 'avg') return nums.reduce(function (a, b) { return a + b }, 0) / nums.length
+    if (how === 'min') return Math.min.apply(null, nums)
+    if (how === 'max') return Math.max.apply(null, nums)
+    nums.sort(function (a, b) { return a - b })
+    return quantile(nums, how === 'p90' ? 0.9 : 0.5)
+  }
+  function defaults() {
+    var cols = result.columns
+    var nums = cols.map(function (c, i) { return isNum(c.type) ? i : -1 }).filter(function (i) { return i >= 0 })
+    var rest = cols.map(function (_, i) { return i }).filter(function (i) { return nums.indexOf(i) < 0 })
+    var timeCol = cols.findIndex(function (c) { return isTime(c.type) })
+    var x = timeCol >= 0 ? timeCol : rest.length ? rest[0] : 0
+    var ys = nums.filter(function (i) { return i !== x }).slice(0, 1)
+    var others = rest.filter(function (i) { return i !== x })
+    // 묶는 칸이 둘이고 수가 하나면 둘째 칸으로 계열을 나눈다.
+    var series = ys.length === 1 && others.length === 1 && nums.length === 1 ? others[0] : -1
+    return { kind: timeCol >= 0 ? 'line' : 'bar', x: x, ys: ys, series: series, agg: ys.length ? 'sum' : 'count', sort: 'none', top: 0, log: false, labels: false, second: -1, title: '', size: -1 }
+  }
+  function option(value, text, selected) { var o = h('option', null, text); o.value = value; o.selected = !!selected; return o }
+  function field(label, control, wide) { var l = h('label', wide ? 'wide' : null, label); l.appendChild(control); return l }
+  function drawChartForm(reset) {
+    if (reset || !cf) cf = defaults()
+    var box = $('chartform')
+    box.textContent = ''
+    var cols = result.columns
+    var sel = function (key, items, onChange) {
+      var s = h('select')
+      items.forEach(function (it) { s.appendChild(option(it[0], it[1], String(cf[key]) === String(it[0]))) })
+      s.addEventListener('change', function () { cf[key] = /^-?\d+$/.test(s.value) ? Number(s.value) : s.value; if (onChange) onChange(); drawChartForm(false); drawChart() })
+      return s
+    }
+    var colItems = function (none) { return (none ? [[-1, none]] : []).concat(cols.map(function (c, i) { return [i, c.name] })) }
+    var k = cf.kind
+    box.appendChild(field('종류', sel('kind', KINDS)))
+    var xName = k === 'hist' ? '값을 볼 칸' : k === 'scatter' || k === 'bubble' ? 'X (수)' : k === 'number' ? null : k === 'pivot' || k === 'heat' ? '행' : 'X · 이름'
+    if (xName) box.appendChild(field(xName, sel('x', colItems())))
+    if (k !== 'hist') {
+      var fs = h('fieldset', 'wide')
+      fs.appendChild(h('legend', null, k === 'scatter' || k === 'bubble' ? 'Y (수)' : '값 (Y, 여럿 고를 수 있습니다)'))
+      var list = h('div', 'ylist')
+      var single = /^(pie|donut|box|heat|funnel|number|pivot|scatter|bubble)$/.test(k)
+      cols.forEach(function (c, i) {
+        var lab = h('label', 'check')
+        var cb = h('input')
+        cb.type = single ? 'radio' : 'checkbox'
+        cb.name = 'ycol'
+        cb.checked = cf.ys.indexOf(i) >= 0
+        cb.addEventListener('change', function () {
+          if (single) cf.ys = [i]
+          else if (cb.checked) cf.ys.push(i)
+          else cf.ys = cf.ys.filter(function (y) { return y !== i })
+          drawChartForm(false)
+          drawChart()
+        })
+        lab.appendChild(cb)
+        lab.appendChild(document.createTextNode(' ' + c.name))
+        list.appendChild(lab)
+      })
+      fs.appendChild(list)
+      box.appendChild(fs)
+      box.appendChild(field('셈', sel('agg', AGGS)))
+    }
+    if (k === 'bubble') box.appendChild(field('크기 (수)', sel('size', colItems('없음'))))
+    if (!/^(pie|donut|hist|box|funnel|number)$/.test(k)) box.appendChild(field(k === 'pivot' || k === 'heat' ? '열' : '계열 나눔 (색)', sel('series', colItems('없음'))))
+    if (/^(bar|stack|percent|hbar|pie|donut|funnel|box|pivot|heat)$/.test(k)) {
+      box.appendChild(field('정렬', sel('sort', [['none', '결과 그대로'], ['desc', '값 큰 것부터'], ['asc', '값 작은 것부터'], ['name', '이름 순']])))
+      box.appendChild(field('위에서 몇 개', sel('top', [[0, '전부'], [5, '5개'], [10, '10개'], [20, '20개'], [50, '50개']])))
+    }
+    if (/^(bar|line|area)$/.test(k) && cf.ys.length > 1 && cf.series < 0) box.appendChild(field('보조 축에 둘 값', sel('second', [[-1, '없음']].concat(cf.ys.map(function (y) { return [y, cols[y].name] })))))
+    var opts = h('div', 'opts wide')
+    var toggle = function (key, text) {
+      var lab = h('label', 'check')
+      var cb = h('input')
+      cb.type = 'checkbox'
+      cb.checked = !!cf[key]
+      cb.addEventListener('change', function () { cf[key] = cb.checked; drawChart() })
+      lab.appendChild(cb)
+      lab.appendChild(document.createTextNode(' ' + text))
+      return lab
+    }
+    if (/^(bar|hbar|line|area|scatter|bubble)$/.test(k)) opts.appendChild(toggle('log', '로그 축'))
+    if (!/^(number|pivot|hist)$/.test(k)) opts.appendChild(toggle('labels', '값 표시'))
+    box.appendChild(opts)
+    var title = h('input')
+    title.type = 'text'
+    title.value = cf.title
+    title.placeholder = '없으면 비워 둡니다'
+    title.addEventListener('change', function () { cf.title = title.value; drawChart() })
+    box.appendChild(field('제목', title, true))
+  }
+  var keyOf = function (v, type) { return v === null || v === undefined ? '(없음)' : show(v, type) }
+  // X(와 계열)로 묶어 값마다 센 것. { cats, series: [{ name, data }] }
+  function grouped() {
+    var cols = result.columns, x = cf.x, xt = cols[x].type
+    var cats = [], catIndex = {}
+    var seriesDefs = []
+    if (cf.series >= 0) {
+      var y = cf.ys[0]
+      var names = [], seen = {}
+      result.rows.forEach(function (r) { var s = keyOf(r[cf.series], cols[cf.series].type); if (!seen[s]) { seen[s] = 1; names.push(s) } })
+      names.forEach(function (s) { seriesDefs.push({ name: s, y: y, match: s }) })
+    } else cf.ys.forEach(function (y) { seriesDefs.push({ name: cols[y].name, y: y, match: null }) })
+    var buckets = seriesDefs.map(function () { return {} })
+    result.rows.forEach(function (r) {
+      var c = keyOf(r[x], xt)
+      if (!(c in catIndex)) { catIndex[c] = cats.length; cats.push(c) }
+      seriesDefs.forEach(function (sd, si) {
+        if (sd.match !== null && keyOf(r[cf.series], cols[cf.series].type) !== sd.match) return
+        var v = sd.y === undefined ? 1 : r[sd.y]
+        if (v === null || v === undefined) { if (cf.agg !== 'count') return }
+        ;(buckets[si][c] = buckets[si][c] || []).push(v)
+      })
+    })
+    if (!seriesDefs.length) { seriesDefs.push({ name: '개수', y: undefined, match: null }); buckets.push({}); result.rows.forEach(function (r) { var c = keyOf(r[x], xt); (buckets[0][c] = buckets[0][c] || []).push(1) }) }
+    var how = seriesDefs[0].y === undefined ? 'count' : cf.agg
+    var series = seriesDefs.map(function (sd, si) { return { name: sd.name, y: sd.y, data: cats.map(function (c) { return buckets[si][c] ? aggregate(buckets[si][c], how) : null }) } })
+    // 정렬과 위에서 몇 개는 첫 값(계열이 여럿이면 합)으로 한다.
+    var total = cats.map(function (_, i) { return series.reduce(function (a, s) { return a + (s.data[i] || 0) }, 0) })
+    var order = cats.map(function (_, i) { return i })
+    if (cf.sort === 'desc') order.sort(function (a, b) { return total[b] - total[a] })
+    if (cf.sort === 'asc') order.sort(function (a, b) { return total[a] - total[b] })
+    if (cf.sort === 'name') order.sort(function (a, b) { return cats[a] < cats[b] ? -1 : cats[a] > cats[b] ? 1 : 0 })
+    var dropped = 0
+    if (cf.top > 0 && order.length > cf.top) { dropped = order.length - cf.top; order = order.slice(0, cf.top) }
+    return { cats: order.map(function (i) { return cats[i] }), series: series.map(function (s) { return { name: s.name, y: s.y, data: order.map(function (i) { return s.data[i] }) } }), dropped: dropped }
+  }
+  var text = function (size, color) { return { fontFamily: 'Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif', fontSize: size || 12, color: color || MUTED } }
+  function base() {
+    return {
+      color: PALETTE, animation: false, textStyle: text(12, INK),
+      title: cf.title ? { text: cf.title, left: 0, top: 0, textStyle: { fontFamily: text().fontFamily, fontSize: 15, fontWeight: 600, color: INK } } : undefined,
+      tooltip: { renderMode: 'richText', backgroundColor: INK, borderWidth: 0, textStyle: { fontFamily: text().fontFamily, fontSize: 13, color: '#fff' }, confine: true },
+      grid: { left: 8, right: 16, top: cf.title ? 64 : 40, bottom: 8, containLabel: true },
+    }
+  }
+  var axisCommon = function () { return { axisLine: { lineStyle: { color: LINE } }, axisTick: { show: false }, axisLabel: text(11), splitLine: { lineStyle: { color: LINE } }, nameTextStyle: text(11) } }
+  function note(msg) { $('chartnote').textContent = msg || '' }
+  function drawChart() {
+    if (!result) return
+    var el = $('chart'), alt = $('chartalt')
+    alt.textContent = ''
+    note('')
+    var k = cf.kind, cols = result.columns
+    var needY = !/^(hist)$/.test(k)
+    if (!result.rows.length) { el.hidden = true; return note('행이 없어 그릴 것이 없습니다.') }
+    if (needY && !cf.ys.length && cf.agg !== 'count') { cf.agg = 'count' }
+    var notes = []
+    if (k === 'number' || k === 'pivot') {
+      el.hidden = true
+      if (chart) { chart.dispose(); chart = null }
+      if (k === 'number') {
+        var y = cf.ys[0]
+        var v = aggregate(result.rows.map(function (r) { return y === undefined ? 1 : r[y] }).filter(function (v) { return v !== null && v !== undefined }), y === undefined ? 'count' : cf.agg)
+        alt.appendChild(h('div', 'bignum', v === null ? '—' : fmt(Math.round(v * 100) / 100)))
+        alt.appendChild(h('div', 'bigname', cf.title || (y === undefined ? '행 수' : cols[y].name + ' · ' + AGGS.filter(function (a) { return a[0] === cf.agg })[0][1])))
+        return
+      }
+      var g = grouped()
+      var t = h('table', 'pivot'), hr = h('tr', null, null, h('th', null, cols[cf.x].name))
+      g.series.forEach(function (s) { var th = h('th', 'num', s.name); hr.appendChild(th) })
+      t.appendChild(h('thead', null, null, hr))
+      var tb = h('tbody')
+      g.cats.forEach(function (c, i) {
+        var tr = h('tr', null, null, h('th', 'rowhead', c))
+        g.series.forEach(function (s) { tr.appendChild(h('td', 'num', s.data[i] === null ? '' : fmt(Math.round(s.data[i] * 100) / 100))) })
+        tb.appendChild(tr)
+      })
+      t.appendChild(tb)
+      alt.appendChild(h('div', 'scroll', null, t))
+      if (g.dropped) note('위에서 ' + cf.top + '개만 보입니다(' + g.dropped + '개 더 있음).')
+      return
+    }
+    if (!window.CoworkerCharts) { el.hidden = true; return note('그래프 부품을 읽지 못했습니다. 표로 보거나 「피벗 표」 · 「숫자 하나」를 골라 주세요.') }
+    el.hidden = false
+    if (!chart) chart = window.CoworkerCharts.init(el, null, { renderer: 'canvas' })
+    var o = base()
+    var label = cf.labels ? { show: true, fontSize: 11, color: INK, fontFamily: text().fontFamily } : { show: false }
+    var valueAxis = function (name) { return Object.assign(axisCommon(), { type: cf.log ? 'log' : 'value', name: name || '', minorSplitLine: { show: false } }) }
+    if (/^(bar|stack|percent|hbar|line|area)$/.test(k)) {
+      var g2 = grouped()
+      if (g2.series.length > MAX_SERIES) { notes.push('계열이 ' + g2.series.length + '개라 앞의 ' + MAX_SERIES + '개만 그렸습니다. 조회에서 줄이거나 「피벗 표」로 보세요.'); g2.series = g2.series.slice(0, MAX_SERIES) }
+      if (g2.dropped) notes.push('위에서 ' + cf.top + '개만 보입니다(' + g2.dropped + '개 더 있음).')
+      if (k === 'percent') {
+        var sums = g2.cats.map(function (_, i) { return g2.series.reduce(function (a, s) { return a + (s.data[i] || 0) }, 0) })
+        g2.series.forEach(function (s) { s.data = s.data.map(function (v, i) { return sums[i] ? Math.round(((v || 0) / sums[i]) * 1000) / 10 : 0 }) })
+      }
+      var cat = Object.assign(axisCommon(), { type: 'category', data: g2.cats, splitLine: { show: false }, axisLabel: Object.assign(text(11), { hideOverlap: true }) })
+      var horizontal = k === 'hbar'
+      var val = valueAxis()
+      if (k === 'percent') { val.max = 100; val.axisLabel = Object.assign(text(11), { formatter: '{value}%' }); val.type = 'value' }
+      var secondOn = cf.second >= 0 && /^(bar|line|area)$/.test(k) && g2.series.length > 1
+      if (horizontal) { o.yAxis = Object.assign(cat, { inverse: true }); o.xAxis = val } else { o.xAxis = cat; o.yAxis = secondOn ? [val, Object.assign(valueAxis(cols[cf.second].name), { splitLine: { show: false } })] : val }
+      o.tooltip.trigger = 'axis'
+      o.tooltip.axisPointer = { type: k === 'line' || k === 'area' ? 'line' : 'shadow', lineStyle: { color: MUTED }, shadowStyle: { color: 'rgba(36,41,92,0.07)' } }
+      var one = g2.series.length === 1
+      o.legend = one ? undefined : { top: cf.title ? 30 : 4, left: 0, icon: 'roundRect', itemWidth: 10, itemHeight: 10, textStyle: text(12, INK) }
+      o.series = g2.series.map(function (s) {
+        var isLine = k === 'line' || k === 'area'
+        return {
+          name: s.name, type: isLine ? 'line' : 'bar', data: s.data,
+          stack: k === 'stack' || k === 'percent' ? 'all' : k === 'area' && g2.series.length > 1 ? 'all' : undefined,
+          yAxisIndex: secondOn && s.y === cf.second ? 1 : 0,
+          areaStyle: k === 'area' ? { opacity: one ? 0.18 : 0.6 } : undefined,
+          lineStyle: { width: 2 }, symbol: 'circle', symbolSize: 8, showSymbol: g2.cats.length <= 40, connectNulls: false,
+          barMaxWidth: 36, itemStyle: Object.assign(isLine ? {} : { borderRadius: k === 'stack' || k === 'percent' ? 0 : horizontal ? [0, 4, 4, 0] : [4, 4, 0, 0], borderColor: '#fff', borderWidth: k === 'stack' || k === 'percent' ? 1 : 0 }, one ? { color: NAVY } : {}),
+          label: Object.assign({}, label, { position: isLine ? 'top' : horizontal ? 'right' : k === 'stack' || k === 'percent' ? 'inside' : 'top', color: k === 'stack' || k === 'percent' ? '#fff' : INK }),
+        }
+      })
+      if (secondOn) notes.push('축이 둘입니다: 왼쪽과 오른쪽의 눈금이 달라 높이를 서로 견주면 안 됩니다.')
+    } else if (k === 'scatter' || k === 'bubble') {
+      var yi = cf.ys[0]
+      if (yi === undefined || !isNum(cols[cf.x].type) && !isTime(cols[cf.x].type)) { el.hidden = true; return note('산점도는 X 와 Y 가 모두 수여야 합니다. X 와 Y 에 수인 칸을 골라 주세요.') }
+      var groups = {}, order2 = []
+      var sizes = []
+      result.rows.forEach(function (r) {
+        var xv = isTime(cols[cf.x].type) ? Date.parse(r[cf.x]) : Number(r[cf.x]), yv = Number(r[yi])
+        if (!isFinite(xv) || !isFinite(yv) || r[cf.x] === null || r[yi] === null) return
+        var s = cf.series >= 0 ? keyOf(r[cf.series], cols[cf.series].type) : cols[yi].name
+        if (!groups[s]) { groups[s] = []; order2.push(s) }
+        var size = k === 'bubble' && cf.size >= 0 ? Number(r[cf.size]) : null
+        if (size !== null && isFinite(size)) sizes.push(size)
+        groups[s].push([xv, yv, size])
+      })
+      if (order2.length > 3) notes.push('계열이 ' + order2.length + '개라 앞의 3개만 그렸습니다(점이 겹치면 색을 가리기 어렵습니다).')
+      order2 = order2.slice(0, 3)
+      var maxSize = sizes.length ? Math.max.apply(null, sizes) : 1
+      o.xAxis = Object.assign(valueAxis(cols[cf.x].name), { type: isTime(cols[cf.x].type) ? 'time' : cf.log ? 'log' : 'value', scale: true, nameLocation: 'middle', nameGap: 28 })
+      o.yAxis = Object.assign(valueAxis(cols[yi].name), { scale: true })
+      o.grid.bottom = 28
+      o.tooltip.trigger = 'item'
+      o.legend = order2.length > 1 ? { top: cf.title ? 30 : 4, left: 0, icon: 'circle', itemWidth: 10, itemHeight: 10, textStyle: text(12, INK) } : undefined
+      o.series = order2.map(function (s) {
+        return { name: s, type: 'scatter', data: groups[s], symbolSize: k === 'bubble' && cf.size >= 0 ? function (d) { return 8 + 36 * Math.sqrt(Math.max(0, d[2] || 0) / (maxSize || 1)) } : 9, itemStyle: Object.assign({ opacity: 0.8, borderColor: '#fff', borderWidth: 2 }, order2.length === 1 ? { color: NAVY } : {}), label: Object.assign({}, label, { position: 'top', formatter: function (p) { return fmt(p.value[1]) } }) }
+      })
+    } else if (k === 'pie' || k === 'donut' || k === 'funnel') {
+      var g3 = grouped()
+      var s0 = g3.series[0]
+      var items = g3.cats.map(function (c, i) { return { name: c, value: s0.data[i] } }).filter(function (d) { return d.value !== null && d.value > 0 })
+      if (k !== 'funnel' && items.length > MAX_SERIES) {
+        // 조각이 많으면 작은 것들을 「그 밖」으로 모은다(회색).
+        items.sort(function (a, b) { return b.value - a.value })
+        var rest = items.slice(MAX_SERIES - 1).reduce(function (a, d) { return a + d.value }, 0)
+        notes.push('조각이 ' + items.length + '개라 작은 ' + (items.length - MAX_SERIES + 1) + '개를 「그 밖」으로 모았습니다.')
+        items = items.slice(0, MAX_SERIES - 1).concat([{ name: '그 밖', value: rest, itemStyle: { color: '#b9bccd' } }])
+      }
+      if (g3.dropped) notes.push('위에서 ' + cf.top + '개만 보입니다(' + g3.dropped + '개 더 있음).')
+      o.tooltip.trigger = 'item'
+      o.grid = undefined
+      o.legend = { top: cf.title ? 30 : 4, left: 0, type: 'scroll', icon: 'roundRect', itemWidth: 10, itemHeight: 10, textStyle: text(12, INK) }
+      var lab2 = { show: true, fontFamily: text().fontFamily, fontSize: 12, color: INK, formatter: cf.labels ? '{b}  {c} ({d}%)' : '{b}' }
+      if (k === 'funnel') {
+        if (items.length > 12) { notes.push('단계가 ' + items.length + '개라 앞의 12개만 그렸습니다.'); items = items.slice(0, 12) }
+        o.series = [{ type: 'funnel', data: items, sort: cf.sort === 'none' ? 'none' : 'descending', top: cf.title ? 70 : 44, bottom: 10, left: '8%', width: '74%', gap: 2, minSize: '2%', label: Object.assign({}, lab2, { position: 'right', formatter: cf.labels ? '{b}  {c}' : '{b}' }), itemStyle: { borderColor: '#fff', borderWidth: 2 }, color: PALETTE }]
+      } else o.series = [{ type: 'pie', data: items, radius: k === 'donut' ? ['46%', '70%'] : '70%', center: ['50%', '56%'], label: lab2, labelLine: { lineStyle: { color: LINE } }, itemStyle: { borderColor: '#fff', borderWidth: 2 } }]
+    } else if (k === 'hist') {
+      if (!isNum(cols[cf.x].type)) { el.hidden = true; return note('히스토그램은 수인 칸의 분포를 봅니다. 「값을 볼 칸」에 수인 칸을 골라 주세요.') }
+      var vals = result.rows.map(function (r) { return r[cf.x] }).filter(function (v) { return typeof v === 'number' && isFinite(v) })
+      if (!vals.length) { el.hidden = true; return note('수가 없어 그릴 것이 없습니다.') }
+      var lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals)
+      var bins = Math.min(40, Math.max(5, Math.ceil(Math.log2(vals.length) + 1)))
+      var step = (hi - lo) / bins || 1
+      var counts = []
+      for (var b = 0; b < bins; b++) counts.push(0)
+      vals.forEach(function (v) { counts[Math.min(bins - 1, Math.floor((v - lo) / step))]++ })
+      var r3 = function (n) { return Math.round(n * 100) / 100 }
+      o.xAxis = Object.assign(axisCommon(), { type: 'category', data: counts.map(function (_, i) { return fmt(r3(lo + i * step)) + '–' + fmt(r3(lo + (i + 1) * step)) }), splitLine: { show: false }, name: cols[cf.x].name, nameLocation: 'middle', nameGap: 30, axisLabel: Object.assign(text(11), { hideOverlap: true }) })
+      o.yAxis = Object.assign(axisCommon(), { type: 'value', name: '행 수' })
+      o.grid.bottom = 30
+      o.tooltip.trigger = 'axis'
+      o.tooltip.axisPointer = { type: 'shadow', shadowStyle: { color: 'rgba(36,41,92,0.07)' } }
+      o.series = [{ type: 'bar', name: '행 수', data: counts, barCategoryGap: '4%', itemStyle: { color: NAVY, borderRadius: [4, 4, 0, 0] } }]
+    } else if (k === 'box') {
+      var yb = cf.ys[0]
+      if (yb === undefined || !isNum(cols[yb].type)) { el.hidden = true; return note('상자 그림은 묶음마다 수의 퍼짐을 봅니다. 값에 수인 칸을 하나 골라 주세요.') }
+      var byCat = {}, catList = []
+      result.rows.forEach(function (r) {
+        var c = keyOf(r[cf.x], cols[cf.x].type)
+        if (typeof r[yb] !== 'number') return
+        if (!byCat[c]) { byCat[c] = []; catList.push(c) }
+        byCat[c].push(r[yb])
+      })
+      if (cf.sort === 'name') catList.sort()
+      if (cf.top > 0) catList = catList.slice(0, cf.top)
+      if (catList.length > 30) { notes.push('묶음이 ' + catList.length + '개라 앞의 30개만 그렸습니다.'); catList = catList.slice(0, 30) }
+      var five = catList.map(function (c) { var a = byCat[c].slice().sort(function (p, q) { return p - q }); return [a[0], quantile(a, 0.25), quantile(a, 0.5), quantile(a, 0.75), a[a.length - 1]] })
+      o.xAxis = Object.assign(axisCommon(), { type: 'category', data: catList, splitLine: { show: false } })
+      o.yAxis = Object.assign(valueAxis(cols[yb].name), { type: 'value', scale: true })
+      o.tooltip.trigger = 'item'
+      o.series = [{ type: 'boxplot', name: cols[yb].name, data: five, itemStyle: { color: '#e9eaf5', borderColor: NAVY, borderWidth: 2 }, boxWidth: [10, 44] }]
+      notes.push('상자: 아래 사분위–가운데값–위 사분위, 수염: 최소–최대. 결과의 행 하나하나로 셉니다(조회에서 이미 묶었으면 묶음이 값 하나입니다).')
+    } else if (k === 'heat') {
+      if (cf.series < 0) { el.hidden = true; return note('히트맵은 행과 열이 만나는 칸을 색으로 봅니다. 「열」에 칸을 골라 주세요.') }
+      var g4 = grouped()
+      var ys4 = g4.series.map(function (s) { return s.name }).slice(0, 40)
+      var data4 = [], max4 = 0
+      g4.series.slice(0, 40).forEach(function (s, yi2) { s.data.forEach(function (v, xi) { if (v !== null) { data4.push([xi, yi2, Math.round(v * 100) / 100]); if (v > max4) max4 = v } }) })
+      o.xAxis = Object.assign(axisCommon(), { type: 'category', data: g4.cats, splitArea: { show: false }, splitLine: { show: false } })
+      o.yAxis = Object.assign(axisCommon(), { type: 'category', data: ys4, splitLine: { show: false } })
+      o.grid.right = 90
+      o.tooltip.trigger = 'item'
+      // 크기는 한 색의 밝기로: 옅은 남색에서 짙은 남색으로.
+      o.visualMap = { min: 0, max: max4 || 1, calculable: false, orient: 'vertical', right: 0, top: 'middle', itemHeight: 140, text: [fmt(max4 || 1), '0'], inRange: { color: ['#e9eaf5', '#9aa0d0', '#4a54a6', NAVY] }, textStyle: text(11) }
+      o.series = [{ type: 'heatmap', data: data4, itemStyle: { borderColor: '#fff', borderWidth: 2 }, label: Object.assign({}, label, { color: INK }) }]
+    }
+    note(notes.join(' '))
+    chart.setOption(o, true)
+    chart.resize()
+    remember()
+  }
+
+  function tab(which) {
+    var t = which === 'table'
+    $('tabtable').setAttribute('aria-selected', String(t))
+    $('tabchart').setAttribute('aria-selected', String(!t))
+    $('tableview').hidden = !t
+    $('chartview').hidden = t
+    if (!t && result) drawChart()
+    remember()
+  }
+
+  // ── 시작 ────────────────────────────────────────────────────────────────
+  editor = makeEditor()
+  STARTERS.forEach(function (s, i) { $('starter').appendChild(option(i, s[0])) })
+  $('starter').addEventListener('change', function () { var s = STARTERS[Number($('starter').value)]; if (s) setSql(s[1], true); $('starter').value = '' })
+  $('run').addEventListener('click', run)
+  $('tabtable').addEventListener('click', function () { tab('table') })
+  $('tabchart').addEventListener('click', function () { tab('chart') })
+  $('share').addEventListener('click', function () {
+    remember()
+    var done = function (ok) { $('share').textContent = ok ? '주소를 복사했습니다' : '주소창의 주소를 복사해 주세요'; setTimeout(function () { $('share').textContent = '주소 복사' }, 2500) }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(location.href).then(function () { done(true) }, function () { done(false) })
+    else done(false)
+  })
+  $('csv').addEventListener('click', csv)
+  $('json').addEventListener('click', json)
+  ;['tz', 'test', 'limit'].forEach(function (id) { $(id).addEventListener('change', function () { if (result) run() }) })
+  window.addEventListener('resize', function () { if (chart) chart.resize() })
+  if (window.matchMedia('(max-width: 980px)').matches) $('sidebox').open = false
+  api('/v1/schema').then(function (r) {
+    if (r.status !== 200) { $('schema').textContent = ''; $('schema').appendChild(h('p', 'empty', r.status === 503 ? '이 서버에는 분석용 DB 계정이 아직 없습니다.' : '표 목록을 읽지 못했습니다(' + r.status + ').')); return }
+    schema = r.body
+    drawSchema()
+  }, function () { $('schema').textContent = ''; $('schema').appendChild(h('p', 'empty', '수집 서버에 닿지 않습니다.')) })
+  pending = fromAddress()
+  if (pending) {
+    editor.set(pending.sql)
+    if (pending.tz === 'UTC') $('tz').value = 'UTC'
+    $('test').checked = pending.test === true
+  }
+  run()
+})()

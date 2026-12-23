@@ -458,7 +458,7 @@
   }
 
   function get(path) {
-    return fetch(cfg.url + path, { headers: { authorization: 'Bearer ' + cfg.token }, cache: 'no-store' }).then(function (r) {
+    return fetch(cfg.url + path, { headers: { 'x-coworker-dash': '1' }, cache: 'no-store' }).then(function (r) {
       if (!r.ok) throw new Error(String(r.status))
       return r.json()
     })
@@ -487,7 +487,7 @@
   }
   function start() {
     var mine = ++round
-    if (!cfg.url || !cfg.token) return fail('config.js 에 수집 서버 주소와 읽기 토큰이 없습니다.')
+    if (!cfg.url) return fail('config.js 에 수집 서버를 부를 주소가 없습니다.')
     load().then(function () { watch(mine) }, function (e) {
       live.textContent = '○ 끊김'
       fail(e.message === '401' ? '읽기 토큰이 맞지 않습니다(401).' : '수집 서버에 닿지 않습니다. 잠시 뒤 다시 겁니다.')
