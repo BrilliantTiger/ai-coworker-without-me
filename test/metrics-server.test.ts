@@ -248,8 +248,8 @@ test.skipIf(!DB)('with PostgreSQL: the schema file, the two roles, the same numb
     await post(SCENARIO_TWO, WRITE2)
     expectScenario(await summary())
     expect((await admin`select count(*)::int as n from coworker_metrics.events`)[0].n).toBe(SCENARIO_ONE.length + SCENARIO_TWO.length)
-    expect(await admin`select kind, body, test from coworker_metrics.reports order by id`).toMatchObject([{ kind: 'bug', body: '<script>alert(1)</script> 창이 닫힌다', test: false }, { kind: 'idea', body: 'only a test', test: true }])
-    expect(await admin`select fp, count::int as count, first_v, last_v from coworker_metrics.errors where not test`).toMatchObject([{ fp: 'fp000001', count: 6, first_v: '0.27.0', last_v: '0.27.1' }])
+    expect([...(await admin`select kind, body, test from coworker_metrics.reports order by id`)].map(r => ({ ...r }))).toEqual([{ kind: 'bug', body: '<script>alert(1)</script> 창이 닫힌다', test: false }, { kind: 'idea', body: 'only a test', test: true }])
+    expect([...(await admin`select fp, count::int as count, first_v, last_v from coworker_metrics.errors where not test`)].map(r => ({ ...r }))).toEqual([{ fp: 'fp000001', count: 6, first_v: '0.27.0', last_v: '0.27.1' }])
     // 읽기 역할은 쓰지 못하고, 쓰기 역할은 토큰을 만들거나 고치지 못하고 사건을 지우지 못한다.
     const reader = new SQL({ url: as('cm_test_reader', 'reader-pw'), max: 1 })
     const writer = new SQL({ url: as('cm_test_writer', 'writer-pw'), max: 1 })
