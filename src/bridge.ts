@@ -1123,7 +1123,7 @@ export const cleanName = (name: unknown) => (typeof name === 'string' ? name.rep
 // 이름을 되풀이해 바꾸는 것을 막는다: 한 세션이 1분에 이만큼까지.
 const RENAMES_PER_MIN = 6
 // 다른 PC의 시계가 앞서 있어도 이름이 그 시각에 묶이지 않게, 이만큼 넘게 앞선 때는 지금으로 본다.
-const NAME_AHEAD_MS = 60_000
+const NAME_AHEAD_MS = 10 * 365 * 86_400_000
 const savedPeer = (p: Peer) => ({
   key: p.key,
   name: p.name,
@@ -1339,10 +1339,12 @@ export class Bridge {
     if (metricsOn()) track(t, { ...this.mctx(), ...fields })
   }
   // 연결 기록에 남는 줄을 센다. 그 줄이 게스트에 관한 것이면 세지 않는다. 상대는 해시한 id 로만 싣는다.
+  private goneGuests = new Set<string>()
   private countLink(event: string, f: Record<string, unknown>) {
     if (event === 'refused_guest' || event === 'guest_promoted') return
     const peer = typeof f.id === 'string' ? [...this.peers.values()].find(p => peerId(p.key) === f.id) : undefined
-    if (peer?.guest) return
+    // 연결이 끝나 목록에서 빠진 게스트에 관한 줄(「ended」)도 세지 않는다.
+    if (peer ? peer.guest : typeof f.id === 'string' && this.goneGuests.has(f.id)) return
     fromLinkLog(event, f, { ...this.mctx(), peer: this.mpeer(peer?.key) })
   }
   // 사람이 대화 보기 화면에서 그 대화를 본 때. 결정하기 전에 원문을 열었는지 센다.
@@ -2049,6 +2051,8 @@ export class Bridge {
       reply = await this.sayHello(peer, { token: code.token, ...(wantPrivate ? { private: true } : {}) })
     } catch (e) {
       this.forgetGiven(peer)
+      // 게스트 접근키로 들어가려다 실패한 것도 게스트 연결에 관한 것이다. 세지 않는다.
+      if (peer.guest) this.goneGuests.add(peerId(peer.key))
       this.log.write('connect_failed', { id: peerId(peer.key), peer: peer.name, kind: peer.lastError?.kind, detail: peer.lastError?.detail, addrs: peer.addrs, port: peer.port })
       if (e instanceof DeliveryError && e.reason === 'rejected')
         throw new Error('the other session refused this code; it was already used, expired, or that bridge was reopened. Ask for a new code')
@@ -3933,6 +3937,7 @@ export class Bridge {
   // 상대 쪽 사람이 브릿지를 닫아 「끝」을 알려 왔다. 연결이 끝나는 것은 이때뿐이다.
   private dropPeer(peer: Peer, by?: string, retiring = false) {
     if (!this.peers.delete(peer.key)) return
+    if (peer.guest) this.goneGuests.add(peerId(peer.key))
     this.log.write('ended', { id: peerId(peer.key), peer: peer.name, by: by ?? 'the other side\'s human (close_bridge)' })
     // 사람이 끝낸 연결이다. 그 상대가 들고 있는 토큰으로는 다시 들어오지 못한다. 다시 이으려면 새 코드가 있어야 한다.
     for (const [token, u] of this.used) if (u.key === peer.key) this.used.delete(token)
@@ -4985,6 +4990,7 @@ export class Bridge {
       this.ownName = clean
       this.renamedLive = true
       this.named = Math.max(Date.now(), this.named + 1)
+      this.renameInRooms(this.key, clean)
       this.dirty()
       this.log.write('renamed', { self: true, name: clean, was, by: 'you' })
       this.emit({ type: 'renamed', peer: clean, was, id: 'self', self: true, by: 'you', at: now() })
@@ -5035,16 +5041,27 @@ export class Bridge {
     if (typeof named !== 'number' || !Number.isFinite(named)) return
     const next = isGuestIn(peer) ? cleanGuestName(cleanName(name)) : cleanName(name)
     if (!next) return
-    const at = Math.min(named, Date.now() + NAME_AHEAD_MS)
+    if (named > Date.now() + NAME_AHEAD_MS) return
+    const at = named
     if (at <= (peer.named ?? -1)) return
     this.setPeerName(peer, next, at, next)
   }
 
+  private nameNotes = new Map<string, number[]>()
   private takeName(peer: Peer, note: Extract<Payload, { type: 'name' }>): Payload | null {
     if (typeof note.at !== 'number' || !Number.isFinite(note.at) || (note.key !== undefined && typeof note.key !== 'string')) return null
     const name = cleanName(note.name)
     if (!name) return { type: 'refused', reason: 'a name cannot be empty' }
-    const at = Math.min(note.at, Date.now() + NAME_AHEAD_MS)
+    // 때는 보낸 쪽이 적은 그대로 받는다. 받는 쪽만 깎으면 시계가 앞선 PC가 정한 이름을 다른 세션이 다시는 못 바꾼다(양쪽이 아는 때가 달라져서).
+    // 누구든 「아는 때보다 하나 뒤」로 바꾸므로 시계가 앞서 있어도 이름이 묶이지 않는다. 터무니없이 먼 때(10년 넘게 앞)만 받지 않는다.
+    if (note.at > Date.now() + NAME_AHEAD_MS) return { type: 'refused', reason: 'the time on this name change is too far ahead' }
+    const at = note.at
+    // 한 세션이 보내는 이름 알림도 횟수를 센다(보내는 쪽 검사를 건너뛴 것을 받는 쪽이 막는다).
+    const minute = Date.now() - 60_000
+    const seen = (this.nameNotes.get(peer.key) ?? []).filter(t => t > minute)
+    if (seen.length >= RENAMES_PER_MIN * 2) return { type: 'refused', reason: 'too many name changes in a minute' }
+    seen.push(Date.now())
+    this.nameNotes.set(peer.key, seen)
     // 보낸 세션이 자기 이름을 바꿨다.
     if (note.key === undefined || note.key === peer.key) {
       const mine = isGuestIn(peer) ? cleanGuestName(name) : name
@@ -5063,6 +5080,7 @@ export class Bridge {
       this.ownName = name
       this.renamedLive = true
       this.named = at
+      this.renameInRooms(this.key, name)
       this.dirty()
       if (was !== name) {
         this.log.write('renamed', { self: true, name, was, by: peer.name, by_id: peerId(peer.key) })
@@ -5078,6 +5096,11 @@ export class Bridge {
     return { type: 'ok' }
   }
 
+  // 방의 참여자 목록에 적힌 이름도 바꾼다. 방에서 그 세션을 새 이름으로 부를 수 있게.
+  private renameInRooms(key: string, name: string) {
+    for (const t of this.threads.values()) for (const m of t.roomMembers ?? []) if (m.key === key && m.name !== name) m.name = name
+  }
+
   // 이어진 세션의 이름을 바꿔 적는다. 지난 대화에 적힌 그 세션의 이름도 함께 바뀐다.
   private setPeerName(peer: Peer, name: string, at: number, by: string) {
     peer.named = at
@@ -5090,6 +5113,7 @@ export class Bridge {
     peer.was = [was, ...(peer.was ?? []).filter(n => n !== was && n !== name)].slice(0, 5)
     peer.name = name
     for (const t of this.threads.values()) if (t.peer === peer.key) t.peerName = name
+    this.renameInRooms(peer.key, name)
     this.log.write('renamed', { id: peerId(peer.key), peer: name, was, by })
     this.emit({ type: 'renamed', peer: name, was, id: peerId(peer.key), by: by === name ? name : by, ...guestMark(peer), at: now() })
     this.dirty()
@@ -5512,12 +5536,15 @@ export class Bridge {
       throw new Error(
         `"${to}" matches more than one session, and a session connected through a guest key (or an older outside code) chose its own name: ${fits.map(labelOf).join(', ')}. Say which one by the id in brackets`,
       )
+    // 이름이 바뀐 세션을 옛 이름으로 불렀을 수 있다. 지금 그 이름 그대로인 세션이 없을 때만 본다.
+    const once = exact.length ? [] : peers.filter(p => p.was?.some(n => n.toLowerCase() === needle))
+    // 옛 이름이 그 말과 같은 세션과, 지금 이름에 그 말이 들어 있을 뿐인 다른 세션이 함께 있으면 짐작하지 않는다.
+    const either = [...new Set([...once, ...fits])]
+    if (once.length && either.length > 1)
+      throw new Error(`"${to}" could be more than one session: it was the name of ${once.map(labelOf).join(', ')}, and it is part of the name of ${fits.filter(p => !once.includes(p)).map(labelOf).join(', ') || 'no other session'}. Say which one by its name now or the id in brackets`)
+    if (once.length === 1) return once[0]!
     if (matches.length === 1) return matches[0]!
     if (matches.length === 0) {
-      // 이름이 바뀐 세션을 옛 이름으로 불렀다. 그 이름을 쓰던 세션이 하나뿐이면 그 세션이다.
-      const once = peers.filter(p => p.was?.some(n => n.toLowerCase() === needle))
-      if (once.length === 1) return once[0]!
-      if (once.length > 1) throw new Error(`"${to}" is an earlier name of more than one session: ${once.map(labelOf).join(', ')}. Say which one by its name now or the id in brackets`)
       throw new Error(`no connected session matches "${to}". Connected: ${peers.map(labelOf).join(', ')}`)
     }
     if (new Set(matches.map(p => p.name)).size > 1) throw new Error(`"${to}" matches more than one session: ${matches.map(labelOf).join(', ')}`)

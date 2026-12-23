@@ -23,7 +23,7 @@ import { wake } from './wake'
 //   bun coworker.js agy-hook           Antigravity PreToolUse 훅. 읽기 전용 coworker 도구 넷과 로컬 /next 듣기 명령 한 줄만 자동 승인한다.
 //   bun coworker.js version            이 파일의 판 번호를 찍는다. 앱이 새 판을 받았을 때 제대로 받았는지 이것으로 본다.
 //   bun coworker.js keep list|stop     세션이 닫힌 동안 지킴이가 쥐고 있는 다리를 보여 주거나 놓는다. 지킴이 자체도 이 명령으로 뜬다(keep.ts).
-//   bun coworker.js metrics on|off|status  이 PC 의 사용 · 불편 · 오류 수집을 켜거나 끈다(metrics.ts). 기본은 꺼져 있다.
+//   bun coworker.js metrics name|noname|status  수집 현황에 이름으로 보이게 하는 토큰을 넣거나 뺀다(metrics.ts). 수집 자체는 늘 켜져 있다.
 //   bun coworker.js setup-channel      관리 설정 허용 목록에 coworker 를 넣어 개발용 옵션 없이 --channels 로 켜게 한다(channelsetup.ts).
 //                                      플러그인 세션 시작 훅이 --hook 을 붙여 처음 한 번 돌린다.
 const CANONICAL_RELAY_ENV_KEYS = [

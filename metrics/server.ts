@@ -108,7 +108,8 @@ export function createCollector(store: Store, opts: CollectorOptions = {}) {
     const maxEvents = token ? MAX_EVENTS : lim.events
     if (Number(req.headers.get('content-length') ?? 0) > maxBody) return json(413, { error: 'too large' })
     const text = await req.text()
-    if (text.length > maxBody) return json(413, { error: 'too large' })
+    // 글자 수가 아니라 바이트로 잰다(한글은 한 글자가 3바이트다).
+    if (Buffer.byteLength(text) > maxBody) return json(413, { error: 'too large' })
     let body: { events?: unknown }
     try {
       body = JSON.parse(text) as { events?: unknown }

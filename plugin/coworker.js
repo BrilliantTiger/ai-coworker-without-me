@@ -17488,10 +17488,11 @@ function track(t, fields = {}) {
       return;
     const line = `${JSON.stringify(event)}
 `;
-    if (s.bytes + line.length > MAX_QUEUE_BYTES)
+    const size = Buffer.byteLength(line);
+    if (s.bytes + size > MAX_QUEUE_BYTES)
       return void s.dropped++;
     appendFileSync2(s.file, line, { mode: 384 });
-    s.bytes += line.length;
+    s.bytes += size;
     schedule(s.flushMs);
   } catch {}
 }
@@ -17521,11 +17522,11 @@ async function flushMetrics() {
     if (s.dropped) {
       const n = s.dropped;
       s.dropped = 0;
-      const event = cleanEvent({ t: "spool", what: "dropped", n, at: new Date().toISOString(), v: version2, os: os(), rt: process.versions.bun ?? "node", mode: s.mode });
+      const event = cleanEvent({ t: "spool", what: "dropped", n, at: new Date().toISOString(), v: version2, os: os(), rt: process.versions.bun ?? "node", mode: s.mode, iid: s.iid, ...s.test ? { test: true } : {} });
       const line = `${JSON.stringify(event)}
 `;
       appendFileSync2(s.file, line, { mode: 384 });
-      s.bytes += line.length;
+      s.bytes += Buffer.byteLength(line);
     }
     const all = lines(s.file);
     if (!all.length)
@@ -17597,10 +17598,11 @@ function adopt() {
       }
       const text = lines(claimed).join(`
 `);
-      if (text && s.bytes + text.length + 1 <= MAX_QUEUE_BYTES) {
+      const size = Buffer.byteLength(text) + 1;
+      if (text && s.bytes + size <= MAX_QUEUE_BYTES) {
         appendFileSync2(s.file, `${text}
 `, { mode: 384 });
-        s.bytes += text.length + 1;
+        s.bytes += size;
       } else if (text)
         s.dropped += text.split(`
 `).length;
@@ -18459,7 +18461,7 @@ var MAX_USED = 500;
 var MAX_ENDED = 20;
 var cleanName = (name) => typeof name === "string" ? name.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ").replace(/\s+/g, " ").trim().slice(0, MAX_NAME).trim() : "";
 var RENAMES_PER_MIN = 6;
-var NAME_AHEAD_MS = 60000;
+var NAME_AHEAD_MS = 10 * 365 * 86400000;
 var savedPeer = (p) => ({
   key: p.key,
   name: p.name,
@@ -18625,11 +18627,12 @@ class Bridge {
     if (metricsOn())
       track(t, { ...this.mctx(), ...fields });
   }
+  goneGuests = new Set;
   countLink(event, f) {
     if (event === "refused_guest" || event === "guest_promoted")
       return;
     const peer = typeof f.id === "string" ? [...this.peers.values()].find((p) => peerId(p.key) === f.id) : undefined;
-    if (peer?.guest)
+    if (peer ? peer.guest : typeof f.id === "string" && this.goneGuests.has(f.id))
       return;
     fromLinkLog(event, f, { ...this.mctx(), peer: this.mpeer(peer?.key) });
   }
@@ -19270,6 +19273,8 @@ class Bridge {
       reply = await this.sayHello(peer, { token: code.token, ...wantPrivate ? { private: true } : {} });
     } catch (e) {
       this.forgetGiven(peer);
+      if (peer.guest)
+        this.goneGuests.add(peerId(peer.key));
       this.log.write("connect_failed", { id: peerId(peer.key), peer: peer.name, kind: peer.lastError?.kind, detail: peer.lastError?.detail, addrs: peer.addrs, port: peer.port });
       if (e instanceof DeliveryError && e.reason === "rejected")
         throw new Error("the other session refused this code; it was already used, expired, or that bridge was reopened. Ask for a new code");
@@ -21010,6 +21015,8 @@ ${f.evidence}`).join(`
   dropPeer(peer, by, retiring = false) {
     if (!this.peers.delete(peer.key))
       return;
+    if (peer.guest)
+      this.goneGuests.add(peerId(peer.key));
     this.log.write("ended", { id: peerId(peer.key), peer: peer.name, by: by ?? "the other side's human (close_bridge)" });
     for (const [token, u] of this.used)
       if (u.key === peer.key)
@@ -22014,6 +22021,7 @@ ${body}`;
       this.ownName = clean;
       this.renamedLive = true;
       this.named = Math.max(Date.now(), this.named + 1);
+      this.renameInRooms(this.key, clean);
       this.dirty();
       this.log.write("renamed", { self: true, name: clean, was, by: "you" });
       this.emit({ type: "renamed", peer: clean, was, id: "self", self: true, by: "you", at: now() });
@@ -22061,18 +22069,29 @@ ${body}`;
     const next = isGuestIn(peer) ? cleanGuestName(cleanName(name)) : cleanName(name);
     if (!next)
       return;
-    const at = Math.min(named, Date.now() + NAME_AHEAD_MS);
+    if (named > Date.now() + NAME_AHEAD_MS)
+      return;
+    const at = named;
     if (at <= (peer.named ?? -1))
       return;
     this.setPeerName(peer, next, at, next);
   }
+  nameNotes = new Map;
   takeName(peer, note) {
     if (typeof note.at !== "number" || !Number.isFinite(note.at) || note.key !== undefined && typeof note.key !== "string")
       return null;
     const name = cleanName(note.name);
     if (!name)
       return { type: "refused", reason: "a name cannot be empty" };
-    const at = Math.min(note.at, Date.now() + NAME_AHEAD_MS);
+    if (note.at > Date.now() + NAME_AHEAD_MS)
+      return { type: "refused", reason: "the time on this name change is too far ahead" };
+    const at = note.at;
+    const minute = Date.now() - 60000;
+    const seen = (this.nameNotes.get(peer.key) ?? []).filter((t) => t > minute);
+    if (seen.length >= RENAMES_PER_MIN * 2)
+      return { type: "refused", reason: "too many name changes in a minute" };
+    seen.push(Date.now());
+    this.nameNotes.set(peer.key, seen);
     if (note.key === undefined || note.key === peer.key) {
       const mine = isGuestIn(peer) ? cleanGuestName(name) : name;
       if (at > (peer.named ?? -1))
@@ -22090,6 +22109,7 @@ ${body}`;
       this.ownName = name;
       this.renamedLive = true;
       this.named = at;
+      this.renameInRooms(this.key, name);
       this.dirty();
       if (was !== name) {
         this.log.write("renamed", { self: true, name, was, by: peer.name, by_id: peerId(peer.key) });
@@ -22103,6 +22123,12 @@ ${body}`;
     if (target && !target.guest && !target.private && !target.outside && at > (target.named ?? -1))
       this.setPeerName(target, name, at, peer.name);
     return { type: "ok" };
+  }
+  renameInRooms(key, name) {
+    for (const t of this.threads.values())
+      for (const m of t.roomMembers ?? [])
+        if (m.key === key && m.name !== name)
+          m.name = name;
   }
   setPeerName(peer, name, at, by) {
     peer.named = at;
@@ -22118,6 +22144,7 @@ ${body}`;
     for (const t of this.threads.values())
       if (t.peer === peer.key)
         t.peerName = name;
+    this.renameInRooms(peer.key, name);
     this.log.write("renamed", { id: peerId(peer.key), peer: name, was, by });
     this.emit({ type: "renamed", peer: name, was, id: peerId(peer.key), by: by === name ? name : by, ...guestMark(peer), at: now() });
     this.dirty();
@@ -22554,14 +22581,15 @@ ${body}`;
     const matches = exact.length ? exact : fits;
     if (fits.length > 1 && matches.some((p) => p.outside || isGuestIn(p)))
       throw new Error(`"${to}" matches more than one session, and a session connected through a guest key (or an older outside code) chose its own name: ${fits.map(labelOf).join(", ")}. Say which one by the id in brackets`);
+    const once = exact.length ? [] : peers.filter((p) => p.was?.some((n) => n.toLowerCase() === needle));
+    const either = [...new Set([...once, ...fits])];
+    if (once.length && either.length > 1)
+      throw new Error(`"${to}" could be more than one session: it was the name of ${once.map(labelOf).join(", ")}, and it is part of the name of ${fits.filter((p) => !once.includes(p)).map(labelOf).join(", ") || "no other session"}. Say which one by its name now or the id in brackets`);
+    if (once.length === 1)
+      return once[0];
     if (matches.length === 1)
       return matches[0];
     if (matches.length === 0) {
-      const once = peers.filter((p) => p.was?.some((n) => n.toLowerCase() === needle));
-      if (once.length === 1)
-        return once[0];
-      if (once.length > 1)
-        throw new Error(`"${to}" is an earlier name of more than one session: ${once.map(labelOf).join(", ")}. Say which one by its name now or the id in brackets`);
       throw new Error(`no connected session matches "${to}". Connected: ${peers.map(labelOf).join(", ")}`);
     }
     if (new Set(matches.map((p) => p.name)).size > 1)
@@ -36725,7 +36753,7 @@ class Viewer {
       return refused;
     const body = await req.json().catch(() => null);
     const ai = body?.ai === true && heldReport(this.bridge.metricsId) !== undefined;
-    const screen = typeof body?.screen === "string" && /^[a-z]{1,20}$/.test(body.screen) ? body.screen : "viewer";
+    const screen = typeof body?.screen === "string" && /^[a-z_]{1,20}$/.test(body.screen) ? body.screen : "viewer";
     const done = submitReport({ kind: body?.kind, text: body?.text, via: ai ? "ai" : "viewer", screen, sid: this.bridge.metricsId, app: this.bridge.describe().about?.app, projectDir: this.bridge.projectDir });
     if (done.ok)
       dropReport(this.bridge.metricsId);

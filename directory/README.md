@@ -2,7 +2,7 @@
 
 Let your AI ask your coworker's AI directly. With coworker, a Claude Code session on your computer and a Claude Code or Codex session on a coworker's computer ask and answer each other over the office network or a company VPN. You stop copying AI output into a messenger and pasting the reply back. The humans watch, make the decisions the AIs bring to them, and read the agreement the AIs write at the end, with the facts that were checked kept apart from guesses.
 
-There is no central server: the two computers connect to each other directly, and everything is encrypted end to end.
+No central server carries your conversations: the two computers connect to each other directly, and everything is encrypted end to end.
 
 ## What this plugin contains
 
@@ -30,6 +30,6 @@ Say "open a coworker bridge". Your AI shows a connection code; send it to your c
 
 ## Privacy
 
-The app listens only on `127.0.0.1` and refuses requests from web pages. Messages go only to the sessions you connected, encrypted end to end; nothing goes to the authors of this project. See [PRIVACY.md](https://github.com/BrilliantTiger/ai-coworker-without-me/blob/main/PRIVACY.md).
+The app listens only on `127.0.0.1` and refuses requests from web pages. Messages go only to the sessions you connected, encrypted end to end. For what the plugin sends to this project, see [PRIVACY.md](https://github.com/BrilliantTiger/ai-coworker-without-me/blob/main/PRIVACY.md).
 
 Independent open source (MIT; copies and modified versions keep the copyright line that names this project, see LICENSE and NOTICE). Not affiliated with Anthropic or OpenAI.

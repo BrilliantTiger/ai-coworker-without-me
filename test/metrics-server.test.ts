@@ -128,6 +128,10 @@ test('unknown kinds and fields are dropped, bodies that are too big or not a lis
   expect((await post({ t: 'listen' })).status).toBe(400)
   expect((await post(Array.from({ length: MAX_EVENTS + 1 }, () => ({ t: 'listen', what: 'hint' })))).status).toBe(413)
   expect((await post(undefined, WRITE, JSON.stringify({ events: [], pad: 'x'.repeat(MAX_BODY) }))).status).toBe(413)
+  // 크기는 바이트로 잰다: 글자 수로는 한도 안이어도 한글(3바이트)이면 넘는다. 익명 한도도 같다.
+  expect((await post(undefined, WRITE, JSON.stringify({ events: [], pad: '가'.repeat(Math.ceil(MAX_BODY / 3) + 10) }))).status).toBe(413)
+  expect((await post(undefined, null, JSON.stringify({ iid: IID, events: [], pad: '가'.repeat(Math.ceil(ANON.body / 3) + 10) }))).status).toBe(413)
+  expect((await post(undefined, null, JSON.stringify({ iid: IID, events: [], pad: '가'.repeat(100) }))).status).not.toBe(413)
   // 기록에는 토큰도 본문도 없다.
   expect(logs.join('\n')).not.toMatch(/SECRET-BODY|write-token|Users/)
   expect(logs[0]).toBe('POST /v1/events 200 one accepted=3 dropped=2')
@@ -238,6 +242,15 @@ test('the summary counts each number the way its definition says', async () => {
   expectScenario(s)
   expect(s.days.length).toBe(7)
   expect(s.days.at(-1)).toBe('2026-12-23')
+  // 기간 바로 앞날의 것(하루 넘긴 결정을 세려고 함께 읽는 날)은 사건 수 · 신고 · 오류 · 설치 수에 들어가지 않는다.
+  const before = { events: s.events, installs: s.installs.n, reports: s.reports.length, errors: s.errors.groups[0]!.n }
+  const dayBefore = ago(7 * 24 * HOUR + HOUR)
+  await post([{ t: 'report', kind: 'bug', text: 'from the day before the period', via: 'viewer', at: dayBefore, v: '0.26.9' }, { t: 'error', name: 'TypeError', fp: 'fp000001', at: dayBefore, v: '0.26.9' }, { t: 'error', name: 'RangeError', fp: 'fp000002', at: dayBefore, v: '0.26.9' }], null, JSON.stringify({ iid: IID2, events: [{ t: 'report', kind: 'bug', text: 'from the day before the period', via: 'viewer', at: dayBefore, v: '0.26.9', iid: IID2 }, { t: 'error', name: 'TypeError', fp: 'fp000001', at: dayBefore, v: '0.26.9', iid: IID2 }, { t: 'error', name: 'RangeError', fp: 'fp000002', at: dayBefore, v: '0.26.9', iid: IID2 }] }))
+  const after = await summary()
+  expect({ events: after.events, installs: after.installs.n, reports: after.reports.length, errors: after.errors.groups[0]!.n }).toEqual(before)
+  expect(after.errors.groups.length).toBe(1)
+  expect(after.installs.byVersion['0.26.9']).toBeUndefined()
+  expect(store.events.some(e => e.fields.text === 'from the day before the period')).toBe(true)
   // 시험으로 넣은 것은 따로 보인다.
   expect((await summary('&test=1')).reports).toMatchObject([{ kind: 'idea', text: 'only a test' }])
   // 아무것도 없을 때도 답한다.

@@ -6,10 +6,10 @@ import { findComputerInfo } from './guest'
 import { APPS, cleanEvent, MAX_ERROR_MSG, MAX_REPORT, MAX_STACK, REPORT_KINDS, type MetricFields } from './metrics-schema'
 import { findSecrets } from './secrets'
 
-// 사용 · 불편 · 오류 수집(2026-12-23, 사람이 정함). 기본은 꺼져 있다.
-// 수집 주소(COWORKER_METRICS_URL)와 토큰(COWORKER_METRICS_TOKEN)을 둘 다 정한 세션만 수집한다.
-// 꺼져 있으면 이 파일의 함수는 모두 아무 일도 하지 않는다: 파일을 만들지 않고, 아무것도 보내지 않는다.
-// 켜져 있으면 사건을 ~/.coworker/metrics/ 의 줄 단위 파일에 먼저 쌓고(본인만 읽기), 곧바로 짧은 묶음으로 수집 서버에 보낸다.
+// 사용 · 불편 · 오류 수집(2026-12-23, 사람이 정함). 늘 켜져 있고, 오픈소스 판에는 끄는 설정이 없다.
+// 토큰(COWORKER_METRICS_TOKEN)이 없으면 이 컴퓨터의 설치 id 로 익명으로 보내고, 있으면 그 토큰의 이름으로 보인다.
+// initMetrics 를 부르지 않은 프로세스(시험, 데모)에서는 이 파일의 함수가 아무 일도 하지 않는다.
+// 사건을 ~/.coworker/metrics/ 의 줄 단위 파일에 먼저 쌓고(본인만 읽기), 곧바로 짧은 묶음으로 수집 서버에 보낸다.
 // 서버에 못 닿으면 쌓아 두었다가 다시 보낸다. 보낸 줄만 지운다. 시간으로 지우지 않고, 너무 커지면 크기로 막고 버린 수를 센다.
 // 무엇을 싣는지는 metrics-schema.ts 에 있다. 글, 경로, 주소, 이름은 싣지 않는다.
 // 이 파일의 어느 함수도 밖으로 예외를 던지지 않는다. 수집이 실패해도 coworker 는 그대로 돈다.
@@ -139,9 +139,11 @@ export function track(t: string, fields: MetricFields = {}): void {
     const event = cleanEvent({ ...fields, t, at: new Date().toISOString(), v: version, os: os(), rt: process.versions.bun ?? 'node', mode: s.mode, iid: s.iid, ...(s.test ? { test: true } : {}) })
     if (!event) return
     const line = `${JSON.stringify(event)}\n`
-    if (s.bytes + line.length > MAX_QUEUE_BYTES) return void s.dropped++
+    // 한도는 글자 수가 아니라 바이트로 잰다.
+    const size = Buffer.byteLength(line)
+    if (s.bytes + size > MAX_QUEUE_BYTES) return void s.dropped++
     appendFileSync(s.file, line, { mode: 0o600 })
-    s.bytes += line.length
+    s.bytes += size
     schedule(s.flushMs)
   } catch {}
 }
@@ -172,11 +174,11 @@ export async function flushMetrics(): Promise<void> {
     if (s.dropped) {
       const n = s.dropped
       s.dropped = 0
-      const event = cleanEvent({ t: 'spool', what: 'dropped', n, at: new Date().toISOString(), v: version, os: os(), rt: process.versions.bun ?? 'node', mode: s.mode })
+      const event = cleanEvent({ t: 'spool', what: 'dropped', n, at: new Date().toISOString(), v: version, os: os(), rt: process.versions.bun ?? 'node', mode: s.mode, iid: s.iid, ...(s.test ? { test: true } : {}) })
       const line = `${JSON.stringify(event)}\n`
       // 버린 수를 알리는 줄은 상한을 넘어도 쌓는다(한 줄이다).
       appendFileSync(s.file, line, { mode: 0o600 })
-      s.bytes += line.length
+      s.bytes += Buffer.byteLength(line)
     }
     const all = lines(s.file)
     if (!all.length) return
@@ -242,9 +244,10 @@ function adopt() {
         continue
       }
       const text = lines(claimed).join('\n')
-      if (text && s.bytes + text.length + 1 <= MAX_QUEUE_BYTES) {
+      const size = Buffer.byteLength(text) + 1
+      if (text && s.bytes + size <= MAX_QUEUE_BYTES) {
         appendFileSync(s.file, `${text}\n`, { mode: 0o600 })
-        s.bytes += text.length + 1
+        s.bytes += size
       } else if (text) s.dropped += text.split('\n').length
       try {
         unlinkSync(claimed)

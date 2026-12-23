@@ -573,7 +573,7 @@ export class Viewer {
     const body = (await req.json().catch(() => null)) as { kind?: unknown; text?: unknown; screen?: unknown; ai?: unknown } | null
     // ai: AI가 써서 맡겨 둔 글을 사람이 이 화면에서 보고 보낸 것.
     const ai = body?.ai === true && heldReport(this.bridge.metricsId) !== undefined
-    const screen = typeof body?.screen === 'string' && /^[a-z]{1,20}$/.test(body.screen) ? body.screen : 'viewer'
+    const screen = typeof body?.screen === 'string' && /^[a-z_]{1,20}$/.test(body.screen) ? body.screen : 'viewer'
     const done = submitReport({ kind: body?.kind, text: body?.text, via: ai ? 'ai' : 'viewer', screen, sid: this.bridge.metricsId, app: this.bridge.describe().about?.app, projectDir: this.bridge.projectDir })
     if (done.ok) dropReport(this.bridge.metricsId)
     return done.ok ? Response.json({ ok: true }, { headers }) : Response.json({ error: done.reason }, { status: 400, headers })

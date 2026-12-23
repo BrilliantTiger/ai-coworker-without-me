@@ -40,6 +40,9 @@ export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days: numbe
   const days: string[] = []
   for (let i = opts.days - 1; i >= 0; i--) days.push(dayOf(now - i * DAY))
   const inDays = new Set(days)
+  // 하루 넘긴 결정을 세려고 기간보다 하루 앞의 행까지 받는다(all). 그 밖의 숫자는 기간 안의 행(rows)만 센다.
+  const all = rows
+  rows = all.filter(r => inDays.has(dayOf(r.at)))
   const people = [...new Set(rows.map(r => r.who))].sort()
   // 설치 수와 판별 분포: 설치 id(없으면 사람)마다 마지막으로 보낸 판 하나.
   const lastV = new Map<string, string>()
@@ -52,7 +55,7 @@ export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days: numbe
   // ── 할 일(사람 결정 요청) ──
   const tasks = new Map<string, Task>()
   const activeDays = new Map<string, Set<string>>()
-  for (const r of rows) {
+  for (const r of all) {
     const d = dayOf(r.at)
     if (!activeDays.has(r.who)) activeDays.set(r.who, new Set())
     if (inDays.has(d)) activeDays.get(r.who)!.add(d)

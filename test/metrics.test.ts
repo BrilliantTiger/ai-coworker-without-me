@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { keeperEnv } from '../src/keep'
 import { Bridge, type BridgeEvent } from '../src/bridge'
 import { loadRelayEnv } from '../src/mcp'
+import { startRelay } from '../src/relay'
 import { cleanStack, DEFAULT_METRICS_URL, fingerprint, flushMetrics, initMetrics, metricsCommand, metricsConfig, metricsOn, scrubMessage, stopMetrics, submitReport, track, trackError } from '../src/metrics'
 import { cleanEvent, EVENTS } from '../src/metrics-schema'
 import { PAGE } from '../src/page'
@@ -263,6 +264,21 @@ test('lines left by a process that ended are taken over and sent by the next one
   expect(existsSync(dead)).toBe(false)
 })
 
+test('lines dropped at the size limit are reported in one event that carries the install id like any other', async () => {
+  const home = newHome()
+  const c = collector()
+  on(home, c)
+  stopMetrics()
+  // 한도(2 MiB)를 넘는 줄 파일을 남긴 프로세스가 죽었다. 넘겨받지 못하고 버린 수만 알린다.
+  const line = JSON.stringify(cleanEvent({ t: 'listen', what: 'cut', at: '2026-12-23T00:00:00.000Z' }))
+  const n = Math.ceil((2 * 1024 * 1024) / (line.length + 1)) + 10
+  writeFileSync(join(home, 'metrics', 'queue-999999-deadbeef.jsonl'), `${line}\n`.repeat(n))
+  on(home, c)
+  await flushMetrics()
+  const iid = readFileSync(join(home, 'metrics', 'install-id'), 'utf8').trim()
+  expect(c.all()).toMatchObject([{ t: 'spool', what: 'dropped', n, iid }])
+})
+
 test('only listed kinds and fields get through, and a wrong value is dropped', () => {
   expect(cleanEvent({ t: 'made_up', text: 'x' })).toBeUndefined()
   expect(cleanEvent({ t: 'msg', dir: 'out', kind: 'question', text: 'the body', name: 'someone', thread: '../etc', files: 3 })).toEqual({ t: 'msg', dir: 'out', kind: 'question', files: 3 })
@@ -469,3 +485,46 @@ test('a real session with a question window: the report of the AI is sent only w
   await Bun.sleep(300)
   expect(got.filter(e => e.t === 'report').map(e => e.text)).toEqual(['third idea, the human sends it'])
 }, 30_000)
+
+test('nothing about a guest is collected on the host, in either direction, not even when the guest leaves', async () => {
+  const got: Record<string, unknown>[] = []
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch: async req => {
+      got.push(...((await req.json()) as { events: Record<string, unknown>[] }).events)
+      return new Response('{}')
+    },
+  })
+  stops.push(() => server.stop(true))
+  const relay = startRelay({ port: 0, hostname: '127.0.0.1', holdMs: 30_000 })
+  stops.push(() => relay.stop(true))
+  const call = async (c: Client, name: string, args: Record<string, unknown> = {}) => JSON.parse(((await c.callTool({ name, arguments: args })) as { content: { text: string }[] }).content[0]!.text)
+  const host = await session({ COWORKER_HOME: newHome(), TEST_METRICS_URL: `http://127.0.0.1:${server.port}`, COWORKER_RELAY: `http://127.0.0.1:${relay.port}` })
+  // 게스트 쪽은 수집을 닿지 않는 곳으로 둔다(호스트가 보낸 것만 본다).
+  const guest = await session({ COWORKER_HOME: newHome(), TEST_METRICS_URL: 'http://127.0.0.1:9' })
+  const made = await call(host, 'open_bridge', { guest: true })
+  await call(guest, 'connect', { code: made.code })
+  const waitFor = async (c: Client, type: string) => {
+    for (let i = 0; i < 40; i++) {
+      const found = (await call(c, 'wait_for_message', { timeout_sec: 1 })).events.find((e: { type: string }) => e.type === type)
+      if (found) return found
+    }
+    throw new Error(`no ${type}`)
+  }
+  await waitFor(host, 'connected')
+  await call(guest, 'send_question', { question: 'a question from the guest' })
+  const asked = await waitFor(host, 'message')
+  await call(host, 'reply', { thread: asked.thread, text: 'an answer to the guest' })
+  await waitFor(guest, 'message')
+  // 게스트가 떠난다.
+  await guest.callTool({ name: 'close_bridge', arguments: {} })
+  await waitFor(host, 'peer_closed')
+  await Bun.sleep(2500)
+  await host.close()
+  await guest.close()
+  // 호스트는 자기 세션과 브릿지에 관한 것만 보냈다. 연결 · 글 · 끝남 어느 것도 게스트에 관해서는 없다.
+  expect(got.some(e => e.t === 'session')).toBe(true)
+  expect(got.filter(e => e.t === 'peer' || e.t === 'msg' || e.t === 'delay' || e.t === 'task')).toEqual([])
+  expect(got.some(e => 'peer' in e || 'thread' in e)).toBe(false)
+}, 60_000)
