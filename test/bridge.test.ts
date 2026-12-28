@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdtempSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { composeHumanAsk } from '../src/humanask'
 import { Bridge, defersToHuman, onlyDefersToHuman, isSavedBridge, parsePorts, routeId, saysNoAnswer, type BridgeEvent, type SavedBridge } from '../src/bridge'
 import { decodeCode, encodeCode } from '../src/code'
 import { newKeyPair, open, ReplayGuard, seal, fromB64 } from '../src/crypto'
@@ -863,6 +864,20 @@ describe('viewer', () => {
     expect([...a.threads.values()].map(t => t.category)).toEqual(['배포 일정', 'x'.repeat(30), undefined])
   })
 
+  // 2026-12-29: 본문에 단추 이름 「답 필요 없음」이 인용으로 들어 있고 물음표가 없는 긴 부탁 글이 사람 결정 요청으로 가지 못했다.
+  test('a request that only quotes the words of a notice goes out as a human decision request; a real notice with that mark is still refused, and the refusal says why', async () => {
+    const { a, b } = await pair()
+    await next(a, 'connected')
+    const ask = '대화 보기 화면의 글 쓰는 곳에 있는 단추들을 정리하려 합니다. 「답 필요 없음」과 「사람 결정 필요」를 한 줄에 두는 안과, 「답 필요 없음」을 「배경 · 분류」 뒤로 옮기는 안이 있습니다. 어느 쪽으로 할지 정해 주세요. 정해 주시는 대로 다음 판에 넣겠습니다.'
+    const sent = (await b.askMany(undefined, ask, undefined, 'all', false, undefined, undefined, false, true)) as { thread: string }
+    expect(b.threads.get(sent.thread)!.messages[0]).toMatchObject({ from: 'me', needsHuman: true })
+    expect(b.threads.get(sent.thread)!.messages[0]!.noAnswer).toBeUndefined()
+    // 정말로 알림인 글은 지금처럼 거절한다. 까닭을 말한다.
+    await expect(b.askMany(undefined, 'FYI: the deploy notice is posted. No reply needed.', undefined, 'all', false, undefined, undefined, false, true)).rejects.toThrow(/reads as a notice/)
+    await expect(b.askMany(undefined, '배포를 마쳤습니다. 답은 필요 없습니다.', undefined, 'all', false, undefined, undefined, false, true)).rejects.toThrow(/reads as a notice/)
+    await expect(b.askMany(undefined, 'Which day do we deploy?', undefined, 'all', true, undefined, undefined, false, true)).rejects.toThrow(/leave out one of no_answer_needed and needs_human_decision/)
+  })
+
   test('a notice needs no answer: both sides know it, nothing waits for it, and the receiver may still answer', async () => {
     const { a, b } = await pair()
     await next(a, 'connected')
@@ -917,10 +932,21 @@ describe('viewer', () => {
       '정답 필요 없습니다. 풀이 과정만 주세요.',
       'Tell me if no reply is needed.',
       'The build is green.',
+      // 따옴표 안은 남의 말이나 이름을 옮긴 것이다.
+      '화면의 「답 필요 없음」 단추와 「사람 결정 필요」 단추의 자리를 바꿔 주세요. 정해 주시면 반영하겠습니다.',
+      'Please move the "No reply needed" button next to the send button.',
+      'Rename the `no answer needed` flag.',
       '',
     ])
       expect([text, saysNoAnswer(text)]).toEqual([text, false])
     expect(saysNoAnswer(undefined)).toBe(false)
+    // 인용한 글 속의 물음표는 보낸 쪽이 묻는 것이 아니다: 알림은 알림이다.
+    expect(saysNoAnswer('아까 물으신 「오늘 배포할까요?」 건은 처리했습니다. 답은 필요 없습니다.')).toBe(true)
+    // 둥근 작은따옴표로 인용한 단추 이름도 인용이다.
+    expect(saysNoAnswer('화면의 ‘답 필요 없음’ 단추 자리를 정해 주세요.')).toBe(false)
+    // 사람에게 보일 요약과 미리 채운 답안은 받는 쪽이 할 말이다.
+    expect(saysNoAnswer(composeHumanAsk('1안과 2안 중 하나로 정해 주세요.', '1안 · 2안 결정', '1안으로 진행합니다. 추가 회신은 필요 없습니다.'))).toBe(false)
+    expect(saysNoAnswer(composeHumanAsk('처리했습니다. 답은 필요 없습니다.', '처리 알림', '알겠습니다.'))).toBe(true)
   })
 
   test('a notice written only in the text is still a notice: the sender marks it, and one from an older sender is marked on arrival', async () => {

@@ -120,7 +120,7 @@ test.skipIf(!DB)('with PostgreSQL: the analysis role reads the three tables and 
   const admin = new SQL({ url: DB!, max: 1 })
   const file = async (name: string) => await Bun.file(new URL(`../metrics/migrations/${name}`, import.meta.url)).text()
   await admin.unsafe('drop schema if exists coworker_metrics cascade')
-  for (const name of ['001_init.sql', '002_anonymous.sql', '003_common.sql', '004_analysis.sql', '004_analysis.sql']) await admin.unsafe(await file(name))
+  for (const name of ['001_init.sql', '002_anonymous.sql', '003_common.sql', '004_analysis.sql', '004_analysis.sql', '006_who.sql']) await admin.unsafe(await file(name))
   await admin.unsafe(`
     do $$ begin
       if not exists (select from pg_roles where rolname = 'cm_test_writer') then create role cm_test_writer login password 'writer-pw'; end if;

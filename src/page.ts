@@ -628,11 +628,11 @@ body.offline .csend { opacity: .5; pointer-events: none; }
     <h1>Coworker <span>대화</span></h1>
   </div>
   <div class="chips">
-    <span class="live" id="live"><i class="beacon" aria-hidden="true"></i><span id="liveText">연결하는 중</span></span>
-    <button class="chip" id="issue" type="button">접근키 발급</button>
-    <button class="chip" id="rnopen" type="button">이름 바꾸기</button>
-    <button class="chip" id="follow" type="button">새 글 따라가기 끄기</button>
-    <button class="chip" id="motion" type="button">모션 끄기</button>
+    <span class="live" id="live" data-use="live"><i class="beacon" aria-hidden="true"></i><span id="liveText">연결하는 중</span></span>
+    <button class="chip" id="issue" type="button" data-use="key_issue">접근키 발급</button>
+    <button class="chip" id="rnopen" type="button" data-use="rename">이름 바꾸기</button>
+    <button class="chip" id="follow" type="button" data-use="follow">새 글 따라가기 끄기</button>
+    <button class="chip" id="motion" type="button" data-use="motion">모션 끄기</button>
   </div>
 </header>
 <main>
@@ -645,26 +645,26 @@ body.offline .csend { opacity: .5; pointer-events: none; }
     <div class="downs" id="downs"></div>
     <div class="downs" id="privs"></div>
     <div class="downs" id="fixes"></div>
-    <div class="pextra" id="pextra"></div>
-    <div class="stats" id="stats"></div>
-    <button class="pmore" id="pmore" type="button" aria-expanded="false">자세히 ▾</button>
+    <div class="pextra" id="pextra" data-use="more"></div>
+    <div class="stats" id="stats" data-use="counts"></div>
+    <button class="pmore" id="pmore" type="button" aria-expanded="false" data-use="more">자세히 ▾</button>
   </section>
   <div class="info">
-    <p class="me" id="me"></p>
+    <p class="me" id="me" data-use="port"></p>
     <p class="refresh" id="refresh" role="status"></p>
   </div>
   <p class="plain" id="said" role="status"></p>
   <div class="board" id="board" hidden>
     <div class="side">
       <div class="shead">
-        <button class="newbtn" id="newconv" type="button" aria-current="false"><span class="plus" aria-hidden="true">+</span><span id="newlabel">새 대화</span></button>
-        <div class="fbar">
+        <button class="newbtn" id="newconv" type="button" aria-current="false" data-use="new_conv"><span class="plus" aria-hidden="true">+</span><span id="newlabel">새 대화</span></button>
+        <div class="fbar" data-use="filter">
           <button class="fbtn" id="fsess" type="button" aria-expanded="false" aria-controls="filters" hidden><span class="fk">세션</span><span class="fv" id="fsessv">전체</span><span class="chev" aria-hidden="true">▾</span></button>
           <button class="fbtn" id="fcat" type="button" aria-expanded="false" aria-controls="cats" hidden><span class="fk">분류</span><span class="fv" id="fcatv">전체</span><span class="chev" aria-hidden="true">▾</span></button>
           <button class="fclear" id="fclear" type="button" aria-label="고른 세션과 분류 풀기" title="고른 세션과 분류 풀기" hidden>×</button>
         </div>
-        <div class="filters" id="filters" role="group" aria-label="세션을 골라 보기" hidden></div>
-        <div class="filters" id="cats" role="group" aria-label="분류를 골라 보기" hidden></div>
+        <div class="filters" id="filters" role="group" aria-label="세션을 골라 보기" data-use="filter" hidden></div>
+        <div class="filters" id="cats" role="group" aria-label="분류를 골라 보기" data-use="filter" hidden></div>
       </div>
       <p class="rnone" id="rnone" hidden></p>
       <nav class="rooms" id="rooms" aria-label="대화 목록"></nav>
@@ -689,13 +689,13 @@ body.offline .csend { opacity: .5; pointer-events: none; }
   <h2 id="keytitle">접근키 (연결 코드)</h2>
   <div class="ktabs" role="tablist" aria-label="접근키 종류">
     <button type="button" role="tab" id="ktabonce" aria-selected="true">한 번 쓰는 접근키</button>
-    <button type="button" role="tab" id="ktabfixed" aria-selected="false">고정 접근키</button>
+    <button type="button" role="tab" id="ktabfixed" aria-selected="false" data-use="fixed_key">고정 접근키</button>
     <button type="button" role="tab" id="ktabguest" aria-selected="false">게스트 접근키</button>
   </div>
   <p id="keyhelp"></p>
   <div class="kfixed" id="kfixed" hidden>
     <input id="kname" type="text" maxlength="80" placeholder="받을 사람 이름 (예: 손채연)" aria-label="받을 사람 이름">
-    <button class="chip main" id="kmake" type="button">고정 접근키 만들기</button>
+    <button class="chip main" id="kmake" type="button" data-use="fixed_key">고정 접근키 만들기</button>
   </div>
   <label class="kguest" id="kguest" hidden><input type="checkbox" id="kgfiles" checked> 게스트에게서 파일 받기</label>
   <div class="ktime" id="ktime" role="group" aria-labelledby="klabel">
@@ -781,6 +781,18 @@ function el(tag, cls, text) {
   if (cls) e.className = cls
   if (text !== undefined) e.textContent = text
   return e
+}
+// 기능 이름표. 사람이 이 자리를 누르면 그 기능을 한 번 쓴 것으로 센다(수집이 켜진 세션에서만. page-report.ts 가 듣는다).
+// 이름은 src/metrics-schema.ts 의 VIEWER_FEATURES 에 있는 것뿐이다. 안쪽 이름표가 바깥 이름표보다 먼저다.
+function useTag(node, feature) {
+  node.dataset.use = feature
+  return node
+}
+// 누르지 않고 쓴 것(키보드로 보내기 등)을 센다. 수집이 꺼진 세션의 화면에는 듣는 쪽이 없어 아무 일도 하지 않는다.
+function used(feature) {
+  try {
+    if (typeof window.coworkerUsed === 'function') window.coworkerUsed(feature)
+  } catch (e) {}
 }
 // 화면에 쓰는 세션 이름은 뒤의 「@ 컴퓨터 이름」을 뗀다. 떼면 다른 세션과 이름이 같아질 때만 그대로 둔다. 전체 이름은 풀이(title)와 대화 정보에 있다.
 let knownNames = []
@@ -879,6 +891,10 @@ const net = (() => {
     dots.append(el('i'), el('i'), el('i'))
     tag.append(dots, tagText)
     info.append(name, sub)
+    // 이 세션 줄에는 포트가, 상대 줄에는 「중계로 연결됨 · AI 이름」이 있다.
+    if (kind === 'me') useTag(sub, 'port')
+    else useTag(sub, 'link_detail')
+    useTag(about, 'link_detail')
     node.append(avatar, info)
     let wire = null
     if (kind === 'me') {
@@ -1061,6 +1077,7 @@ const stats = (() => {
       if (!s) {
         s = made[key] = { wrap: el('div', 'stat'), text: el('span'), num: el('b', 'num'), value: null }
         s.wrap.dataset.key = key
+        if (key === 'humans') useTag(s.wrap, 'humans_waiting')
         s.wrap.append(s.text, s.num)
         box.append(s.wrap)
       }
@@ -1208,7 +1225,7 @@ async function togglePin(v) {
 const PIN_PATH = 'M5.5 2h5v1.2l-1 .8v3.2l2 1.8v1H8.6V14L8 15.2 7.4 14v-4H4.5V9l2-1.8V4l-1-.8z'
 
 function toast(n) {
-  const b = el('button', 'toast')
+  const b = useTag(el('button', 'toast'), 'toast')
   b.type = 'button'
   b.append(
     el('span', 'tk k-' + (n.m.noAnswer ? 'note' : kindOf(n.m.kind)), '새 ' + (n.m.noAnswer ? '알림' : KIND[n.m.kind] ?? n.m.kind)),
@@ -1248,7 +1265,7 @@ function makeCard(id) {
   const ck = icon('ck', 'M3 8.5l3.2 3L13 4.5')
   status.append(el('i', 'sdot'), ck, stext, agoEl)
   // 맨 위에 고정하는 단추. 이름은 그대로 두고, 눌린 상태로 지금 고정돼 있는지를 알린다.
-  const pin = el('button', 'pin')
+  const pin = useTag(el('button', 'pin'), 'pin')
   pin.type = 'button'
   pin.setAttribute('aria-pressed', 'false')
   pin.title = '맨 위에 고정'
@@ -1265,6 +1282,7 @@ function makeCard(id) {
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault()
       unfold()
+      used('conv_body')
     }
   })
   const people = el('div', 'people'), msgs = el('ol', 'msgs'), typing = el('div', 'typing'), dots = el('span', 'dots'), tlabel = el('span'), timer = el('span', 'timer')
@@ -1281,11 +1299,12 @@ function makeCard(id) {
   decide.hidden = true
   // 대화창 아래 입력 칸. 이 대화에 답하거나 이어 묻고, 같은 상대에게 새 대화를 연다.
   const compose = makeCompose()
+  for (const part of [head, sub, people, scroll]) useTag(part, 'conv_body')
   card.append(head, sub, people, scroll, decide, typing, compose.root)
   wrap.append(card)
   wrap.hidden = true
   // 왼쪽 목록의 한 줄: 분류와 제목, 마지막 글의 때, 상태, 상대, 그리고 고정했는지와 새 글이 왔는지. 누르면 이 대화가 열린다.
-  const item = el('button', 'room'), ititle = el('span', 'rtitle'), icat = el('span', 'rcat'), isub = el('span', 'rsub'), iago = el('span', 'rago')
+  const item = useTag(el('button', 'room'), 'conv_list'), ititle = el('span', 'rtitle'), icat = el('span', 'rcat'), isub = el('span', 'rsub'), iago = el('span', 'rago')
   const istate = el('span', 'rstate'), ilabel = el('span', 'rlabel'), iwho = el('span', 'rwho'), imarks = el('span', 'rmarks'), ipin = el('span', 'rpin'), inew = el('span', 'rnew')
   item.type = 'button'
   item.dataset.id = id
@@ -1567,7 +1586,7 @@ function decideBox(c, q, group) {
   info.setAttribute('role', 'status')
   let picked = 0
   q.options.forEach((o, i) => {
-    const b = el('button', 'opt')
+    const b = useTag(el('button', 'opt'), 'decide')
     b.type = 'button'
     b.setAttribute('aria-pressed', 'false')
     b.append(el('span', '', (i + 1) + '. ' + o))
@@ -1587,6 +1606,8 @@ function decideBox(c, q, group) {
   text.setAttribute('aria-label', '보낼 답')
   const tlabel = el('div', 'dlabel', q.draft ? (q.peerDraft ? '보낼 답 · 상대 AI가 미리 채운 답안입니다. 확인하고 고쳐서 보내세요' : '보낼 답 · AI가 기록으로 미리 채운 답안입니다. 그대로 보내거나 고쳐서 보내세요') : '보낼 답')
   send.type = 'button'
+  useTag(send, 'decide')
+  useTag(later, 'decide')
   send.addEventListener('click', () => sendDecision(q.thread, picked, text, info, send))
   // 지금 답하지 않는다. 상대에게 그 사실이 가고, 이 대화의 재알림과 창 다시 띄우기가 멈춘다(2026-12-11).
   later.type = 'button'
@@ -1941,7 +1962,9 @@ async function makeFixed() {
 }
 byId('kmake').addEventListener('click', makeFixed)
 byId('kname').addEventListener('keydown', e => {
-  if (e.key === 'Enter') makeFixed()
+  if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return
+  if (byId('kname').value.trim()) used('fixed_key')
+  makeFixed()
 })
 async function issueKey(name, drop) {
   if (keyMode === 'fixed' || (name && keyMode === 'guest')) setKeyMode('once')
@@ -2012,6 +2035,9 @@ function setPanel(fold, animate) {
   slim = fold
   saved.set('coworker.panel', fold ? 'slim' : 'open')
   panel.classList.toggle('slim', fold)
+  // 접힌 띠의 세션 표시는 연결 상태, 펼친 띠의 것은 연결 그림이다.
+  if (fold) useTag(byId('net'), 'link_state')
+  else useTag(byId('net'), 'link_map')
   put(pmore, fold ? '자세히 ▾' : '접기 ▴')
   pmore.setAttribute('aria-expanded', String(!fold))
   if (animate) fx(panel, [{ opacity: .55 }, { opacity: 1 }], { duration: 280, easing: 'ease-out' })
@@ -2115,7 +2141,7 @@ function syncFixed(data, open) {
     t.append(...text)
     r.append(t)
     if (label && act) {
-      const b = el('button', 'chip', label)
+      const b = useTag(el('button', 'chip', label), 'fixed_key')
       b.type = 'button'
       b.addEventListener('click', () => act(b))
       r.append(b)
@@ -2363,9 +2389,9 @@ function makeCompose(fresh) {
   const root = el('div', 'compose'), bar = el('div', 'cbar'), fold = el('button', 'cfold', '결정 전에 상대에게 먼저 묻기')
   fold.type = 'button'
   bar.append(fold, el('span', '', '답은 위 결정 상자에서 보냅니다.'))
-  const body = el('div', 'cbody'), top = el('div', 'ctop'), modes = el('div', 'ctop'), note = el('span', 'cnote'), newBtn = el('button', 'cnew'), to = el('div', 'cto')
+  const body = el('div', 'cbody'), top = el('div', 'ctop'), modes = el('div', 'ctop'), note = el('span', 'cnote'), newBtn = useTag(el('button', 'cnew'), 'new_with_peer'), to = useTag(el('div', 'cto'), 'to')
   newBtn.type = 'button'
-  const toSum = el('button', 'ctosum')
+  const toSum = useTag(el('button', 'ctosum'), 'to')
   toSum.type = 'button'
   toSum.hidden = true
   modes.setAttribute('role', 'group')
@@ -2373,7 +2399,7 @@ function makeCompose(fresh) {
   top.append(toSum, modes, note, newBtn)
   to.setAttribute('role', 'group')
   to.setAttribute('aria-label', '받는 쪽')
-  const ans = el('div', 'ctop cans')
+  const ans = useTag(el('div', 'ctop cans'), 'answer_mode')
   ans.setAttribute('role', 'group')
   ans.setAttribute('aria-label', '여럿에게 물을 때')
   // 입력 상자: 끌어오기 선반, 배경 · 분류 칸, 글 칸, 도구줄.
@@ -2403,7 +2429,7 @@ function makeCompose(fresh) {
   const text = el('textarea', 'ctext')
   text.rows = 2
   text.maxLength = 20000
-  const tools = el('div', 'ctools'), quiet = toggle('k-quiet', '답 필요 없음'), need = toggle('k-need', '사람 결정 필요'), add = toggle('k-add', '+ 사람 추가'), more = toggle('k-more', '배경 · 분류')
+  const tools = el('div', 'ctools'), quiet = useTag(toggle('k-quiet', '답 필요 없음'), 'no_answer'), need = useTag(toggle('k-need', '사람 결정 필요'), 'need_human'), add = useTag(toggle('k-add', '+ 사람 추가'), 'add_person'), more = useTag(toggle('k-more', '배경 · 분류'), 'context')
   const hint = el('span', 'chint', 'Enter ↵'), send = el('button', 'csend'), sendLabel = el('span', '', '보내기')
   hint.title = 'Enter 보내기 · Shift+Enter 줄바꿈'
   send.type = 'button'
@@ -2783,6 +2809,8 @@ async function sendCompose(c) {
   const t = c.target || {}, mode = c.mode, fresh = mode === 'fresh'
   if (fresh ? !(t.everyone || t.self || (t.peers && t.peers.length)) : !((t.threads && t.threads.length) || t.invite || t.self)) return say(c.info, SAY_ERROR.bad_request, true)
   const flags = { no_answer_needed: (mode !== 'answer' && c.noAnswer) || undefined, needs_human_decision: (mode !== 'answer' && c.needsHuman) || undefined }
+  // 보던 대화에서 보낸 글. 단추로 보내든 키보드로 보내든 여기를 지난다.
+  if (!fresh) used('reply')
   c.send.classList.add('busy')
   say(c.info, '보내는 중…', false)
   quietSelfUntil = Date.now() + 8000

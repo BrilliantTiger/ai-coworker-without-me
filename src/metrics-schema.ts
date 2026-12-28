@@ -12,6 +12,9 @@ export type Spec =
   // 코드에 적힌 이름(도구 이름, 모듈·함수 이름, 오류 이름과 코드). 글자 · 숫자 · _ . : - 뿐이다.
   | { k: 'name'; max: number }
   | { k: 'text'; max: number }
+  // 언어 설정. 언어-지역까지만이다(ko, ko-KR, en-US).
+  | { k: 'lang' }
+  | { k: 'model' }
 
 const en = (...of: string[]): Spec => ({ k: 'enum', of })
 const int = (max = 2_000_000_000): Spec => ({ k: 'int', max })
@@ -24,6 +27,18 @@ export const REPORT_KINDS = ['discomfort', 'bug', 'idea'] as const
 export const MAX_REPORT = 2000
 export const MAX_ERROR_MSG = 200
 export const MAX_STACK = 1500
+// 대화 보기 화면의 기능 이름. 화면(src/page.ts, src/page-report.ts)이 요소에 다는 이름표가 이것이고, viewer.use 사건의 feature 칸에는 이 가운데 하나만 실린다.
+// 자리와 화면의 이름은 metrics/features.ts 에 있다(대시보드가 쓴다).
+export const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'auto', 'default'] as const
+export const VIEWER_FEATURES = [
+  'key_issue', 'live', 'rename', 'motion', 'follow',
+  'humans_waiting', 'link_state', 'port', 'counts', 'more',
+  'link_detail', 'fixed_key', 'link_map',
+  'conv_list', 'new_conv', 'filter',
+  'decide', 'conv_body', 'pin', 'toast',
+  'reply', 'to', 'need_human', 'no_answer', 'add_person', 'context', 'answer_mode', 'new_with_peer',
+  'report',
+] as const
 
 // 모든 사건에 붙는 칸.
 export const COMMON: Record<string, Spec> = {
@@ -37,6 +52,11 @@ export const COMMON: Record<string, Spec> = {
   sid: id,
   // 이 컴퓨터의 무작위 설치 id. 이름 · 계정 · 컴퓨터 이름 · 신원 키와 이어지지 않는다.
   iid: id,
+  // 이 PC 의 언어 설정(OS · 환경). 글 내용으로 알아낸 것이 아니다.
+  lang: { k: 'lang' },
+  // 그 세션의 AI 모델과 effort. coworker 가 이미 아는 값(연결한 세션에 보이는 것)을 코드 이름 꼴로 다듬은 것이다. 모르면 없다.
+  model: { k: 'model' },
+  effort: en(...EFFORTS),
   // 같은 사건을 묶어 보낸 횟수.
   n: int(1_000_000),
   // 시험으로 넣은 것. 끝나면 지운다.
@@ -89,7 +109,9 @@ export const EVENTS: Record<string, Record<string, Spec>> = {
     peer: id,
   },
   // 대화 보기 화면. first_action: 화면을 열고 첫 행동까지 걸린 시간(PRD 07절 ②의 근사치). error: 화면이 받은 오류 응답.
-  viewer: { what: en('opened', 'first_action', 'error', 'script_error'), action: en('decide', 'seen', 'say', 'ask', 'code', 'pin', 'group', 'fixed', 'report', 'other'), ms: int(), status: int(999), name: name(40), line: int(1_000_000) },
+  // opened 의 ui_lang: 화면을 연 브라우저의 언어 설정(첫째 것, 언어-지역까지).
+  // use: 화면의 기능을 사람이 쓴 횟수(n). feature 는 정해진 이름 가운데 하나다. 무엇을 눌렀는지의 글 · 이름 · 대화는 싣지 않는다.
+  viewer: { what: en('opened', 'first_action', 'error', 'script_error', 'use'), feature: en(...VIEWER_FEATURES), ui_lang: { k: 'lang' }, action: en('decide', 'seen', 'say', 'ask', 'code', 'pin', 'group', 'fixed', 'report', 'other'), ms: int(), status: int(999), name: name(40), line: int(1_000_000) },
   // 연결. 주소와 이름은 싣지 않는다. why: 연결을 거절한 까닭의 종류.
   link: {
     what: en('down', 'still_down', 'up', 'connect_failed', 'rejoin_failed', 'cannot_rejoin', 'rejoined', 'relay_error', 'relay_ok', 'pc_paused', 'pc_moved', 'clock_differs', 'undelivered', 'refused_in', 'refused_out', 'peer_ai_silent'),
@@ -119,11 +141,45 @@ export const EVENTS: Record<string, Record<string, Spec>> = {
   report: { kind: en(...REPORT_KINDS), text: { k: 'text', max: MAX_REPORT }, screen: name(40), via: en('viewer', 'ai') },
 }
 
+// 언어 설정을 언어-지역까지만 남긴다: ko_KR.UTF-8 → ko-KR, zh-Hans-CN → zh-CN, en → en. 그 꼴이 아니면(C, POSIX 등) undefined.
+export function langOf(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const parts = raw.trim().split(/[.@;,]/)[0]!.split(/[-_]/)
+  const lang = parts[0]!.toLowerCase()
+  if (!/^[a-z]{2,3}$/.test(lang)) return undefined
+  const region = parts.slice(1).find(p => /^[A-Za-z]{2}$/.test(p))
+  return region ? `${lang}-${region.toUpperCase()}` : lang
+}
+// 모델 · effort 이름을 코드 이름 꼴로 다듬는다: 소문자, 공백은 -, 괄호는 뗀다. 그 꼴이 아니면(다른 글자가 섞인 자유 글) undefined.
+export function tidyName(raw: unknown, max: number): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const s = raw.trim().toLowerCase().replace(/[\[(]/g, '-').replace(/[\])]/g, '').replace(/\s+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '')
+  return s.length > 0 && s.length <= max && /^[a-z0-9][a-z0-9_.:-]*$/.test(s) ? s : undefined
+}
+
+// effort 는 정해진 낱말뿐이다.
+export function effortName(raw: unknown): string | undefined {
+  const s = tidyName(raw, 20)
+  return s && (EFFORTS as readonly string[]).includes(s) ? s : undefined
+}
+// 모델 이름: 모델의 코드 이름으로 보이는 것만 남긴다. 낱말 넷까지, 글자로 시작, 조각(- 사이)마다 12자까지,
+// 점은 숫자 사이에만(판 번호. 주소나 호스트 이름이 아니다), 숫자가 하나는 있거나 모든 조각이 아는 낱말이어야 한다.
+const MODEL_WORDS = new Set(['claude', 'opus', 'sonnet', 'haiku', 'fable', 'mythos', 'gpt', 'codex', 'gemini', 'pro', 'flash', 'ultra', 'mini', 'nano', 'max', 'lite', 'preview', 'latest', 'thinking', 'grok', 'llama', 'mistral', 'deepseek', 'qwen'])
+export function modelName(raw: unknown): string | undefined {
+  if (typeof raw !== 'string' || raw.trim().split(/\s+/).length > 4) return undefined
+  const s = tidyName(raw, 40)
+  if (!s || !/^[a-z][a-z0-9.-]*$/.test(s) || /(^|[^0-9])\.|\.([^0-9]|$)/.test(s)) return undefined
+  const parts = s.split('-')
+  if (parts.some(p => p.length > 12)) return undefined
+  return /[0-9]/.test(s) || parts.every(p => MODEL_WORDS.has(p)) ? s : undefined
+}
+
 export type MetricFields = Record<string, string | number | boolean | undefined>
 export type MetricEvent = { t: string } & Record<string, string | number | boolean>
 
 const ID = /^[A-Za-z0-9_-]{1,40}$/
 const NAME = /^[A-Za-z0-9_.:<>$-]+$/
+const LANG = /^[a-z]{2,3}(?:-[A-Z]{2})?$/
 const AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/
 
 function clean(spec: Spec, value: unknown): string | number | boolean | undefined {
@@ -131,6 +187,8 @@ function clean(spec: Spec, value: unknown): string | number | boolean | undefine
   if (spec.k === 'int') return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.min(Math.round(value), spec.max) : undefined
   if (typeof value !== 'string' || !value) return undefined
   if (spec.k === 'enum') return spec.of.includes(value) ? value : undefined
+  if (spec.k === 'lang') return LANG.test(value) ? value : undefined
+  if (spec.k === 'model') return modelName(value) === value ? value : undefined
   if (spec.k === 'id') return ID.test(value) ? value : undefined
   if (spec.k === 'name') return value.length <= spec.max && NAME.test(value) ? value : undefined
   // 글: 제어 문자를 지우고 길이를 자른다.

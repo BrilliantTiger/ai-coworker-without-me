@@ -8,6 +8,7 @@ import { hostForUrl } from './net'
 import { limitAfterCut, listenLimit } from './limits'
 import { PAGE, QUIET_AFTER_MS } from './page'
 import { PAGE_WITH_REPORT } from './page-report'
+import { langOf, VIEWER_FEATURES } from './metrics-schema'
 import { appOf, metricsOn, submitReport, track, trackError } from './metrics'
 import { viewAddress, type ViewAddressDeps, type ViewAddressSetting } from './viewaddr'
 
@@ -541,6 +542,10 @@ export class Viewer {
   // 수집이 켜진 세션에서만: 화면을 연 때, 첫 행동까지 걸린 시간(PRD 07절 ②의 근사치), 화면이 받은 오류 응답, 처리기 안의 오류를 센다.
   // 주소, 본문, 대화 내용은 세지 않는다. 수집이 꺼져 있으면 handle 은 route 를 그대로 부른다.
   private openedAt?: number
+  private mctx() {
+    const about = this.bridge.describe().about
+    return { sid: this.bridge.metricsId, app: appOf(about?.app), model: about?.model, effort: about?.effort }
+  }
   private handle(req: Request, outside = false): Response | Promise<Response> {
     if (!metricsOn()) return this.route(req, outside)
     return this.measured(req, outside)
@@ -548,16 +553,17 @@ export class Viewer {
   private async measured(req: Request, outside: boolean): Promise<Response> {
     const name = /^\/[A-Za-z0-9_-]{1,128}(?:\/([a-z]{1,12}))?$/.exec(req.url.replace(/^[a-z]+:\/\/[^/]*/i, ''))?.[1]
     const action = name && ['decide', 'seen', 'say', 'ask', 'code', 'pin', 'group', 'fixed', 'report'].includes(name) ? name : 'other'
-    const ctx = { sid: this.bridge.metricsId, app: appOf(this.bridge.describe().about?.app) }
+    const ctx = this.mctx()
     let res: Response
     try {
       res = await this.route(req, outside)
     } catch (e) {
-      trackError(e, `viewer.${action}`, { sid: ctx.sid })
+      trackError(e, `viewer.${action}`, ctx)
       throw e
     }
     try {
-      if (req.method === 'POST' && res.status >= 400 && name) track('viewer', { ...ctx, what: 'error', action, status: res.status })
+      // 사용 횟수 알림(use)이 거절된 것은 오류로 세지 않는다. 화면은 그것을 다시 보내지 않고, 오류 사건이 알림을 부르는 고리도 없다.
+      if (req.method === 'POST' && res.status >= 400 && name && name !== 'use') track('viewer', { ...ctx, what: 'error', action, status: res.status })
       if (req.method === 'POST' && res.ok && this.openedAt !== undefined && ['decide', 'seen', 'say', 'ask'].includes(action)) {
         track('viewer', { ...ctx, what: 'first_action', action, ms: Date.now() - this.openedAt })
         this.openedAt = undefined
@@ -572,8 +578,27 @@ export class Viewer {
     if (refused) return refused
     const body = (await req.json().catch(() => null)) as { kind?: unknown; text?: unknown; screen?: unknown } | null
     const screen = typeof body?.screen === 'string' && /^[a-z_]{1,20}$/.test(body.screen) ? body.screen : 'viewer'
-    const done = submitReport({ kind: body?.kind, text: body?.text, screen, sid: this.bridge.metricsId, app: this.bridge.describe().about?.app, projectDir: this.bridge.projectDir })
+    const done = submitReport({ kind: body?.kind, text: body?.text, screen, sid: this.bridge.metricsId, app: this.bridge.describe().about?.app, model: this.bridge.describe().about?.model, effort: this.bridge.describe().about?.effort, projectDir: this.bridge.projectDir })
     return done.ok ? Response.json({ ok: true }, { headers }) : Response.json({ error: done.reason }, { status: 400, headers })
+  }
+
+  // 화면의 기능을 사람이 쓴 횟수. 화면이 모아 두었다가 { counts: { 기능 이름: 횟수 } } 로 알린다. 목록(VIEWER_FEATURES)에 있는 이름과 횟수만 사건이 된다.
+  // 글 · 이름 · 대화 id 는 받지 않는다. 너무 잦은 알림은 버린다(화면은 10초에 한 번 알린다. page-report.ts 의 USE_WAIT_MS).
+  private usedAt = 0
+  private async use(req: Request, headers: Record<string, string>): Promise<Response> {
+    const refused = this.refuse(req, headers)
+    if (refused) return refused
+    const now = Date.now()
+    if (now - this.usedAt < USE_GAP_MS) return Response.json({ ok: false }, { headers })
+    this.usedAt = now
+    const body = (await req.json().catch(() => null)) as { counts?: unknown } | null
+    const counts = body?.counts && typeof body.counts === 'object' && !Array.isArray(body.counts) ? (body.counts as Record<string, unknown>) : {}
+    const ctx = this.mctx()
+    for (const feature of VIEWER_FEATURES) {
+      const n = Object.hasOwn(counts, feature) ? counts[feature] : undefined
+      if (typeof n === 'number' && Number.isInteger(n) && n > 0) track('viewer', { ...ctx, what: 'use', feature, n: Math.min(n, MAX_USE_N) })
+    }
+    return Response.json({ ok: true }, { headers })
   }
 
   // 화면 스크립트가 낸 오류. 오류 이름과 줄 번호만 받는다.
@@ -581,7 +606,7 @@ export class Viewer {
     const refused = this.refuse(req, headers)
     if (refused) return refused
     const body = (await req.json().catch(() => null)) as { name?: unknown; line?: unknown } | null
-    track('viewer', { what: 'script_error', sid: this.bridge.metricsId, name: typeof body?.name === 'string' ? body.name.replace(/[^A-Za-z0-9_]/g, '').slice(0, 40) || 'Error' : 'Error', line: typeof body?.line === 'number' ? body.line : undefined })
+    track('viewer', { ...this.mctx(), what: 'script_error', name: typeof body?.name === 'string' ? body.name.replace(/[^A-Za-z0-9_]/g, '').slice(0, 40) || 'Error' : 'Error', line: typeof body?.line === 'number' ? body.line : undefined })
     return Response.json({ ok: true }, { headers })
   }
 
@@ -597,10 +622,12 @@ export class Viewer {
     const collects = metricsOn()
     if (what === 'GET ' && collects) {
       this.openedAt = Date.now()
-      track('viewer', { what: 'opened', sid: this.bridge.metricsId })
+      // 화면을 연 브라우저의 언어 설정(Accept-Language 의 첫째 것, 언어-지역까지).
+      track('viewer', { ...this.mctx(), what: 'opened', ui_lang: langOf(req.headers.get('accept-language') ?? undefined) })
     }
     if (collects && what === 'POST report') return this.report(req, headers)
     if (collects && what === 'POST oops') return this.oops(req, headers)
+    if (collects && what === 'POST use') return this.use(req, headers)
     if (what === 'GET ')
       return new Response(collects ? PAGE_WITH_REPORT : PAGE, {
         headers: {
@@ -759,6 +786,9 @@ const MAX_ISSUE_MINUTES = 24 * 60
 const ISSUE_GAP_MS = 1000
 // 화면에서 질문을 다시 보낼 수 있는 간격.
 const ASK_GAP_MS = 1000
+// 사용 횟수 알림 사이의 가장 짧은 틈과, 한 번에 받는 한 기능의 가장 큰 횟수.
+const USE_GAP_MS = 1000
+const MAX_USE_N = 1000
 // 화면이 보내는 요청 본문의 상한. 질문과 배경을 다 담고도 남는다.
 const MAX_BODY = 256 * 1024
 

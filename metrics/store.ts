@@ -10,7 +10,9 @@ export type Row = { id: number; at: string; who: string; iid?: string; type: str
 // 원본 행 하나(대시보드의 원본 데이터 표). 저장된 칸 그대로다.
 export type RawRow = { id: number; at: string; iid?: string; v?: string; app?: string; os?: string; type: string; n: number; fields: MetricEvent }
 // 원본 행을 고르는 조건. since 이상 until 미만, 새 것(id 가 큰 것)부터 limit 개. before: 이 id 보다 앞의 것(다음 쪽).
-export type RawQuery = { since: string; until?: string; test: boolean; type?: string; what?: string; v?: string; iid?: string; fp?: string; before?: number; limit: number }
+export type RawQuery = { since: string; until?: string; test: boolean; type?: string; what?: string; v?: string; iid?: string; fp?: string; eq?: Record<string, string>; before?: number; limit: number }
+// eq 로 거를 수 있는 칸(값이 정확히 같은 것).
+export const RAW_EQ = ['feature', 'country', 'region', 'lang', 'app', 'model', 'effort'] as const
 const whoOf = (iid: string | undefined | null) => iid || 'none'
 export type ErrorGroup = { fp: string; name?: string; place?: string; msg?: string; stack?: string; first_seen: string; last_seen: string; first_v?: string; last_v?: string; count: number }
 export type Stored = MetricEvent & { at: string }
@@ -19,13 +21,19 @@ export type Stored = MetricEvent & { at: string }
 export type Saved = { id: number; kind: 'query' | 'board'; name: string; body: unknown; created_at: string; updated_at: string; deleted_at?: string }
 export type SavedInput = { id?: number; kind: 'query' | 'board'; name: string; body: unknown }
 
+// 집계 한 번에 읽는 행의 상한.
+export const ROWS_CAP = 200_000
+
 export interface Store {
   token(hash: string): Promise<Token | undefined>
   // 같은 묶음(batch)이 같은 설치 id 에서 이미 들어왔으면 넣지 않고 false 를 돌려준다.
   insert(batch: string, events: Stored[]): Promise<boolean>
   // 쌓인 사건의 수. 익명 쓰기의 전체 한도를 보는 데 쓴다.
   count(): Promise<number>
-  rows(since: string, test: boolean): Promise<Row[]>
+  // since 이상 until 미만. cap(기본 ROWS_CAP) 개까지, 새것 쪽을 남긴다(넘쳤으면 cap + 1 개를 돌려준다).
+  rows(since: string, test: boolean, until?: string, cap?: number): Promise<Row[]>
+  // 가장 오래된 사건의 때. 없으면 undefined.
+  first(test: boolean): Promise<string | undefined>
   raw(q: RawQuery): Promise<RawRow[]>
   errors(test: boolean): Promise<ErrorGroup[]>
   lastId(): Promise<number>
@@ -63,12 +71,15 @@ export class MemoryStore implements Store {
     }
     return true
   }
-  async rows(since: string, test: boolean) {
-    return this.events.filter(e => e.at >= since && e.test === test)
+  async rows(since: string, test: boolean, until?: string, cap = ROWS_CAP) {
+    return this.events.filter(e => e.at >= since && (!until || e.at < until) && e.test === test).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.id - b.id)).slice(-(cap + 1))
+  }
+  async first(test: boolean) {
+    return this.events.filter(e => e.test === test).reduce<string | undefined>((m, e) => (m === undefined || e.at < m ? e.at : m), undefined)
   }
   async raw(q: RawQuery) {
     return this.events
-      .filter(e => e.test === q.test && e.at >= q.since && (!q.until || e.at < q.until) && (!q.type || e.type === q.type) && (!q.what || e.fields.what === q.what) && (!q.v || e.fields.v === q.v) && (!q.iid || e.iid === q.iid) && (!q.fp || e.fields.fp === q.fp) && (q.before === undefined || e.id < q.before))
+      .filter(e => e.test === q.test && e.at >= q.since && (!q.until || e.at < q.until) && (!q.type || e.type === q.type) && (!q.what || e.fields.what === q.what) && (!q.v || e.fields.v === q.v) && (!q.iid || e.iid === q.iid) && (!q.fp || e.fields.fp === q.fp) && Object.entries(q.eq ?? {}).every(([k, v]) => e.fields[k] === v) && (q.before === undefined || e.id < q.before))
       .sort((a, b) => b.id - a.id)
       .slice(0, q.limit)
       .map(e => ({ id: e.id, at: e.at, iid: e.iid, v: str(e.fields.v), app: str(e.fields.app), os: str(e.fields.os), type: e.type, n: e.n, fields: e.fields }))
@@ -134,8 +145,8 @@ export class PgStore implements Store {
       // 사건은 한 번에 넣는다. 칸은 서버가 이미 목록대로 걸러 낸 것이다.
       await tx`
         with rows as (
-          insert into coworker_metrics.events (at, iid, type, v, app, os, sid, n, test, fields)
-          select (e->>'at')::timestamptz, e->>'iid', e->>'t', e->>'v', e->>'app', e->>'os', e->>'sid', coalesce((e->>'n')::int, 1), coalesce((e->>'test')::boolean, false), e
+          insert into coworker_metrics.events (at, iid, type, v, app, os, sid, country, region, lang, model, effort, n, test, fields)
+          select (e->>'at')::timestamptz, e->>'iid', e->>'t', e->>'v', e->>'app', e->>'os', e->>'sid', e->>'country', e->>'region', e->>'lang', e->>'model', e->>'effort', coalesce((e->>'n')::int, 1), coalesce((e->>'test')::boolean, false), e
           from jsonb_array_elements((${payload}::text)::jsonb) as e
           returning id, at, type, v, test, fields
         ), rep as (
@@ -151,10 +162,17 @@ export class PgStore implements Store {
       return true
     })
   }
-  async rows(since: string, test: boolean) {
+  async first(test: boolean) {
+    const rows = (await this.ro`select min(at) as at from coworker_metrics.events where test = ${test}`) as { at: Date | string | null }[]
+    return rows[0]?.at ? new Date(rows[0].at).toISOString() : undefined
+  }
+  async rows(since: string, test: boolean, until?: string, cap = ROWS_CAP) {
+    // 새것 쪽을 남긴다. 상한을 넘었는지 알 수 있게 하나 더 읽는다.
     const rows = (await this.ro`
       select e.id, e.at, e.iid, e.type, e.n, e.fields from coworker_metrics.events e
-      where e.at >= ${since}::timestamptz and e.test = ${test} order by e.at limit 200000`) as { id: string | number; at: Date | string; iid: string | null; type: string; n: number; fields: MetricEvent | string }[]
+      where e.at >= ${since}::timestamptz and (${until ?? null}::timestamptz is null or e.at < ${until ?? null}::timestamptz) and e.test = ${test}
+      order by e.at desc, e.id desc limit ${cap + 1}`) as { id: string | number; at: Date | string; iid: string | null; type: string; n: number; fields: MetricEvent | string }[]
+    rows.reverse()
     return rows.map(r => ({ id: Number(r.id), at: new Date(r.at).toISOString(), who: whoOf(r.iid), iid: r.iid ?? undefined, type: r.type, n: r.n, fields: typeof r.fields === 'string' ? (JSON.parse(r.fields) as MetricEvent) : r.fields }))
   }
   async raw(q: RawQuery) {
@@ -168,6 +186,7 @@ export class PgStore implements Store {
         and (${n(q.v)}::text is null or e.v = ${n(q.v)}::text)
         and (${n(q.iid)}::text is null or e.iid = ${n(q.iid)}::text)
         and (${n(q.fp)}::text is null or e.fields->>'fp' = ${n(q.fp)}::text)
+        and e.fields @> (${JSON.stringify(q.eq ?? {})}::text)::jsonb
         and (${n(q.before)}::bigint is null or e.id < ${n(q.before)}::bigint)
       order by e.id desc limit ${q.limit}`) as { id: string | number; at: Date | string; iid: string | null; v: string | null; app: string | null; os: string | null; type: string; n: number; fields: MetricEvent | string }[]
     return rows.map(r => ({ id: Number(r.id), at: new Date(r.at).toISOString(), iid: r.iid ?? undefined, v: r.v ?? undefined, app: r.app ?? undefined, os: r.os ?? undefined, type: r.type, n: r.n, fields: typeof r.fields === 'string' ? (JSON.parse(r.fields) as MetricEvent) : r.fields }))

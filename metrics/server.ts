@@ -2,8 +2,9 @@
 import { createHash } from 'node:crypto'
 import { cleanEvent } from '../src/metrics-schema'
 import { buildSql, type Built, type Catalog } from './builder'
+import { loadGeo, type Geo, type Place } from './geo'
 import { checkSql, describe, gate, PgAnalyst, QUERY, SqlError, type Analyst } from './query'
-import { PgStore, type RawQuery, type Store, type Stored, type Token } from './store'
+import { PgStore, RAW_EQ, ROWS_CAP, type RawQuery, type Store, type Stored, type Token } from './store'
 import { dayOf, summarize } from './summary'
 
 // coworker 사용 · 불편 · 오류 수집 서버. 의존성 없이 Bun 하나로 돈다: bun metrics/server.ts
@@ -18,7 +19,7 @@ import { dayOf, summarize } from './summary'
 //   GET  /health
 // 토큰은 헤더로만 받는다(Authorization: Bearer …). DB 에는 토큰의 해시만 있다.
 // 기록에는 토큰도 본문도 IP 도 남기지 않는다: 길, 상태, 사건 수만 찍는다(읽는 길은 읽기 토큰의 이름도).
-// IP 는 쓰기의 속도 제한에만, 메모리에서만 쓴다(앞의 프록시가 X-Forwarded-For 로 넘긴 것). DB 에도 기록에도 넣지 않는다.
+// IP 는 쓰기의 속도 제한과 국가 · 지역 찾기에만, 메모리에서만 쓴다(앞의 프록시가 X-Forwarded-For 로 넘긴 것). DB 에도 기록에도 넣지 않는다. 저장하는 것은 찾은 국가 · 지역뿐이다.
 
 export const MAX_BODY = 256 * 1024
 // 저장한 조회 · 보드의 한도.
@@ -56,8 +57,13 @@ const TOKEN_CACHE_MS = 30_000
 const WAIT_MS = 25_000
 // 시각은 클라이언트가 적은 것을 쓰되, 앞으로 5분 넘게 간 것과 없는 것은 받은 때로 바꾼다.
 const AHEAD_MS = 5 * 60_000
+// 이보다 오래된 때를 적어 보낸 사건은 시계가 틀린 것으로 보고 받은 때로 적는다(쌓아 뒀다 보내는 것은 이만큼 묵지 않는다).
+const BEHIND_MS = 400 * 24 * 60 * 60_000
 
-export type CollectorOptions = { origin?: string; log?: (line: string) => void; now?: () => number; anon?: Partial<typeof ANON>; analyst?: Analyst; query?: Partial<typeof QUERY> }
+// 직접 고른 기간의 가장 긴 길이(날).
+export const MAX_SPAN_DAYS = 3660
+
+export type CollectorOptions = { origin?: string; log?: (line: string) => void; now?: () => number; anon?: Partial<typeof ANON>; analyst?: Analyst; query?: Partial<typeof QUERY>; geo?: (ip: string) => Place | undefined; rowsCap?: number }
 
 export function createCollector(store: Store, opts: CollectorOptions = {}) {
   const origin = opts.origin ?? 'https://coworker-dash.brillianttiger.io'
@@ -100,6 +106,16 @@ export function createCollector(store: Store, opts: CollectorOptions = {}) {
     bump(perDay, 'all', events)
     rows.n += events
     return undefined
+  }
+
+  const placeOf = (req: Request, geo: (ip: string) => Place | undefined): Place | undefined => {
+    try {
+      const ip = (req.headers.get('x-forwarded-for') ?? '').split(',')[0]!.trim()
+      const found = ip ? geo(ip) : undefined
+      return found && /^[A-Z]{2}$/.test(found.country) ? { country: found.country, ...(found.region ? { region: found.region.slice(0, 60) } : {}) } : undefined
+    } catch {
+      return undefined
+    }
   }
 
   const json = (status: number, body: unknown, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers } })
@@ -148,7 +164,7 @@ export function createCollector(store: Store, opts: CollectorOptions = {}) {
       const e = cleanEvent(raw)
       if (!e) continue
       const at = typeof e.at === 'string' ? Date.parse(e.at) : NaN
-      clean.push({ ...e, at: new Date(Number.isFinite(at) && at <= t + AHEAD_MS ? at : t).toISOString() })
+      clean.push({ ...e, at: new Date(Number.isFinite(at) && at <= t + AHEAD_MS && at >= t - BEHIND_MS ? at : t).toISOString() })
     }
     // 묶음은 설치 id 하나의 것이어야 한다. 설치 id 가 없거나 다른 사건은 버린다.
     const iid = typeof clean[0]?.iid === 'string' ? clean[0].iid : undefined
@@ -156,6 +172,10 @@ export function createCollector(store: Store, opts: CollectorOptions = {}) {
     clean = clean.filter(e => e.iid === iid)
     const why = await anonLimited(req, iid, clean.length)
     if (why) return json(429, { error: why })
+    // 보낸 쪽 주소로 국가와 지역을 찾아 그 둘만 사건에 붙인다. 주소는 여기서 쓰고 버린다(DB 에도 기록에도 적지 않는다). 못 찾으면 붙이지 않는다.
+    // 클라이언트가 보낸 country · region 은 위의 cleanEvent 가 이미 버렸다(목록에 없는 칸이다).
+    const where = opts.geo ? placeOf(req, opts.geo) : undefined
+    if (where) clean = clean.map(e => ({ ...e, country: where.country, ...(where.region ? { region: where.region } : {}) }))
     const dropped = body.events.length - clean.length
     // 같은 묶음이 다시 오면 두 번 넣지 않는다. 지문은 받은 본문에서 서버가 만든다.
     const fresh = clean.length ? await store.insert(createHash('sha256').update(text).digest('hex'), clean) : true
@@ -193,6 +213,24 @@ export function createCollector(store: Store, opts: CollectorOptions = {}) {
     }
     const days = Math.min(Math.max(Math.round(Number(url.searchParams.get('days')) || 14), 1), 90)
     const test = url.searchParams.get('test') === '1'
+    // 기간: days(오늘까지 며칠), all=1(첫 사건의 날부터 오늘까지), from · to(직접 고른 날. 둘 다 그날을 포함한다). 날은 한국 시간이다.
+    const DAY_RE = /^\d{4}-\d{2}-\d{2}$/
+    const dayStart = (d: string) => Date.parse(`${d}T00:00:00+09:00`)
+    const today = dayOf(now())
+    let span: { from: string; to: string } | undefined
+    const pf = url.searchParams.get('from'), pt = url.searchParams.get('to')
+    if (url.searchParams.get('all') === '1') {
+      const first = await store.first(test)
+      // 첫 사건이 오늘보다 뒤(시계가 몇 분 빠른 PC, 자정 무렵)면 오늘부터다. 가장 긴 기간보다 길지는 않다.
+      const oldest = dayOf(dayStart(today) - MAX_SPAN_DAYS * 24 * 60 * 60_000)
+      const firstDay = first ? dayOf(first) : today
+      span = { from: firstDay > today ? today : firstDay < oldest ? oldest : firstDay, to: today }
+    } else if (pf !== null || pt !== null) {
+      if (!pf || !pt || !DAY_RE.test(pf) || !DAY_RE.test(pt) || !Number.isFinite(dayStart(pf)) || !Number.isFinite(dayStart(pt)) || dayOf(dayStart(pf)) !== pf || dayOf(dayStart(pt)) !== pt) return json(400, { error: 'from and to must be days like 2026-12-01' }, headers)
+      if (pf > pt) return json(400, { error: 'from must not be after to' }, headers)
+      if (dayStart(pt) - dayStart(pf) > MAX_SPAN_DAYS * 24 * 60 * 60_000) return json(400, { error: `at most ${MAX_SPAN_DAYS} days` }, headers)
+      span = { from: pf, to: pt }
+    }
     if (url.pathname === '/v1/rows') {
       // 원본 행. 기간(days)이나 하루(day, 한국 시간의 날)로 자르고, 종류 · 갈래 · 판 · 설치 id · 오류 지문으로 거른다. 새 것부터, 한 번에 ROWS_MAX 개까지.
       const p = (k: string, re: RegExp) => {
@@ -201,19 +239,23 @@ export function createCollector(store: Store, opts: CollectorOptions = {}) {
       }
       const day = p('day', /^\d{4}-\d{2}-\d{2}$/)
       const start = (d: string) => Date.parse(`${d}T00:00:00+09:00`)
-      const from = day ? start(day) : start(dayOf(now() - (days - 1) * 24 * 60 * 60_000))
+      const from = day ? start(day) : span ? start(span.from) : start(dayOf(now() - (days - 1) * 24 * 60 * 60_000))
       if (!Number.isFinite(from)) return json(400, { error: 'bad day' }, headers)
       const before = Number(url.searchParams.get('before'))
       const limit = Math.min(Math.max(Math.round(Number(url.searchParams.get('limit')) || ROWS_DEFAULT), 1), ROWS_MAX)
       const q: RawQuery = {
         since: new Date(from).toISOString(),
-        ...(day ? { until: new Date(from + 24 * 60 * 60_000).toISOString() } : {}),
+        ...(day ? { until: new Date(from + 24 * 60 * 60_000).toISOString() } : span ? { until: new Date(start(span.to) + 24 * 60 * 60_000).toISOString() } : {}),
         test,
         type: p('type', /^[a-z_]{1,20}$/),
         what: p('what', /^[a-z_]{1,40}$/),
         v: p('v', /^[0-9A-Za-z.+-]{1,40}$/),
         iid: p('iid', /^[A-Za-z0-9_-]{1,64}$/),
         fp: p('fp', /^[A-Za-z0-9_-]{1,64}$/),
+        eq: Object.fromEntries(RAW_EQ.flatMap(k => {
+          const v = url.searchParams.get(k)
+          return v && v.length <= 80 && !/[\u0000-\u001f]/.test(v) ? [[k, v]] : []
+        })),
         ...(Number.isSafeInteger(before) && before > 0 ? { before } : {}),
         limit: limit + 1,
       }
@@ -223,11 +265,17 @@ export function createCollector(store: Store, opts: CollectorOptions = {}) {
       // next: 다음 쪽을 부를 때 before 로 줄 id. 더 없으면 null.
       return json(200, { rows, next: got.length > limit ? rows[rows.length - 1]!.id : null, last: await lastId() }, headers)
     }
-    // 하루 넘긴 결정을 보려면 기간보다 하루 앞의 것까지 읽는다.
-    const since = new Date(now() - (days + 1) * 24 * 60 * 60_000).toISOString()
-    const [all, groups, id] = await Promise.all([store.rows(since, test), store.errors(test), lastId()])
-    log(`GET /v1/summary 200 ${token.name} rows=${all.length}`)
-    return json(200, summarize(all, groups, { days, now: now(), lastId: id }), headers)
+    // 하루 넘긴 결정을 보려면 기간보다 하루 앞의 것부터, 끝일에 생긴 결정이 하루 안에 답을 받았는지 보려면 하루 뒤의 것까지 읽는다. 숫자는 기간 안의 행만 센다.
+    const since = new Date(span ? dayStart(span.from) - 24 * 60 * 60_000 : now() - (days + 1) * 24 * 60 * 60_000).toISOString()
+    const until = span ? new Date(dayStart(span.to) + 2 * 24 * 60 * 60_000).toISOString() : undefined
+    const firstDayAt = new Date(dayStart(span ? span.from : dayOf(dayStart(today) - (days - 1) * 24 * 60 * 60_000))).toISOString()
+    const cap = opts.rowsCap ?? ROWS_CAP
+    const [got, groups, id] = await Promise.all([store.rows(since, test, until, cap), store.errors(test), lastId()])
+    // 상한을 넘으면 새것 쪽만 센다. 기간 안의 행이 빠졌으면(남은 것 가운데 가장 오래된 것이 기간 안이면) 화면이 알린다.
+    const all = got.length > cap ? got.slice(got.length - cap) : got
+    const truncated = got.length > cap && all[0]!.at >= firstDayAt
+    log(`GET /v1/summary 200 ${token.name} rows=${all.length}${truncated ? ' cut' : ''}`)
+    return json(200, summarize(all, groups, { ...(span ?? { days }), now: now(), lastId: id, truncated }), headers)
   }
 
   // 분석: 표와 칸의 목록, 그리고 SELECT 한 문장.
@@ -381,7 +429,17 @@ if (import.meta.main) {
   const store = new PgStore(need('METRICS_DB_WRITE_URL'), need('METRICS_DB_READ_URL'), tls)
   // 분석 조회는 따로 둔 분석 전용 역할로만 돈다. 주소가 없으면 그 길은 503 으로 답한다.
   const analyst = process.env.METRICS_DB_ANALYSIS_URL ? new PgAnalyst(process.env.METRICS_DB_ANALYSIS_URL, tls) : undefined
-  const handle = createCollector(store, { origin: process.env.METRICS_ORIGIN || undefined, log: line => console.log(line), analyst })
+  // METRICS_GEO_FILE: 국가 · 지역을 찾는 자료(metrics/geo.ts 가 만든 파일). 없거나 읽지 못하면 국가 · 지역을 붙이지 않고 그대로 돈다.
+  let geo: Geo | undefined
+  if (process.env.METRICS_GEO_FILE) {
+    try {
+      geo = loadGeo(process.env.METRICS_GEO_FILE)
+      console.log(`geo: ${geo.ranges} ranges, ${geo.places} places, built ${geo.built}`)
+    } catch (e) {
+      console.log(`geo: not loaded (${e instanceof Error ? e.name : 'error'})`)
+    }
+  }
+  const handle = createCollector(store, { origin: process.env.METRICS_ORIGIN || undefined, log: line => console.log(line), analyst, geo: geo ? ip => geo.lookup(ip) : undefined })
   const server = Bun.serve({ hostname: '127.0.0.1', port: Number(process.env.PORT) || 8788, idleTimeout: 60, maxRequestBodySize: MAX_BODY, fetch: handle })
   console.log(`coworker metrics listening at 127.0.0.1:${server.port}`)
 }

@@ -16,7 +16,8 @@
     <p class="sub">coworker 를 쓰는 모든 설치가 똑같이 보낸 사건으로 센 숫자와 그 원본 행입니다. 설치는 무작위 id 로만 구분하고, 사람을 가리는 이름은 없습니다. 대화 내용은 여기에 오지 않습니다.</p>
   </div>
   <div class="tools">
-    <label>기간 <select id="days"><option value="7">7일</option><option value="14" selected>14일</option><option value="30">30일</option><option value="90">90일</option></select></label>
+    <label>기간 <select id="days"><option value="7">7일</option><option value="14" selected>14일</option><option value="30">30일</option><option value="90">90일</option><option value="all">전체 기간</option><option value="custom">직접 고르기</option></select></label>
+    <span id="range" class="range" hidden><label>시작 <input type="date" id="dfrom"></label> <label>끝 <input type="date" id="dto"></label></span>
     <label class="check"><input type="checkbox" id="test"> 시험으로 넣은 것 보기</label>
     <span id="live" class="live" role="status">○ 불러오는 중</span>
   </div>

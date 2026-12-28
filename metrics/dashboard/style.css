@@ -142,3 +142,10 @@ tr:last-child td { border-bottom: 0; }
 .nav a:hover { color: var(--navy); }
 .nav a[aria-current="page"] { color: var(--navy); font-weight: 600; border-bottom-color: var(--coral); }
 .toan { display: inline-block; margin: -4px 0 12px; }
+
+/* 기간을 직접 고르는 칸, 기간 알림, 「누가 쓰나」의 칸마다 표 */
+.tools .range { display: inline-flex; gap: 8px 12px; flex-wrap: wrap; align-items: center; }
+.tools .range input { font: inherit; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 3px 8px; background: var(--paper); }
+.note.period { margin: 0 0 6px; }
+.note.warn { color: var(--coral, #c4513a); font-weight: 600; }
+.whobox h3 { margin: 14px 0 6px; font-size: 15px; }

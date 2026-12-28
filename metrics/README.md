@@ -8,11 +8,14 @@ coworker 팀이 사용 · 불편 · 오류를 모아 보는 데 쓴다. 수집�
 | `query.ts` | 분석 조회. 읽기만 하는 조회 한 문장인지 보고, 분석 전용 역할로 읽기 전용 트랜잭션 안에서 돌린다 |
 | `builder.ts` | 고른 것(표 · 잇기 · 거르기 · 묶기 · 셈)을 조회 한 문장으로 바꾼다. 목록에 있는 이름과 매개변수만 쓴다 |
 | `summary.ts` | 대시보드가 그리는 집계. 지표마다의 정의가 이 계산이다 |
+| `features.ts` | 대화 보기 화면의 기능 29개: 자리, 화면의 이름, 기획 분류(「기능별 사용」 표가 쓴다) |
+| `geo.ts` | 보낸 쪽 주소로 국가 · 지역을 찾는다. DB-IP 자료에서 작은 파일을 만들고(`build`), 서버가 그 파일을 읽는다 |
 | `store.ts` | PostgreSQL 저장소(와 시험용 메모리 저장소) |
 | `migrations/001_init.sql`, `002_anonymous.sql`, `003_common.sql`, `grants.sql` | 스키마 `coworker_metrics`, 익명 사건을 받는 바꿈, 이름(쓰기 토큰)을 거두고 쌓인 행에서 지우는 바꿈, 두 역할의 권한 |
 | `migrations/004_analysis.sql`, `grants_analysis.sql`, `role_analysis.sql` | 토큰과 이어지던 칸을 없애고 거둔 토큰의 이름을 지우는 바꿈, 분석 전용 역할의 권한과 한도 |
 | `migrations/005_saved.sql`, `grants_saved.sql` | 팀이 이름 붙여 저장한 조회와 보드(`saved`). 쓰기 역할이 넣고 고치고(지우는 권한은 없다), 읽기 역할이 읽는다 |
 | `token.ts` | 읽기 토큰(대시보드용)을 내고 거두고 본다 |
+| `migrations/006_who.sql` | `events` 에 `country` · `region` · `lang` · `model` · `effort` 칸을 더한다(더하기만) |
 | `deploy/` | systemd 유닛과 Caddy 블록 |
 | `dashboard/` | 대시보드. 현황(`index.html`: 숫자 · 그래프와 원본 데이터 표)과 분석(`analysis.html`: DB 조회와 그래프), 그것을 내주는 서버(`serve.ts`), 그래프 · 편집기 부품을 묶는 `build.ts` |
 
@@ -23,11 +26,33 @@ coworker 팀이 사용 · 불편 · 오류를 모아 보는 데 쓴다. 수집�
    - `METRICS_DB_WRITE_URL`, `METRICS_DB_READ_URL`: 두 역할의 접속 주소
    - `PORT`(기본 8788, 127.0.0.1에만 연다), `METRICS_ORIGIN`(대시보드 출처, 기본 `https://coworker-dash.brillianttiger.io`)
    - `METRICS_DB_CA`: DB 서버 인증서를 확인할 인증서 묶음(PEM) 경로. 없으면 암호화만 하고 확인은 하지 않는다
-3. 앞에 TLS를 끝내는 프록시(`deploy/Caddyfile.block`)를 둔다. 프록시는 접속 기록을 남기지 않게 두고(IP 를 어디에도 적지 않는다), 보낸 곳의 주소를 `X-Forwarded-For`로 넘긴다. 서버는 그 주소를 익명 쓰기의 속도 제한에만 메모리에서 쓴다.
+3. 앞에 TLS를 끝내는 프록시(`deploy/Caddyfile.block`)를 둔다. 프록시는 접속 기록을 남기지 않게 두고(IP 를 어디에도 적지 않는다), 보낸 곳의 주소를 `X-Forwarded-For`로 넘긴다. 서버는 그 주소를 익명 쓰기의 속도 제한과 국가 · 지역 찾기(아래 「국가 · 지역」)에만 메모리에서 쓰고, 찾은 국가 · 지역만 저장한다.
 4. 토큰: `METRICS_DB_ADMIN_URL=… bun metrics/token.ts issue <이름> read --out <파일>`(대시보드가 읽는 데 쓴다. 쓰기에는 토큰이 없다). 토큰은 그 파일에 한 번만 나오고 화면에 찍히지 않는다. DB에는 해시만 들어간다. 거두기는 `revoke <이름>`, 보기는 `list`.
 5. 대시보드: `bun metrics/dashboard/build.ts`로 그래프 · 편집기 부품을 `dashboard/vendor/`에 묶고(저장소에 넣지 않는다), `METRICS_READ_TOKEN_FILE=<읽기 토큰 파일> bun metrics/dashboard/serve.ts`로 띄운다. 이 서버가 화면 파일을 주고, 화면 대신 수집 서버의 읽는 길 다섯(`summary` · `rows` · `changes` · `schema` · `query`)만 부른다. 읽기 토큰은 이 서버 안에만 있고 브라우저로 가지 않는다. 앞에는 로그인한 팀만 들이는 프록시를 둔다(이 서버는 누가 부르는지 가리지 않는다).
 6. 분석 역할: 분석 전용 역할을 만들고(비밀번호는 저장소에 두지 않는다) 주인 역할로 `004_analysis.sql`과 `psql -v analyst=<분석 역할> -f migrations/grants_analysis.sql`을, 역할을 만든 계정으로 `psql -v analyst=<분석 역할> -f migrations/role_analysis.sql`을 돌린다. 서버에 `METRICS_DB_ANALYSIS_URL`을 주면 `/v1/schema` · `/v1/query`가 열린다(없으면 503).
 7. 저장한 조회 · 보드: 주인 역할로 `005_saved.sql`과 `psql -v writer=<쓰기 역할> -v reader=<읽기 역할> -f migrations/grants_saved.sql`을 돌린다.
+
+8. 누가 쓰나: 주인 역할로 `006_who.sql`을 돌린다(칸을 더하기만 한다. 분석 역할은 `events` 표 전체를 읽으므로 권한을 다시 줄 필요가 없다). 국가 · 지역을 붙이려면 아래 「국가 · 지역」대로 자료 파일을 두고 서버에 `METRICS_GEO_FILE=<파일>`을 준다. 없으면 붙이지 않고 그대로 돈다.
+
+## 새 판을 올리는 차례
+
+1. DB 에 새 `migrations/*.sql`을 먼저 돌린다(더하기만 하는 것이라 옛 서버가 도는 채로 돌려도 된다).
+2. 수집 서버의 앱 파일(`src/metrics-schema.ts`, `metrics/`)을 바꾸고 `coworker-metrics`를 다시 띄운다. 바꾸기 전의 파일은 옆에 백업해 둔다. `/health`를 본다.
+3. 대시보드(`metrics/dashboard/`)를 다시 올린다.
+4. 그 뒤에 coworker 새 판을 낸다. 서버는 목록(`src/metrics-schema.ts`)에 없는 종류와 칸을 버리므로, 서버가 먼저 새 목록을 알아야 새 판이 보내는 칸이 남는다.
+
+## 국가 · 지역
+
+사건을 받을 때 보낸 쪽 IP 주소(프록시가 넘긴 `X-Forwarded-For`의 첫째 것)로 국가(ISO 두 글자)와 지역(시 · 도 수준)을 찾아 **그 둘만** 사건에 붙여 저장한다. 주소는 메모리에서만 쓰고 DB 에도 기록에도 적지 않으며, 밖의 조회 서비스로 보내지 않는다. 도시 · 우편번호 · 좌표는 저장하지 않는다. 자료에 없는 주소와 사설 · 로컬 주소는 비운다. 보낸 쪽이 적어 보낸 `country` · `region`은 버린다. VPN 이면 VPN 의 국가 · 지역이 나온다.
+
+- 자료: DB-IP 의 「IP to City Lite」(https://db-ip.com/db/download/ip-to-city-lite, CC BY 4.0, 계정 · 키 없이 받는다, 달마다 새로 나온다). 출처 표기 「IP Geolocation by DB-IP」는 PRIVACY.md 와 대시보드의 「누가 쓰나」 풀이, 만든 파일의 머리글에 있다. 자료는 저장소에 넣지 않는다.
+- 만들기: 받은 CSV(`dbip-city-lite-YYYY-MM.csv.gz`)에서 `bun metrics/geo.ts build <CSV> <만들 파일>`. 범위의 처음과 국가 · 지역만 남기고 이웃한 같은 곳을 합친 작은 파일이 나온다(도시 · 좌표는 들어가지 않는다). `bun metrics/geo.ts info <파일>`로 범위 수와 만든 때를 본다. 만들기는 메모리를 많이 쓰므로 수집 서버가 아닌 곳에서 하고, 만든 파일만 서버에 둔다.
+- 쓰기: 서버에 `METRICS_GEO_FILE=<파일>`. 서버는 뜰 때 파일을 배열로 읽어 두고(파일 크기만큼의 메모리) 둘로 나눠 찾는다. 파일이 없거나 읽지 못하면 기록에 한 줄 남기고 국가 · 지역 없이 돈다.
+- 갱신: 새 달의 CSV 로 파일을 다시 만들어 같은 자리에 두고 `coworker-metrics`를 다시 띄운다. 이미 저장한 사건의 국가 · 지역은 바꾸지 않는다.
+
+## 기간
+
+읽는 길(`/v1/summary` · `/v1/rows`)의 기간은 `days=<1~90>`(오늘까지 며칠), `all=1`(첫 사건의 날부터 오늘까지), `from=<날>&to=<날>`(둘 다 그날을 포함) 가운데 하나다. 날은 한국 시간이다. 날이 120일을 넘으면 요약의 날마다 값은 주 단위(월요일부터)로 묶여 온다(`period.unit`). 집계 한 번에 읽는 행은 200,000개까지이고, 넘으면 새것 쪽만 세고 `period.truncated`로 알린다.
 
 ## 시험으로 넣은 것
 
@@ -39,7 +64,7 @@ coworker 팀이 사용 · 불편 · 오류를 모아 보는 데 쓴다. 수집�
 
 ## 원본 데이터
 
-`GET /v1/rows`(읽기 토큰)는 쌓인 사건을 새것부터 준다. 칸은 PRIVACY.md 에 적은 것뿐이다(때, 설치 id, 판, AI 도구 · OS 종류, 사건의 종류와 칸). 거르기: `days` 또는 `day`(한국 날짜), `type`, `what`, `v`, `iid`, `fp`(오류 지문), `test`. 한 번에 `limit`개(기본 100, 최대 500)이고 응답의 `next`를 `before`로 주면 다음 쪽이다. 대시보드의 그래프 막대 · 점과 표의 「원본」을 누르면 그 조건의 행으로 간다. CSV · JSON 내려받기는 거른 결과를 50,000행까지 받는다..
+`GET /v1/rows`(읽기 토큰)는 쌓인 사건을 새것부터 준다. 칸은 PRIVACY.md 에 적은 것뿐이다(때, 설치 id, 판, AI 도구 · OS 종류, 사건의 종류와 칸, 그리고 서버가 받을 때 붙인 국가 · 지역). 거르기: 기간(`days` · `all` · `from`~`to`) 또는 `day`(한국 날짜), `type`, `what`, `v`, `iid`, `fp`(오류 지문), `feature` · `country` · `region` · `lang` · `app` · `model` · `effort`(값이 같은 것), `test`. 한 번에 `limit`개(기본 100, 최대 500)이고 응답의 `next`를 `before`로 주면 다음 쪽이다. 대시보드의 그래프 막대 · 점과 표의 「원본」을 누르면 그 조건의 행으로 간다. CSV · JSON 내려받기는 거른 결과를 50,000행까지 받는다..
 
 ## 분석 (DB 조회와 그래프)
 

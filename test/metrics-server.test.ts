@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto'
 import { ANON, createCollector, ROWS_MAX } from '../metrics/server'
 import { MemoryStore, PgStore, type RawRow, type Store } from '../metrics/store'
 import { summarize, type Summary } from '../metrics/summary'
+import { FEATURES, TIERS } from '../metrics/features'
+import { VIEWER_FEATURES } from '../src/metrics-schema'
 
 // 수집 서버(metrics/server.ts). 모든 설치에서 똑같이, 토큰 없이 설치 id 로 받는지(예전 판이 토큰을 달고 와도 똑같이), 한도로 막는지,
 // 목록에 없는 종류와 칸을 버리는지, 같은 묶음을 두 번 넣지 않는지, 집계가 정의대로 나오는지, 원본 행을 조건대로 쪽으로 나눠 주는지를 본다.
@@ -202,6 +204,9 @@ const SCENARIO_ONE = [
   { t: 'viewer', what: 'first_action', ms: 12_000, action: 'decide', at: ago(29 * HOUR) },
   { t: 'viewer', what: 'first_action', ms: 40_000, action: 'seen', at: ago(2 * HOUR) },
   { t: 'viewer', what: 'first_action', ms: 20_000, action: 'seen', at: ago(1 * HOUR) },
+  { t: 'viewer', what: 'use', feature: 'reply', n: 3, at: ago(2 * HOUR) },
+  { t: 'viewer', what: 'use', feature: 'reply', n: 1, at: ago(1 * HOUR) },
+  { t: 'viewer', what: 'use', feature: 'motion', n: 1, at: ago(1 * HOUR) },
   { t: 'msg', dir: 'out', kind: 'answer', by: 'human', at: ago(29 * HOUR), sid: 'sess0001' },
   { t: 'msg', dir: 'out', kind: 'answer', by: 'ai', at: ago(5 * HOUR), sid: 'sess0001' },
   { t: 'msg', dir: 'out', kind: 'answer', by: 'ai', at: ago(4 * HOUR), sid: 'sess0001' },
@@ -241,6 +246,12 @@ function expectScenario(s: Summary) {
   expect(s.errors.groups).toMatchObject([{ fp: 'fp000001', name: 'TypeError', where: 'tool.reply', msg: 'x is not a function', n: 6, installs: 2, versions: ['0.27.0', '0.27.1'], isNew: true, total: 6 }])
   expect(s.errors.byVersion).toEqual({ '0.27.0': 4, '0.27.1': 2 })
   expect(s.reports).toMatchObject([{ iid: IID, kind: 'bug', text: '<script>alert(1)</script> 창이 닫힌다', screen: 'decision' }])
+  // 기능별 사용: 목록의 29줄이 모두 있고, 쓰이지 않은 것은 0 이다.
+  expect(s.features.map(f => f.id)).toEqual([...VIEWER_FEATURES])
+  expect(s.features.find(f => f.id === 'reply')).toMatchObject({ n: 4, installs: 1, place: '글 쓰는 곳', tier: '꼭 필요' })
+  expect(s.features.find(f => f.id === 'motion')).toMatchObject({ n: 1, installs: 1 })
+  expect(s.features.filter(f => f.n === 0).length).toBe(27)
+  expect(s.features.every(f => f.place && f.label && TIERS.includes(f.tier))).toBe(true)
   expect(JSON.stringify(s)).not.toMatch(/"who"|"named"|"people"/)
 }
 
@@ -365,7 +376,7 @@ test.skipIf(!DB)('with PostgreSQL: the schema files, the two roles, the same num
     insert into coworker_metrics.events (at, token_id, iid, type, v, test, fields) values (now(), 1, 'install-id-old01', 'listen', '0.27.0', true, '{"t":"listen","what":"hint","iid":"install-id-old01","v":"0.27.0","test":true}');
     insert into coworker_metrics.reports (event_id, at, token_id, kind, body, test) select id, at, 1, 'idea', 'stored under a name', true from coworker_metrics.events;
     insert into coworker_metrics.batches (who, hash) values ('t:1', 'old-batch'), ('i:install-id-old01', 'kept-batch');`)
-  for (const file of ['003_common.sql', '003_common.sql']) await run(file)
+  for (const file of ['003_common.sql', '003_common.sql', '006_who.sql', '006_who.sql']) await run(file)
   expect([...(await admin`select name, kind, revoked_at is null as live from coworker_metrics.tokens order by id`)].map(r => ({ ...r }))).toEqual([{ name: 'one', kind: 'write', live: false }, { name: 'board', kind: 'read', live: true }])
   expect((await admin`select count(*)::int as n from coworker_metrics.events where token_id is not null`)[0].n).toBe(0)
   expect((await admin`select count(*)::int as n from coworker_metrics.reports where token_id is not null`)[0].n).toBe(0)

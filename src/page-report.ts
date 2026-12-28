@@ -1,7 +1,12 @@
 import { MAX_REPORT } from './metrics-schema'
 import { PAGE } from './page'
 
-// 수집이 켜진 세션의 대화 보기 화면에만 더하는 것: 「불편 · 버그 알리기」 단추와 창, 그리고 화면 스크립트 오류 알림.
+// 기능별 사용 횟수를 모으는 시간.
+export const USE_WAIT_MS = 10_000
+
+// 수집이 켜진 세션의 대화 보기 화면에만 더하는 것: 「불편 · 버그 알리기」 단추와 창, 화면 스크립트 오류 알림, 그리고 기능별 사용 횟수 알림.
+// 사용 횟수는 기능 이름(page.ts 가 요소에 단 data-use 이름표, 정해진 이름뿐)과 누른 횟수만 알린다. 무엇을 눌렀는지의 글 · 이름 · 대화는 알리지 않는다.
+// 모아 두었다가 묶어서 알린다. 알리기는 기다리지 않고, 실패해도 아무것도 띄우지 않고, 다시 보내지 않는다.
 // 수집이 꺼진 세션은 PAGE 를 그대로 내려 준다(viewer.ts). 그 화면은 전과 한 글자도 다르지 않다.
 // 신고 글은 세션(이 PC)으로만 가고, 세션이 검사한 뒤 coworker 팀 수집 서버로 보낸다. 화면은 밖으로 아무것도 보내지 않는다(CSP connect-src 'self').
 // 스크립트 오류는 오류 이름과 줄 번호만 알린다. 오류 메시지는 보내지 않는다.
@@ -16,7 +21,7 @@ const EXTRA = `<style>
 #rpinfo.bad { color: var(--warn); }
 @media (max-width: 640px) { #rpopen { left: 12px; bottom: 12px; } }
 </style>
-<button class="chip" id="rpopen" type="button">불편 · 버그 알리기</button>
+<button class="chip" id="rpopen" type="button" data-use="report">불편 · 버그 알리기</button>
 <dialog id="rpbox" aria-labelledby="rptitle">
   <h2 id="rptitle">coworker 의 불편 · 버그 알리기</h2>
   <p>coworker 를 쓰다 불편했던 것, 고장 난 것, 바라는 것을 적어 주세요. 대화 내용, 파일 이름, 경로, 사람 이름은 적지 않아도 됩니다.</p>
@@ -85,6 +90,36 @@ const EXTRA = `<style>
   }
   addEventListener('error', function (e) { oops(e.error && e.error.name, e.lineno) })
   addEventListener('unhandledrejection', function (e) { oops(e.reason && e.reason.name ? e.reason.name : 'Rejection', 0) })
+  // 기능별 사용 횟수. 처음 쓴 때부터 ${USE_WAIT_MS / 1000}초 동안 모아 요청 하나로 알린다. 화면을 떠날 때는 남은 것을 바로 알린다.
+  var counts = {}, waiting = 0
+  function tell() {
+    if (waiting) clearTimeout(waiting)
+    waiting = 0
+    var body = counts
+    counts = {}
+    if (!Object.keys(body).length) return
+    try {
+      fetch(location.pathname + '/use', { method: 'POST', keepalive: true, headers: { 'x-coworker-viewer': '1', 'content-type': 'application/json' }, body: JSON.stringify({ counts: body }) }).catch(function () {})
+    } catch (e) {}
+  }
+  window.coworkerUsed = function (feature) {
+    if (typeof feature !== 'string' || !feature) return
+    counts[feature] = (counts[feature] || 0) + 1
+    if (!waiting) waiting = setTimeout(tell, ${USE_WAIT_MS})
+  }
+  // 마우스 · 터치 · 키보드(단추에서 Enter · Space)로 누르면 모두 click 이 온다. 화면 코드가 스스로 누른 것(isTrusted 가 아님)은 세지 않는다.
+  // 가장 안쪽 이름표 하나만 센다. 이름표(label) 안의 글을 누르면 브라우저가 그 안의 칸을 한 번 더 누르므로, 칸에 온 것만 센다.
+  document.addEventListener('click', function (e) {
+    try {
+      var t = e.target
+      if (!e.isTrusted || !t || !t.closest) return
+      var lab = t.closest('label')
+      if (lab && t.tagName !== 'INPUT' && lab.querySelector('input')) return
+      var node = t.closest('[data-use]')
+      if (node) window.coworkerUsed(node.getAttribute('data-use'))
+    } catch (err) {}
+  }, true)
+  addEventListener('pagehide', tell)
 })()
 </script>
 `

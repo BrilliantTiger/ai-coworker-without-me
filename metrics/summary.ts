@@ -1,3 +1,4 @@
+import { FEATURES } from './features'
 import type { ErrorGroup, Row } from './store'
 
 // 대시보드가 그리는 집계. 사건 행에서 그때그때 센다. 사람을 가리는 이름은 없다: 묶는 단위는 설치(무작위 설치 id)다.
@@ -35,11 +36,29 @@ export const NEW_ERROR_MS = 3 * DAY
 
 type Task = { who: string; created?: number; day?: string; answered?: number; how?: string; ended?: boolean; opened?: boolean; dismissed: number; reminders: number; f: Record<string, unknown> }
 
-export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days: number; now?: number; lastId?: number }) {
+// 날이 이보다 많으면 날마다 그래프를 주 단위(월요일부터)로 묶는다.
+export const WEEKLY_OVER = 120
+const dayStart = (day: string) => Date.parse(`${day}T00:00:00+09:00`)
+// 그 날이 든 주의 월요일.
+const weekOf = (day: string) => {
+  const t = dayStart(day)
+  return dayOf(t - ((new Date(t + KST).getUTCDay() + 6) % 7) * DAY)
+}
+
+// 기간: days(오늘까지 며칠) 또는 from ~ to(둘 다 그날을 포함한다. 한국 시간의 날).
+export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days?: number; from?: string; to?: string; now?: number; lastId?: number; truncated?: boolean }) {
   const now = opts.now ?? Date.now()
-  const days: string[] = []
-  for (let i = opts.days - 1; i >= 0; i--) days.push(dayOf(now - i * DAY))
-  const inDays = new Set(days)
+  const to = opts.to ?? dayOf(now)
+  const asked = opts.from ?? dayOf(dayStart(to) - ((opts.days ?? 14) - 1) * DAY)
+  const from = asked > to ? to : asked
+  const realDays: string[] = []
+  for (let t = dayStart(from); t <= dayStart(to); t += DAY) realDays.push(dayOf(t))
+  const inDays = new Set(realDays)
+  const weekly = realDays.length > WEEKLY_OVER
+  // 그래프의 한 칸: 날, 또는 주(기간의 첫 주는 기간의 첫날부터다). 기간 밖의 날은 칸이 없다('').
+  const binOf = (day: string) => (!inDays.has(day) ? '' : !weekly ? day : weekOf(day) < from ? from : weekOf(day))
+  const days = weekly ? [...new Set(realDays.map(binOf))] : realDays
+  const bins = new Set(days)
   // 하루 넘긴 결정을 세려고 기간보다 하루 앞의 행까지 받는다(all). 그 밖의 숫자는 기간 안의 행(rows)만 센다.
   const all = rows
   rows = all.filter(r => inDays.has(dayOf(r.at)))
@@ -55,9 +74,9 @@ export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days: numbe
   const tasks = new Map<string, Task>()
   const activeDays = new Map<string, Set<string>>()
   for (const r of all) {
-    const d = dayOf(r.at)
+    const d0 = dayOf(r.at), d = binOf(d0)
     if (!activeDays.has(r.who)) activeDays.set(r.who, new Set())
-    if (inDays.has(d)) activeDays.get(r.who)!.add(d)
+    if (inDays.has(d0)) activeDays.get(r.who)!.add(d0)
     if (r.type !== 'task' || typeof r.fields.task !== 'string') continue
     const id = `${r.who}:${r.fields.task}`
     const t = tasks.get(id) ?? { who: r.who, dismissed: 0, reminders: 0, f: {} }
@@ -77,7 +96,7 @@ export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days: numbe
   const records = { tasks: 0, assignee: 0, owner: 0, visibility: 0, source: 0 }
   const slot = (m: Record<string, { num: number; den: number }>, k: string) => (m[k] ??= { num: 0, den: 0 })
   for (const t of tasks.values()) {
-    if (t.created === undefined || !t.day || !inDays.has(t.day)) continue
+    if (t.created === undefined || !t.day || !bins.has(t.day)) continue
     created.n++
     created.daily[t.day]!++
     bump(created.byInstall, t.who)
@@ -112,7 +131,7 @@ export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days: numbe
     const p = pain.get(key) ?? { n: 0, daily: perDay(() => 0), detail: {}, installs: new Set<string>() }
     pain.set(key, p)
     p.n += n
-    const d = dayOf(r.at)
+    const d = binOf(dayOf(r.at))
     if (d in p.daily) p.daily[d]! += n
     if (typeof detail === 'string') bump(p.detail, detail, n)
     p.installs.add(r.who)
@@ -121,10 +140,15 @@ export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days: numbe
   const errDaily = perDay(() => 0)
   const errByVersion: Record<string, number> = {}
   const reports: Record<string, unknown>[] = []
+  // 누가 쓰나(익명): 칸마다 값별 설치 수와 사건 수. 설치는 무작위 설치 id 다. 값이 없는 사건은 「모름」('')으로 센다.
+  const WHO = ['country', 'region', 'lang', 'app', 'model', 'effort'] as const
+  const who = Object.fromEntries(WHO.map(k => [k, new Map<string, { events: number; installs: Set<string> }>()])) as Record<(typeof WHO)[number], Map<string, { events: number; installs: Set<string> }>>
+  // 대화 보기 화면의 기능마다 쓴 횟수와 쓴 설치. 한 번도 쓰이지 않은 기능도 0 으로 남는다.
+  const uses = new Map(FEATURES.map(x => [x.id as string, { n: 0, installs: new Set<string>(), daily: perDay(() => 0) }]))
 
   for (const r of rows) {
     const f = r.fields
-    const d = dayOf(r.at)
+    const d = binOf(dayOf(r.at))
     const n = r.n || 1
     if (r.type === 'report') reports.push({ id: r.id, at: r.at, iid: r.iid, kind: f.kind, text: f.text, screen: f.screen, via: f.via, v: f.v, app: f.app })
     if (r.type === 'error' && typeof f.fp === 'string') {
@@ -142,7 +166,16 @@ export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days: numbe
       g.fatal ||= f.fatal === true
       if (d in errDaily) errDaily[d]! += n
     }
-    if (!inDays.has(d)) continue
+    if (!bins.has(d)) continue
+    for (const k of WHO) {
+      // 지역은 국가와 함께 적는다(같은 이름의 지역이 여러 나라에 있다).
+      const raw = typeof f[k] === 'string' ? (f[k] as string) : ''
+      const v = k === 'region' && raw ? `${typeof f.country === 'string' ? f.country : '??'} · ${raw}` : raw
+      const x = who[k].get(v) ?? { events: 0, installs: new Set<string>() }
+      who[k].set(v, x)
+      x.events += n
+      x.installs.add(r.who)
+    }
     const u = usage[d]!
     if (typeof f.sid === 'string') sessions[d]!.add(`${r.who}:${f.sid}`)
     if (r.type === 'msg') {
@@ -164,6 +197,9 @@ export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days: numbe
       grasp.push(f.ms)
       graspDaily[d]!.push(f.ms)
       ;(graspBy[r.who] ??= []).push(f.ms)
+    } else if (r.type === 'viewer' && f.what === 'use' && typeof f.feature === 'string') {
+      const x = uses.get(f.feature)
+      if (x) (x.n += n), x.installs.add(r.who), (x.daily[d]! += n)
     } else if (r.type === 'delay' && typeof f.ms === 'number') {
       if (f.stage === 'ai_read') {
         delays.ai_read.push(f.ms)
@@ -182,6 +218,8 @@ export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days: numbe
     generated: new Date(now).toISOString(),
     last: opts.lastId ?? 0,
     days,
+    // unit: days 의 한 칸이 하루인지 한 주(그 칸의 날부터 다음 칸 전날까지)인지. truncated: 행이 너무 많아 가장 오래된 쪽이 잘렸다.
+    period: { from, to, unit: weekly ? 'week' : 'day', truncated: opts.truncated === true },
     installs: { n: installs.length, byVersion: installsByVersion },
     events: rows.length,
     prd: {
@@ -194,6 +232,8 @@ export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days: numbe
     },
     usage: { daily: usage, totals, decide_ms: median(decideMs), ai_read_ms: median(delays.ai_read), human_seen_ms: median(delays.human_seen), down_ms: median(downMs) },
     records,
+    segments: Object.fromEntries(WHO.map(k => [k, [...who[k]].map(([value, x]) => ({ value, events: x.events, installs: x.installs.size })).sort((a, b) => b.installs - a.installs || b.events - a.events || (a.value < b.value ? -1 : 1))])),
+    features: FEATURES.map(x => ({ ...x, n: uses.get(x.id)!.n, installs: uses.get(x.id)!.installs.size, daily: uses.get(x.id)!.daily })),
     pain: [...pain].map(([key, p]) => ({ key, n: p.n, installs: p.installs.size, daily: p.daily, detail: p.detail })).sort((a, b) => b.n - a.n),
     reports: reports.sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 200),
     errors: {

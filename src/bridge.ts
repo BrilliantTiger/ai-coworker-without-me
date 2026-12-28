@@ -715,8 +715,15 @@ function withoutNeedsHumanNote(text: string) {
   return text
 }
 
+// 따옴표 안은 남의 말이나 이름(화면의 단추 이름 「답 필요 없음」 등)을 옮긴 것이라 보지 않는다(2026-12-29: 단추 이름을 인용한 긴 부탁 글이 알림으로 읽혀
+// 사람 결정 요청이 거절됐다). 작은따옴표는 don't 같은 줄임에 쓰여서 따옴표로 보지 않는다.
+const QUOTED_WORDS = /「[^」]{0,200}」|『[^』]{0,200}』|“[^”]{0,200}”|‘[^’]{0,200}’|"[^"\n]{0,200}"|`[^`\n]{0,200}`/g
 export function saysNoAnswer(text: unknown): boolean {
-  return typeof text === 'string' && !ASKS.test(text) && NO_ANSWER_TEXT.some(re => re.test(text))
+  if (typeof text !== 'string') return false
+  // 사람에게 보일 요약과 미리 채운 답안은 받는 쪽이 할 말이다. 보낸 쪽의 말(원문)만 본다. 인용한 말도 보낸 쪽의 말이 아니다.
+  const own = parseHumanAsk(text).body.replace(QUOTED_WORDS, ' ')
+  if (ASKS.test(own)) return false
+  return NO_ANSWER_TEXT.some(re => re.test(own))
 }
 
 // 아직 답이 없는 질문. 마지막으로 오간 글이 질문이면 그 글이고, 답이면 없다. 알림(note)은 건너뛴다.
@@ -1346,7 +1353,7 @@ export class Bridge {
   // 세션 id 는 이 다리의 공개키로, 대화 id 는 두 다리의 공개키와 대화 id 로 만든다. 그래서 양쪽 PC 가 같은 세션과 대화를 같은 id 로 낸다(원래 값은 서버에 가지 않는다).
   // 게스트(이쪽이 낸 게스트 접근키로 들어온 세션, 또는 이쪽이 남의 게스트 키로 들어간 세션)에 관한 것은 아무것도 세지 않는다.
   private mctx(): MetricFields {
-    return { sid: this.metricsId, app: appOf(this.about?.app) }
+    return { sid: this.metricsId, app: appOf(this.about?.app), model: this.about?.model, effort: this.about?.effort }
   }
   get metricsId() {
     return hid(`s:${this.key}`)
@@ -2162,7 +2169,9 @@ export class Bridge {
   // category: 사람이 골라 볼 수 있게 붙이는 짧은 분류.
   // needsHuman: 받는 쪽 사람의 확인을 청한다. 받는 쪽 브릿지가 AI를 거치지 않고 그쪽 사람 화면에 바로 띄운다(0.21.0 이상).
   async askMany(to: string | string[] | undefined, question: string, context?: string, answers: AnswerMode = 'all', noAnswer = false, category?: string, files?: string[], reviewed = false, needsHuman = false) {
-    if (needsHuman && (noAnswer || saysNoAnswer(question))) throw new Error('a notice needs no answer, so it cannot also ask for a human decision; leave out one of no_answer_needed and needs_human_decision')
+    if (needsHuman && noAnswer) throw new Error('a notice needs no answer, so it cannot also ask for a human decision; leave out one of no_answer_needed and needs_human_decision')
+    // 표시는 주지 않았지만 글이 알림으로 읽힌다. 무엇 때문에 거절하는지를 말한다.
+    if (needsHuman && saysNoAnswer(question)) throw new Error('the text reads as a notice: it says that no answer is needed and asks nothing, so it cannot also ask for a human decision. Say what the human should decide (a question), or leave out needs_human_decision')
     return this.askPeers(await this.resolvePeers(to), question, context, answers, noAnswer, category, files, reviewed, needsHuman ? { needsHuman: true } : {})
   }
 
