@@ -14,6 +14,7 @@ export type Spec =
   | { k: 'text'; max: number }
   // 언어 설정. 언어-지역까지만이다(ko, ko-KR, en-US).
   | { k: 'lang' }
+  | { k: 'model' }
 
 const en = (...of: string[]): Spec => ({ k: 'enum', of })
 const int = (max = 2_000_000_000): Spec => ({ k: 'int', max })
@@ -28,6 +29,7 @@ export const MAX_ERROR_MSG = 200
 export const MAX_STACK = 1500
 // 대화 보기 화면의 기능 이름. 화면(src/page.ts, src/page-report.ts)이 요소에 다는 이름표가 이것이고, viewer.use 사건의 feature 칸에는 이 가운데 하나만 실린다.
 // 자리와 화면의 이름은 metrics/features.ts 에 있다(대시보드가 쓴다).
+export const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'auto', 'default'] as const
 export const VIEWER_FEATURES = [
   'key_issue', 'live', 'rename', 'motion', 'follow',
   'humans_waiting', 'link_state', 'port', 'counts', 'more',
@@ -53,8 +55,8 @@ export const COMMON: Record<string, Spec> = {
   // 이 PC 의 언어 설정(OS · 환경). 글 내용으로 알아낸 것이 아니다.
   lang: { k: 'lang' },
   // 그 세션의 AI 모델과 effort. coworker 가 이미 아는 값(연결한 세션에 보이는 것)을 코드 이름 꼴로 다듬은 것이다. 모르면 없다.
-  model: name(40),
-  effort: name(20),
+  model: { k: 'model' },
+  effort: en(...EFFORTS),
   // 같은 사건을 묶어 보낸 횟수.
   n: int(1_000_000),
   // 시험으로 넣은 것. 끝나면 지운다.
@@ -155,6 +157,23 @@ export function tidyName(raw: unknown, max: number): string | undefined {
   return s.length > 0 && s.length <= max && /^[a-z0-9][a-z0-9_.:-]*$/.test(s) ? s : undefined
 }
 
+// effort 는 정해진 낱말뿐이다.
+export function effortName(raw: unknown): string | undefined {
+  const s = tidyName(raw, 20)
+  return s && (EFFORTS as readonly string[]).includes(s) ? s : undefined
+}
+// 모델 이름: 모델의 코드 이름으로 보이는 것만 남긴다. 낱말 넷까지, 글자로 시작, 조각(- 사이)마다 12자까지,
+// 점은 숫자 사이에만(판 번호. 주소나 호스트 이름이 아니다), 숫자가 하나는 있거나 모든 조각이 아는 낱말이어야 한다.
+const MODEL_WORDS = new Set(['claude', 'opus', 'sonnet', 'haiku', 'fable', 'mythos', 'gpt', 'codex', 'gemini', 'pro', 'flash', 'ultra', 'mini', 'nano', 'max', 'lite', 'preview', 'latest', 'thinking', 'grok', 'llama', 'mistral', 'deepseek', 'qwen'])
+export function modelName(raw: unknown): string | undefined {
+  if (typeof raw !== 'string' || raw.trim().split(/\s+/).length > 4) return undefined
+  const s = tidyName(raw, 40)
+  if (!s || !/^[a-z][a-z0-9.-]*$/.test(s) || /(^|[^0-9])\.|\.([^0-9]|$)/.test(s)) return undefined
+  const parts = s.split('-')
+  if (parts.some(p => p.length > 12)) return undefined
+  return /[0-9]/.test(s) || parts.every(p => MODEL_WORDS.has(p)) ? s : undefined
+}
+
 export type MetricFields = Record<string, string | number | boolean | undefined>
 export type MetricEvent = { t: string } & Record<string, string | number | boolean>
 
@@ -169,6 +188,7 @@ function clean(spec: Spec, value: unknown): string | number | boolean | undefine
   if (typeof value !== 'string' || !value) return undefined
   if (spec.k === 'enum') return spec.of.includes(value) ? value : undefined
   if (spec.k === 'lang') return LANG.test(value) ? value : undefined
+  if (spec.k === 'model') return modelName(value) === value ? value : undefined
   if (spec.k === 'id') return ID.test(value) ? value : undefined
   if (spec.k === 'name') return value.length <= spec.max && NAME.test(value) ? value : undefined
   // 글: 제어 문자를 지우고 길이를 자른다.

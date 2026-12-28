@@ -183,3 +183,51 @@ test('a chosen period takes both of its days whole, the whole period starts at t
   expect(cut.pain.map(p => [p.key, p.n]).sort()).toEqual([['listen.cut', 1], ['listen.hint', 2]])
   expect((await small.get<Summary>('/v1/summary?from=2026-12-23&to=2026-12-23')).body.period.truncated).toBe(false)
 })
+
+test('rows for IPv4 carried in IPv6 are skipped when building, and a file with a wrong header is refused before anything is read from it', async () => {
+  const csv = join(dir, 'mapped.csv'), out = join(dir, 'mapped.bin')
+  writeFileSync(csv, ['1.0.0.0,1.0.0.255,OC,AU,Queensland,Brisbane,0,0', '::,::ffff:ffff:ffff,ZZ,ZZ,,,0,0', '::ffff:1.0.0.0,::ffff:1.0.0.255,OC,AU,Queensland,Brisbane,0,0', '2001:2b8::,2001:2b8:ffff:ffff:ffff:ffff:ffff:ffff,AS,KR,Seoul,Seoul,0,0'].join('\n'))
+  await buildGeo(csv, out, 'test data')
+  const geo = loadGeo(out)
+  expect(geo.lookup('::ffff:1.0.0.9')).toEqual({ country: 'AU', region: 'Queensland' })
+  expect(geo.lookup('2001:2b8::7')).toEqual({ country: 'KR', region: 'Seoul' })
+  expect(geo.lookup('::2')).toBeUndefined()
+  // 머리글의 수가 파일 크기와 맞지 않으면 배열을 잡기 전에 거절한다.
+  const good = readFileSync(out)
+  const hlen = good.readUInt32LE(good.indexOf(0x7b) - 4)
+  const at = good.indexOf(0x7b)
+  const head = JSON.parse(good.subarray(at, at + hlen).toString('utf8'))
+  for (const wrong of [{ ...head, v4: 4_000_000_000 }, { ...head, v6: -1 }, { ...head, v4: 1.5 }]) {
+    const text = Buffer.from(JSON.stringify(wrong))
+    const len = Buffer.alloc(4)
+    len.writeUInt32LE(text.length)
+    const bad = join(dir, 'bad.bin')
+    writeFileSync(bad, Buffer.concat([good.subarray(0, at - 4), len, text, good.subarray(at + hlen)]))
+    expect(() => loadGeo(bad)).toThrow('cut short or has extra bytes')
+  }
+})
+
+test('a wrong clock does not stretch the whole period or break it, a decision answered the day after the last day is not late, and rows before the period do not raise the row-limit notice', async () => {
+  // 아주 옛날을 적어 보낸 사건은 받은 때로 적는다: 전체 기간이 끝없이 늘지 않는다.
+  const ev = (at: string, what = 'hint') => ({ t: 'listen', what, at })
+  const old = collector()
+  await old.post([ev('0001-01-01T00:00:00.000Z'), ev('1970-01-01T00:00:00.000Z')])
+  const whole = (await old.get<Summary>('/v1/summary?all=1')).body
+  expect([whole.period.from, whole.period.to, whole.period.unit]).toEqual(['2026-12-23', '2026-12-23', 'day'])
+  // 자정 직전에, 시계가 몇 분 빠른 PC 의 사건이 첫 사건이다: 첫날이 오늘보다 뒤여도 전체 기간은 오늘 하루다.
+  const late = collector(undefined, Date.parse('2026-12-29T14:58:00.000Z'))
+  await late.post([ev('2026-12-29T15:01:00.000Z')])
+  const one = await late.get<Summary>('/v1/summary?all=1')
+  expect([one.status, one.body.period.from, one.body.period.to]).toEqual([200, '2026-12-29', '2026-12-29'])
+  // 끝일 저녁에 생겨 이튿날 새벽에 답한 결정: 지난 기간을 다시 봐도 「하루 넘김」이 아니다.
+  const c = collector()
+  const task = (what: string, at: string, extra: Record<string, unknown> = {}) => ({ t: 'task', what, task: 'task0001', kind: 'decision', at, v: '0.29.0', os: 'darwin', mode: 'plugin', sid: 'sess0001', ...extra })
+  await c.post([task('created', '2026-12-10T09:00:00.000Z', { origin: 'own_ai', assignee: 'human', owner: 'self', visibility: 'pair', source: 'src00001' }), task('answered', '2026-12-10T16:00:00.000Z', { how: 'answered', surface: 'web', opened_source: false })])
+  const past = (await c.get<Summary>('/v1/summary?from=2026-12-01&to=2026-12-10')).body
+  expect([past.prd.stale.num, past.prd.stale.den]).toEqual([0, 1])
+  // 기간 앞날의 행 때문에 상한을 넘은 것은 기간 안의 숫자를 깎지 않는다: 알리지 않는다.
+  const small = collector(undefined, NOW, 2)
+  await small.post([ev('2026-12-22T01:00:00.000Z'), ev('2026-12-22T02:00:00.000Z'), ev('2026-12-22T03:00:00.000Z'), ev('2026-12-23T01:00:00.000Z')])
+  expect((await small.get<Summary>('/v1/summary?from=2026-12-23&to=2026-12-23')).body.period.truncated).toBe(false)
+  expect((await small.get<Summary>('/v1/summary?from=2026-12-22&to=2026-12-23')).body.period.truncated).toBe(true)
+})

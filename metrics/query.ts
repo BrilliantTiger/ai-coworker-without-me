@@ -288,7 +288,7 @@ export const EVENT_ABOUT: Record<string, string> = {
   report: '사람이 보낸 신고',
 }
 
-const KIND: Record<Spec['k'], string> = { enum: '정해진 값', int: '수', bool: '참 · 거짓', id: '해시한 id', name: '코드에 적힌 이름', text: '글', lang: '언어 설정' }
+const KIND: Record<Spec['k'], string> = { enum: '정해진 값', int: '수', bool: '참 · 거짓', id: '해시한 id', name: '코드에 적힌 이름', text: '글', lang: '언어 설정', model: '모델 이름' }
 const specOf = (name: string, spec: Spec) => ({ name, kind: KIND[spec.k], ...(spec.k === 'enum' ? { values: [...spec.of] } : {}) })
 
 export async function describe(analyst: Analyst) {

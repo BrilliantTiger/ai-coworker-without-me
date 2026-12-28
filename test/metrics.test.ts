@@ -10,7 +10,7 @@ import { Bridge, type BridgeEvent } from '../src/bridge'
 import { loadRelayEnv } from '../src/mcp'
 import { startRelay } from '../src/relay'
 import { cleanStack, DEFAULT_METRICS_URL, fingerprint, flushMetrics, initMetrics, metricsConfig, metricsOn, processLang, scrubMessage, stopMetrics, submitReport, track, trackError } from '../src/metrics'
-import { cleanEvent, EVENTS, langOf, tidyName, VIEWER_FEATURES } from '../src/metrics-schema'
+import { cleanEvent, effortName, EVENTS, langOf, modelName, tidyName, VIEWER_FEATURES } from '../src/metrics-schema'
 import { PAGE } from '../src/page'
 import { PAGE_WITH_REPORT } from '../src/page-report'
 import { createSession } from '../src/session'
@@ -303,6 +303,18 @@ test('the language setting is cut to language and region, and a model or effort 
   expect(cleanEvent({ t: 'viewer', what: 'opened', lang: 'ko-KR', ui_lang: 'en-US' })).toEqual({ t: 'viewer', what: 'opened', lang: 'ko-KR', ui_lang: 'en-US' })
   expect(cleanEvent({ t: 'viewer', what: 'opened', lang: 'ko-KR-x-private-note', ui_lang: 'hello there' })).toEqual({ t: 'viewer', what: 'opened' })
   expect(['Claude Fable 5.2', 'claude-opus-5-6[1m]', 'gpt-6.1', ' High ', 'xhigh', 'my secret/model', '모델', 'a'.repeat(41), '', 'see https://x.io'].map(v => tidyName(v, 40))).toEqual(['claude-fable-5.2', 'claude-opus-5-6-1m', 'gpt-6.1', 'high', 'xhigh', undefined, undefined, undefined, undefined, undefined])
+  // 모델은 모델의 코드 이름으로 보이는 것만 남는다. 영어 문장, 사람 이름, 호스트 이름, 주소, 열쇠 꼴은 버린다.
+  const keyLike = 'AK' + 'IA' + 'ABCD1234EFGH5678'
+  expect(['Claude Fable 5.2', 'claude-opus-5-6[1m]', 'gpt-6.1', 'opus', 'Ask Kim Minjun on team B', 'ask kim minjun', 'llm.internal.company.com:8080', 'build.corp7.example', '211.45.33.44', '2001:2b8::1', 'fe80::1', 'gh' + 'p_' + 'a1'.repeat(18), keyLike, 'secret: myP4ssw0rd'].map(modelName)).toEqual(['claude-fable-5.2', 'claude-opus-5-6-1m', 'gpt-6.1', 'opus', undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined])
+  // effort 는 정해진 낱말뿐이다.
+  expect([' High ', 'xhigh', 'max', 'not sure ask human', 'kim', keyLike].map(effortName)).toEqual(['high', 'xhigh', 'max', undefined, undefined, undefined])
+  // 서버도 같은 규칙으로 다시 거른다(다듬지 않고 보낸 것, 자유 글).
+  const sent = { t: 'listen', what: 'hint', at: '2026-12-29T00:00:00.000Z', v: '0.29.0', os: 'darwin', rt: '1.4.4', mode: 'direct', iid: 'Njycxo4mVM6SgpTj' }
+  expect(cleanEvent({ ...sent, model: 'claude-fable-5.2', effort: 'high' })).toMatchObject({ model: 'claude-fable-5.2', effort: 'high' })
+  for (const [model, effort] of [['ask-kim-minjun-on-team-b', 'not-sure-ask-human'], ['llm.internal.company.com:8080', 'High'], ['211.45.33.44', keyLike.toLowerCase()]]) {
+    const kept = cleanEvent({ ...sent, model, effort })!
+    expect([kept.t, kept.model, kept.effort]).toEqual(['listen', undefined, undefined])
+  }
   // 사건에 실릴 때: 다듬은 이름만 가고, 자유 글 · 이 컴퓨터에 관한 것은 가지 않는다. 바뀐 뒤의 사건에는 바뀐 값이 실린다.
   const home = newHome()
   const c = collector()

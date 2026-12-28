@@ -17300,6 +17300,7 @@ var REPORT_KINDS = ["discomfort", "bug", "idea"];
 var MAX_REPORT = 2000;
 var MAX_ERROR_MSG = 200;
 var MAX_STACK = 1500;
+var EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "auto", "default"];
 var VIEWER_FEATURES = [
   "key_issue",
   "live",
@@ -17341,8 +17342,8 @@ var COMMON = {
   sid: id,
   iid: id,
   lang: { k: "lang" },
-  model: name(40),
-  effort: name(20),
+  model: { k: "model" },
+  effort: en(...EFFORTS),
   n: int2(1e6),
   test: bool
 };
@@ -17420,6 +17421,22 @@ function tidyName(raw, max) {
   const s = raw.trim().toLowerCase().replace(/[\[(]/g, "-").replace(/[\])]/g, "").replace(/\s+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
   return s.length > 0 && s.length <= max && /^[a-z0-9][a-z0-9_.:-]*$/.test(s) ? s : undefined;
 }
+function effortName(raw) {
+  const s = tidyName(raw, 20);
+  return s && EFFORTS.includes(s) ? s : undefined;
+}
+var MODEL_WORDS = new Set(["claude", "opus", "sonnet", "haiku", "fable", "mythos", "gpt", "codex", "gemini", "pro", "flash", "ultra", "mini", "nano", "max", "lite", "preview", "latest", "thinking", "grok", "llama", "mistral", "deepseek", "qwen"]);
+function modelName(raw) {
+  if (typeof raw !== "string" || raw.trim().split(/\s+/).length > 4)
+    return;
+  const s = tidyName(raw, 40);
+  if (!s || !/^[a-z][a-z0-9.-]*$/.test(s) || /(^|[^0-9])\.|\.([^0-9]|$)/.test(s))
+    return;
+  const parts = s.split("-");
+  if (parts.some((p) => p.length > 12))
+    return;
+  return /[0-9]/.test(s) || parts.every((p) => MODEL_WORDS.has(p)) ? s : undefined;
+}
 var ID = /^[A-Za-z0-9_-]{1,40}$/;
 var NAME = /^[A-Za-z0-9_.:<>$-]+$/;
 var LANG = /^[a-z]{2,3}(?:-[A-Z]{2})?$/;
@@ -17435,6 +17452,8 @@ function clean(spec, value) {
     return spec.of.includes(value) ? value : undefined;
   if (spec.k === "lang")
     return LANG.test(value) ? value : undefined;
+  if (spec.k === "model")
+    return modelName(value) === value ? value : undefined;
   if (spec.k === "id")
     return ID.test(value) ? value : undefined;
   if (spec.k === "name")
@@ -17538,10 +17557,10 @@ function processLang(env = process.env) {
     return;
   }
 }
-function aboutName(raw, max) {
-  const s = tidyName(raw, max);
+function aboutModel(raw) {
+  const s = modelName(raw);
   try {
-    return s && !findComputerInfo({ about: String(raw) }).length ? s : undefined;
+    return s && !findComputerInfo({ about: String(raw) }).length && !findSecrets({ about: String(raw) }).length ? s : undefined;
   } catch {
     return;
   }
@@ -17556,7 +17575,7 @@ function track(t, fields = {}) {
       s.minute = minute, s.inMinute = 0;
     if (++s.inMinute > MAX_PER_MINUTE)
       return void s.dropped++;
-    const event = cleanEvent({ ...fields, model: aboutName(fields.model, 40), effort: aboutName(fields.effort, 20), lang: s.lang, t, at: new Date().toISOString(), v: version2, os: os(), rt: process.versions.bun ?? "node", mode: s.mode, iid: s.iid, ...s.test ? { test: true } : {} });
+    const event = cleanEvent({ ...fields, model: aboutModel(fields.model), effort: effortName(fields.effort), lang: s.lang, t, at: new Date().toISOString(), v: version2, os: os(), rt: process.versions.bun ?? "node", mode: s.mode, iid: s.iid, ...s.test ? { test: true } : {} });
     if (!event)
       return;
     const line = `${JSON.stringify(event)}
@@ -17595,7 +17614,7 @@ async function flushMetrics() {
     if (s.dropped) {
       const n = s.dropped;
       s.dropped = 0;
-      const event = cleanEvent({ t: "spool", what: "dropped", n, at: new Date().toISOString(), v: version2, os: os(), rt: process.versions.bun ?? "node", mode: s.mode, iid: s.iid, ...s.test ? { test: true } : {} });
+      const event = cleanEvent({ t: "spool", what: "dropped", n, lang: s.lang, at: new Date().toISOString(), v: version2, os: os(), rt: process.versions.bun ?? "node", mode: s.mode, iid: s.iid, ...s.test ? { test: true } : {} });
       const line = `${JSON.stringify(event)}
 `;
       appendFileSync2(s.file, line, { mode: 384 });
@@ -17760,7 +17779,7 @@ function trackError(err, where, extra = {}) {
     const code = typeof e?.code === "string" || typeof e?.code === "number" ? String(e.code).replace(NAME_CHARS, "").slice(0, 40) : undefined;
     const stack = cleanStack(e?.stack);
     const fp = fingerprint(name, stack || where);
-    const fields = { name, code, where: where.replace(NAME_CHARS, "").slice(0, 60), stack: stack || undefined, msg: scrubMessage(typeof e?.message === "string" ? e.message : typeof err === "string" ? err : undefined), fp, fatal: extra.fatal || undefined, app: appOf(extra.app), sid: extra.sid };
+    const fields = { name, code, where: where.replace(NAME_CHARS, "").slice(0, 60), stack: stack || undefined, msg: scrubMessage(typeof e?.message === "string" ? e.message : typeof err === "string" ? err : undefined), fp, fatal: extra.fatal || undefined, app: appOf(extra.app), sid: extra.sid, model: extra.model, effort: extra.effort };
     const burst = s.bursts.get(fp);
     if (burst && !extra.fatal)
       return void burst.n++;
@@ -17816,7 +17835,7 @@ function submitReport(input) {
   const ok = checkReport(input);
   if (!ok.ok)
     return ok;
-  track("report", { kind: String(input.kind), text: String(input.text).trim(), via: "viewer", screen: input.screen, app: appOf(input.app), sid: input.sid });
+  track("report", { kind: String(input.kind), text: String(input.text).trim(), via: "viewer", screen: input.screen, app: appOf(input.app), sid: input.sid, model: input.model, effort: input.effort });
   return { ok: true };
 }
 var LINK_KINDS = ["no_route", "refused", "cut", "timeout", "not_recognized", "bad_answer", "clock"];
@@ -18324,11 +18343,13 @@ function withoutNeedsHumanNote(text) {
       return text.slice(note.length);
   return text;
 }
-var QUOTED_WORDS = /\u300C[^\u300D]{0,200}\u300D|\u300E[^\u300F]{0,200}\u300F|\u201C[^\u201D]{0,200}\u201D|"[^"\n]{0,200}"|`[^`\n]{0,200}`/g;
+var QUOTED_WORDS = /\u300C[^\u300D]{0,200}\u300D|\u300E[^\u300F]{0,200}\u300F|\u201C[^\u201D]{0,200}\u201D|\u2018[^\u2019]{0,200}\u2019|"[^"\n]{0,200}"|`[^`\n]{0,200}`/g;
 function saysNoAnswer(text) {
-  if (typeof text !== "string" || ASKS.test(text))
+  if (typeof text !== "string")
     return false;
-  const own = text.replace(QUOTED_WORDS, " ");
+  const own = parseHumanAsk(text).body.replace(QUOTED_WORDS, " ");
+  if (ASKS.test(own))
+    return false;
   return NO_ANSWER_TEXT.some((re) => re.test(own));
 }
 function openQuestion(thread) {
@@ -35174,8 +35195,8 @@ async function makeFixed() {
 }
 byId('kmake').addEventListener('click', makeFixed)
 byId('kname').addEventListener('keydown', e => {
-  if (e.key !== 'Enter') return
-  used('fixed_key')
+  if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return
+  if (byId('kname').value.trim()) used('fixed_key')
   makeFixed()
 })
 async function issueKey(name, drop) {
@@ -36835,7 +36856,7 @@ class Viewer {
     try {
       res = await this.route(req, outside);
     } catch (e) {
-      trackError(e, `viewer.${action}`, { sid: ctx.sid });
+      trackError(e, `viewer.${action}`, ctx);
       throw e;
     }
     try {
@@ -36854,7 +36875,7 @@ class Viewer {
       return refused;
     const body = await req.json().catch(() => null);
     const screen = typeof body?.screen === "string" && /^[a-z_]{1,20}$/.test(body.screen) ? body.screen : "viewer";
-    const done = submitReport({ kind: body?.kind, text: body?.text, screen, sid: this.bridge.metricsId, app: this.bridge.describe().about?.app, projectDir: this.bridge.projectDir });
+    const done = submitReport({ kind: body?.kind, text: body?.text, screen, sid: this.bridge.metricsId, app: this.bridge.describe().about?.app, model: this.bridge.describe().about?.model, effort: this.bridge.describe().about?.effort, projectDir: this.bridge.projectDir });
     return done.ok ? Response.json({ ok: true }, { headers }) : Response.json({ error: done.reason }, { status: 400, headers });
   }
   usedAt = 0;

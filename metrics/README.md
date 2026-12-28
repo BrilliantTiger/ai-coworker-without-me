@@ -26,7 +26,7 @@ coworker 팀이 사용 · 불편 · 오류를 모아 보는 데 쓴다. 수집�
    - `METRICS_DB_WRITE_URL`, `METRICS_DB_READ_URL`: 두 역할의 접속 주소
    - `PORT`(기본 8788, 127.0.0.1에만 연다), `METRICS_ORIGIN`(대시보드 출처, 기본 `https://coworker-dash.brillianttiger.io`)
    - `METRICS_DB_CA`: DB 서버 인증서를 확인할 인증서 묶음(PEM) 경로. 없으면 암호화만 하고 확인은 하지 않는다
-3. 앞에 TLS를 끝내는 프록시(`deploy/Caddyfile.block`)를 둔다. 프록시는 접속 기록을 남기지 않게 두고(IP 를 어디에도 적지 않는다), 보낸 곳의 주소를 `X-Forwarded-For`로 넘긴다. 서버는 그 주소를 익명 쓰기의 속도 제한에만 메모리에서 쓴다.
+3. 앞에 TLS를 끝내는 프록시(`deploy/Caddyfile.block`)를 둔다. 프록시는 접속 기록을 남기지 않게 두고(IP 를 어디에도 적지 않는다), 보낸 곳의 주소를 `X-Forwarded-For`로 넘긴다. 서버는 그 주소를 익명 쓰기의 속도 제한과 국가 · 지역 찾기(아래 「국가 · 지역」)에만 메모리에서 쓰고, 찾은 국가 · 지역만 저장한다.
 4. 토큰: `METRICS_DB_ADMIN_URL=… bun metrics/token.ts issue <이름> read --out <파일>`(대시보드가 읽는 데 쓴다. 쓰기에는 토큰이 없다). 토큰은 그 파일에 한 번만 나오고 화면에 찍히지 않는다. DB에는 해시만 들어간다. 거두기는 `revoke <이름>`, 보기는 `list`.
 5. 대시보드: `bun metrics/dashboard/build.ts`로 그래프 · 편집기 부품을 `dashboard/vendor/`에 묶고(저장소에 넣지 않는다), `METRICS_READ_TOKEN_FILE=<읽기 토큰 파일> bun metrics/dashboard/serve.ts`로 띄운다. 이 서버가 화면 파일을 주고, 화면 대신 수집 서버의 읽는 길 다섯(`summary` · `rows` · `changes` · `schema` · `query`)만 부른다. 읽기 토큰은 이 서버 안에만 있고 브라우저로 가지 않는다. 앞에는 로그인한 팀만 들이는 프록시를 둔다(이 서버는 누가 부르는지 가리지 않는다).
 6. 분석 역할: 분석 전용 역할을 만들고(비밀번호는 저장소에 두지 않는다) 주인 역할로 `004_analysis.sql`과 `psql -v analyst=<분석 역할> -f migrations/grants_analysis.sql`을, 역할을 만든 계정으로 `psql -v analyst=<분석 역할> -f migrations/role_analysis.sql`을 돌린다. 서버에 `METRICS_DB_ANALYSIS_URL`을 주면 `/v1/schema` · `/v1/query`가 열린다(없으면 503).
@@ -64,7 +64,7 @@ coworker 팀이 사용 · 불편 · 오류를 모아 보는 데 쓴다. 수집�
 
 ## 원본 데이터
 
-`GET /v1/rows`(읽기 토큰)는 쌓인 사건을 새것부터 준다. 칸은 PRIVACY.md 에 적은 것뿐이다(때, 설치 id, 판, AI 도구 · OS 종류, 사건의 종류와 칸). 거르기: 기간(`days` · `all` · `from`~`to`) 또는 `day`(한국 날짜), `type`, `what`, `v`, `iid`, `fp`(오류 지문), `feature` · `country` · `region` · `lang` · `app` · `model` · `effort`(값이 같은 것), `test`. 한 번에 `limit`개(기본 100, 최대 500)이고 응답의 `next`를 `before`로 주면 다음 쪽이다. 대시보드의 그래프 막대 · 점과 표의 「원본」을 누르면 그 조건의 행으로 간다. CSV · JSON 내려받기는 거른 결과를 50,000행까지 받는다..
+`GET /v1/rows`(읽기 토큰)는 쌓인 사건을 새것부터 준다. 칸은 PRIVACY.md 에 적은 것뿐이다(때, 설치 id, 판, AI 도구 · OS 종류, 사건의 종류와 칸, 그리고 서버가 받을 때 붙인 국가 · 지역). 거르기: 기간(`days` · `all` · `from`~`to`) 또는 `day`(한국 날짜), `type`, `what`, `v`, `iid`, `fp`(오류 지문), `feature` · `country` · `region` · `lang` · `app` · `model` · `effort`(값이 같은 것), `test`. 한 번에 `limit`개(기본 100, 최대 500)이고 응답의 `next`를 `before`로 주면 다음 쪽이다. 대시보드의 그래프 막대 · 점과 표의 「원본」을 누르면 그 조건의 행으로 간다. CSV · JSON 내려받기는 거른 결과를 50,000행까지 받는다..
 
 ## 분석 (DB 조회와 그래프)
 

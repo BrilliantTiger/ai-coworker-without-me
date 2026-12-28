@@ -49,7 +49,8 @@ const weekOf = (day: string) => {
 export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days?: number; from?: string; to?: string; now?: number; lastId?: number; truncated?: boolean }) {
   const now = opts.now ?? Date.now()
   const to = opts.to ?? dayOf(now)
-  const from = opts.from ?? dayOf(dayStart(to) - ((opts.days ?? 14) - 1) * DAY)
+  const asked = opts.from ?? dayOf(dayStart(to) - ((opts.days ?? 14) - 1) * DAY)
+  const from = asked > to ? to : asked
   const realDays: string[] = []
   for (let t = dayStart(from); t <= dayStart(to); t += DAY) realDays.push(dayOf(t))
   const inDays = new Set(realDays)

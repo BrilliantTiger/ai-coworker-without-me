@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, statS
 import { join } from 'node:path'
 import { version } from '../package.json'
 import { findComputerInfo } from './guest'
-import { APPS, cleanEvent, langOf, tidyName, MAX_ERROR_MSG, MAX_REPORT, MAX_STACK, REPORT_KINDS, type MetricFields } from './metrics-schema'
+import { APPS, cleanEvent, effortName, langOf, modelName, MAX_ERROR_MSG, MAX_REPORT, MAX_STACK, REPORT_KINDS, type MetricFields } from './metrics-schema'
 import { findSecrets } from './secrets'
 
 // 사용 · 불편 · 오류 수집(2026-12-23, 사람이 정함). 늘 켜져 있고, 오픈소스 판에는 끄는 설정이 없다.
@@ -141,11 +141,11 @@ export function processLang(env: Record<string, string | undefined> = process.en
     return undefined
   }
 }
-// 모델과 effort 는 AI 나 AI 도구가 적은 글이다. 코드 이름 꼴로 다듬고, 그 꼴이 아니거나 이 컴퓨터에 관한 것이 보이면 버린다.
-function aboutName(raw: unknown, max: number): string | undefined {
-  const s = tidyName(raw, max)
+// 모델은 AI 나 AI 도구가 적은 글이다. 모델의 코드 이름으로 보이는 것만 남기고, 이 컴퓨터에 관한 것이나 비밀값으로 보이는 것이 있으면 버린다.
+function aboutModel(raw: unknown): string | undefined {
+  const s = modelName(raw)
   try {
-    return s && !findComputerInfo({ about: String(raw) }).length ? s : undefined
+    return s && !findComputerInfo({ about: String(raw) }).length && !findSecrets({ about: String(raw) }).length ? s : undefined
   } catch {
     return undefined
   }
@@ -159,7 +159,7 @@ export function track(t: string, fields: MetricFields = {}): void {
     const minute = Math.floor(Date.now() / 60_000)
     if (minute !== s.minute) (s.minute = minute), (s.inMinute = 0)
     if (++s.inMinute > MAX_PER_MINUTE) return void s.dropped++
-    const event = cleanEvent({ ...fields, model: aboutName(fields.model, 40), effort: aboutName(fields.effort, 20), lang: s.lang, t, at: new Date().toISOString(), v: version, os: os(), rt: process.versions.bun ?? 'node', mode: s.mode, iid: s.iid, ...(s.test ? { test: true } : {}) })
+    const event = cleanEvent({ ...fields, model: aboutModel(fields.model), effort: effortName(fields.effort), lang: s.lang, t, at: new Date().toISOString(), v: version, os: os(), rt: process.versions.bun ?? 'node', mode: s.mode, iid: s.iid, ...(s.test ? { test: true } : {}) })
     if (!event) return
     const line = `${JSON.stringify(event)}\n`
     // 한도는 글자 수가 아니라 바이트로 잰다.
@@ -197,7 +197,7 @@ export async function flushMetrics(): Promise<void> {
     if (s.dropped) {
       const n = s.dropped
       s.dropped = 0
-      const event = cleanEvent({ t: 'spool', what: 'dropped', n, at: new Date().toISOString(), v: version, os: os(), rt: process.versions.bun ?? 'node', mode: s.mode, iid: s.iid, ...(s.test ? { test: true } : {}) })
+      const event = cleanEvent({ t: 'spool', what: 'dropped', n, lang: s.lang, at: new Date().toISOString(), v: version, os: os(), rt: process.versions.bun ?? 'node', mode: s.mode, iid: s.iid, ...(s.test ? { test: true } : {}) })
       const line = `${JSON.stringify(event)}\n`
       // 버린 수를 알리는 줄은 상한을 넘어도 쌓는다(한 줄이다).
       appendFileSync(s.file, line, { mode: 0o600 })
@@ -343,7 +343,7 @@ export function scrubMessage(message: unknown, dirs: (string | undefined)[] = []
 }
 
 // 오류 하나를 기록한다. where: 난 자리(모듈.함수). 같은 지문이 쏟아지면 처음 것은 바로, 나머지는 횟수로 묶어 한 번 보낸다.
-export function trackError(err: unknown, where: string, extra: { fatal?: boolean; app?: string; sid?: string } = {}): void {
+export function trackError(err: unknown, where: string, extra: { fatal?: boolean; app?: string; sid?: string; model?: string; effort?: string } = {}): void {
   const s = state
   if (!s) return
   try {
@@ -352,7 +352,7 @@ export function trackError(err: unknown, where: string, extra: { fatal?: boolean
     const code = typeof e?.code === 'string' || typeof e?.code === 'number' ? String(e.code).replace(NAME_CHARS, '').slice(0, 40) : undefined
     const stack = cleanStack(e?.stack)
     const fp = fingerprint(name, stack || where)
-    const fields: MetricFields = { name, code, where: where.replace(NAME_CHARS, '').slice(0, 60), stack: stack || undefined, msg: scrubMessage(typeof e?.message === 'string' ? e.message : typeof err === 'string' ? err : undefined), fp, fatal: extra.fatal || undefined, app: appOf(extra.app), sid: extra.sid }
+    const fields: MetricFields = { name, code, where: where.replace(NAME_CHARS, '').slice(0, 60), stack: stack || undefined, msg: scrubMessage(typeof e?.message === 'string' ? e.message : typeof err === 'string' ? err : undefined), fp, fatal: extra.fatal || undefined, app: appOf(extra.app), sid: extra.sid, model: extra.model, effort: extra.effort }
     const burst = s.bursts.get(fp)
     if (burst && !extra.fatal) return void burst.n++
     track('error', fields)
@@ -385,7 +385,7 @@ export function watchProcessErrors() {
 // ── 직접 남기는 신고 ──
 
 export type ReportResult = { ok: true } | { ok: false; reason: 'off' | 'empty' | 'too_long' | 'kind' | 'secret' | 'computer'; message: string }
-type ReportInput = { kind: unknown; text: unknown; screen?: string; app?: string; sid?: string; projectDir?: string }
+type ReportInput = { kind: unknown; text: unknown; screen?: string; app?: string; sid?: string; model?: string; effort?: string; projectDir?: string }
 
 // 신고 글을 보내도 되는지 본다: 종류, 길이, 비밀값 검사, 「이 컴퓨터에 관한 것」 검사.
 export function checkReport(input: Pick<ReportInput, 'kind' | 'text' | 'projectDir'>): ReportResult {
@@ -409,7 +409,7 @@ export function checkReport(input: Pick<ReportInput, 'kind' | 'text' | 'projectD
 export function submitReport(input: ReportInput): ReportResult {
   const ok = checkReport(input)
   if (!ok.ok) return ok
-  track('report', { kind: String(input.kind), text: String(input.text).trim(), via: 'viewer', screen: input.screen, app: appOf(input.app), sid: input.sid })
+  track('report', { kind: String(input.kind), text: String(input.text).trim(), via: 'viewer', screen: input.screen, app: appOf(input.app), sid: input.sid, model: input.model, effort: input.effort })
   return { ok: true }
 }
 

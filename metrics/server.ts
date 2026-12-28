@@ -19,7 +19,7 @@ import { dayOf, summarize } from './summary'
 //   GET  /health
 // 토큰은 헤더로만 받는다(Authorization: Bearer …). DB 에는 토큰의 해시만 있다.
 // 기록에는 토큰도 본문도 IP 도 남기지 않는다: 길, 상태, 사건 수만 찍는다(읽는 길은 읽기 토큰의 이름도).
-// IP 는 쓰기의 속도 제한에만, 메모리에서만 쓴다(앞의 프록시가 X-Forwarded-For 로 넘긴 것). DB 에도 기록에도 넣지 않는다.
+// IP 는 쓰기의 속도 제한과 국가 · 지역 찾기에만, 메모리에서만 쓴다(앞의 프록시가 X-Forwarded-For 로 넘긴 것). DB 에도 기록에도 넣지 않는다. 저장하는 것은 찾은 국가 · 지역뿐이다.
 
 export const MAX_BODY = 256 * 1024
 // 저장한 조회 · 보드의 한도.
@@ -57,6 +57,8 @@ const TOKEN_CACHE_MS = 30_000
 const WAIT_MS = 25_000
 // 시각은 클라이언트가 적은 것을 쓰되, 앞으로 5분 넘게 간 것과 없는 것은 받은 때로 바꾼다.
 const AHEAD_MS = 5 * 60_000
+// 이보다 오래된 때를 적어 보낸 사건은 시계가 틀린 것으로 보고 받은 때로 적는다(쌓아 뒀다 보내는 것은 이만큼 묵지 않는다).
+const BEHIND_MS = 400 * 24 * 60 * 60_000
 
 // 직접 고른 기간의 가장 긴 길이(날).
 export const MAX_SPAN_DAYS = 3660
@@ -162,7 +164,7 @@ export function createCollector(store: Store, opts: CollectorOptions = {}) {
       const e = cleanEvent(raw)
       if (!e) continue
       const at = typeof e.at === 'string' ? Date.parse(e.at) : NaN
-      clean.push({ ...e, at: new Date(Number.isFinite(at) && at <= t + AHEAD_MS ? at : t).toISOString() })
+      clean.push({ ...e, at: new Date(Number.isFinite(at) && at <= t + AHEAD_MS && at >= t - BEHIND_MS ? at : t).toISOString() })
     }
     // 묶음은 설치 id 하나의 것이어야 한다. 설치 id 가 없거나 다른 사건은 버린다.
     const iid = typeof clean[0]?.iid === 'string' ? clean[0].iid : undefined
@@ -219,7 +221,10 @@ export function createCollector(store: Store, opts: CollectorOptions = {}) {
     const pf = url.searchParams.get('from'), pt = url.searchParams.get('to')
     if (url.searchParams.get('all') === '1') {
       const first = await store.first(test)
-      span = { from: first ? dayOf(first) : today, to: today }
+      // 첫 사건이 오늘보다 뒤(시계가 몇 분 빠른 PC, 자정 무렵)면 오늘부터다. 가장 긴 기간보다 길지는 않다.
+      const oldest = dayOf(dayStart(today) - MAX_SPAN_DAYS * 24 * 60 * 60_000)
+      const firstDay = first ? dayOf(first) : today
+      span = { from: firstDay > today ? today : firstDay < oldest ? oldest : firstDay, to: today }
     } else if (pf !== null || pt !== null) {
       if (!pf || !pt || !DAY_RE.test(pf) || !DAY_RE.test(pt) || !Number.isFinite(dayStart(pf)) || !Number.isFinite(dayStart(pt)) || dayOf(dayStart(pf)) !== pf || dayOf(dayStart(pt)) !== pt) return json(400, { error: 'from and to must be days like 2026-12-01' }, headers)
       if (pf > pt) return json(400, { error: 'from must not be after to' }, headers)
@@ -260,14 +265,15 @@ export function createCollector(store: Store, opts: CollectorOptions = {}) {
       // next: 다음 쪽을 부를 때 before 로 줄 id. 더 없으면 null.
       return json(200, { rows, next: got.length > limit ? rows[rows.length - 1]!.id : null, last: await lastId() }, headers)
     }
-    // 하루 넘긴 결정을 보려면 기간보다 하루 앞의 것까지 읽는다.
+    // 하루 넘긴 결정을 보려면 기간보다 하루 앞의 것부터, 끝일에 생긴 결정이 하루 안에 답을 받았는지 보려면 하루 뒤의 것까지 읽는다. 숫자는 기간 안의 행만 센다.
     const since = new Date(span ? dayStart(span.from) - 24 * 60 * 60_000 : now() - (days + 1) * 24 * 60 * 60_000).toISOString()
-    const until = span ? new Date(dayStart(span.to) + 24 * 60 * 60_000).toISOString() : undefined
+    const until = span ? new Date(dayStart(span.to) + 2 * 24 * 60 * 60_000).toISOString() : undefined
+    const firstDayAt = new Date(dayStart(span ? span.from : dayOf(dayStart(today) - (days - 1) * 24 * 60 * 60_000))).toISOString()
     const cap = opts.rowsCap ?? ROWS_CAP
     const [got, groups, id] = await Promise.all([store.rows(since, test, until, cap), store.errors(test), lastId()])
-    // 상한을 넘으면 새것 쪽만 센다. 넘었다는 것을 화면이 알린다.
-    const truncated = got.length > cap
-    const all = truncated ? got.slice(got.length - cap) : got
+    // 상한을 넘으면 새것 쪽만 센다. 기간 안의 행이 빠졌으면(남은 것 가운데 가장 오래된 것이 기간 안이면) 화면이 알린다.
+    const all = got.length > cap ? got.slice(got.length - cap) : got
+    const truncated = got.length > cap && all[0]!.at >= firstDayAt
     log(`GET /v1/summary 200 ${token.name} rows=${all.length}${truncated ? ' cut' : ''}`)
     return json(200, summarize(all, groups, { ...(span ?? { days }), now: now(), lastId: id, truncated }), headers)
   }

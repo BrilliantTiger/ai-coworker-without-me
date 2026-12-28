@@ -558,7 +558,7 @@ export class Viewer {
     try {
       res = await this.route(req, outside)
     } catch (e) {
-      trackError(e, `viewer.${action}`, { sid: ctx.sid })
+      trackError(e, `viewer.${action}`, ctx)
       throw e
     }
     try {
@@ -578,7 +578,7 @@ export class Viewer {
     if (refused) return refused
     const body = (await req.json().catch(() => null)) as { kind?: unknown; text?: unknown; screen?: unknown } | null
     const screen = typeof body?.screen === 'string' && /^[a-z_]{1,20}$/.test(body.screen) ? body.screen : 'viewer'
-    const done = submitReport({ kind: body?.kind, text: body?.text, screen, sid: this.bridge.metricsId, app: this.bridge.describe().about?.app, projectDir: this.bridge.projectDir })
+    const done = submitReport({ kind: body?.kind, text: body?.text, screen, sid: this.bridge.metricsId, app: this.bridge.describe().about?.app, model: this.bridge.describe().about?.model, effort: this.bridge.describe().about?.effort, projectDir: this.bridge.projectDir })
     return done.ok ? Response.json({ ok: true }, { headers }) : Response.json({ error: done.reason }, { status: 400, headers })
   }
 

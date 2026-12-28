@@ -1962,8 +1962,8 @@ async function makeFixed() {
 }
 byId('kmake').addEventListener('click', makeFixed)
 byId('kname').addEventListener('keydown', e => {
-  if (e.key !== 'Enter') return
-  used('fixed_key')
+  if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return
+  if (byId('kname').value.trim()) used('fixed_key')
   makeFixed()
 })
 async function issueKey(name, drop) {

@@ -76,6 +76,8 @@ export function loadGeo(file: string): Geo {
   let off = MAGIC.length + 4
   const head = JSON.parse(buf.subarray(off, off + hlen).toString('utf8')) as { places: string[]; v4: number; v6: number; source: string; built: string }
   off += hlen
+  const whole = (n: unknown) => typeof n === 'number' && Number.isInteger(n) && n >= 0
+  if (!whole(head.v4) || !whole(head.v6) || !Array.isArray(head.places) || off + head.v4 * 6 + head.v6 * 10 !== buf.length) throw new Error('the geo file is cut short or has extra bytes')
   // 줄 맞춘 새 배열로 옮긴다(파일 안의 자리는 4 · 8의 배수가 아닐 수 있다).
   const take = (bytes: number) => {
     const part = new Uint8Array(bytes)
@@ -161,7 +163,9 @@ export async function buildGeo(csv: string, out: string, source: string): Promis
     if (a !== undefined && b !== undefined) r4.push([BigInt(a), BigInt(b), p])
     else {
       const x = ipv6(c[0]!), y = ipv6(c[1]!)
-      if (!x || !y || x.v4 !== undefined || y.v4 !== undefined) throw new Error(`line ${seen} is not an address range`)
+      if (!x || !y) throw new Error(`line ${seen} is not an address range`)
+      // IPv4 를 실은 주소(::ffff:a.b.c.d)의 줄은 IPv4 줄과 겹친다. 그런 주소는 IPv4 로 찾으므로 건너뛴다.
+      if (x.v4 !== undefined || y.v4 !== undefined) continue
       r6.push([x.hi, y.hi, p])
     }
   }

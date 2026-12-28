@@ -11,7 +11,8 @@
   var daysSel = document.getElementById('days')
   var rangeBox = document.getElementById('range'), dfrom = document.getElementById('dfrom'), dto = document.getElementById('dto')
   // 기간: 최근 며칠, 전체 기간, 직접 고른 날(끝일은 그날을 포함한다). 날은 한국 시간이다.
-  function periodOk() { return daysSel.value !== 'custom' || (!!dfrom.value && !!dto.value && dfrom.value <= dto.value) }
+  var MAX_SPAN_DAYS = 3660
+  function periodOk() { return daysSel.value !== 'custom' || (!!dfrom.value && !!dto.value && dfrom.value <= dto.value && (Date.parse(dto.value) - Date.parse(dfrom.value)) / 86400000 <= MAX_SPAN_DAYS) }
   function periodQ() {
     if (daysSel.value === 'all') return 'all=1'
     if (daysSel.value === 'custom') return 'from=' + dfrom.value + '&to=' + dto.value
@@ -269,8 +270,9 @@
       else box.appendChild(table([w[1], '설치', '사건', '', ''], list.slice(0, 30).map(function (x) {
         var name = x.value || '모름'
         var pick = {}
-        // 지역은 「국가 · 지역」으로 적혀 있다. 원본 행은 지역 이름으로 거른다.
-        pick[w[0]] = w[0] === 'region' ? x.value.replace(/^[^·]*· /, '') : x.value
+        // 지역은 「국가 · 지역」으로 적혀 있다. 원본 행은 국가와 지역 이름으로 거른다(다른 나라에 같은 이름의 지역이 있다).
+        if (w[0] === 'region') { pick.country = x.value.replace(/ · .*$/, ''); pick.region = x.value.replace(/^[^·]*· /, '') }
+        else pick[w[0]] = x.value
         return [name, num(x.installs), num(x.events), bar(x.installs / most, name + ' 설치 ' + x.installs + '개'), x.value ? rawLink(w[1] + ' ' + name, pick) : '']
       })))
       if (list.length > 30) box.appendChild(h('p', 'note', '많은 것부터 30개를 보였습니다. 나머지는 분석 화면에서 봅니다.'))
@@ -556,7 +558,7 @@
   function start() {
     var mine = ++round
     if (!cfg.url) return fail('config.js 에 수집 서버를 부를 주소가 없습니다.')
-    if (!periodOk()) { app.textContent = ''; app.appendChild(h('div', 'blank', null, h('h2', '', '기간을 고르세요'), h('p', '', '시작일과 끝일을 고르면 그 기간으로 보입니다. 끝일은 그날을 포함합니다. 시작일은 끝일보다 늦을 수 없습니다.'))); return }
+    if (!periodOk()) { app.textContent = ''; app.appendChild(h('div', 'blank', null, h('h2', '', '기간을 고르세요'), h('p', '', '시작일과 끝일을 고르면 그 기간으로 보입니다. 끝일은 그날을 포함합니다. 시작일은 끝일보다 늦을 수 없고, 기간은 3,660일까지입니다.'))); return }
     load().then(function () { watch(mine) }, function (e) {
       live.textContent = '○ 끊김'
       fail(e.message === '401' ? '읽기 토큰이 맞지 않습니다(401).' : '수집 서버에 닿지 않습니다. 잠시 뒤 다시 겁니다.')
