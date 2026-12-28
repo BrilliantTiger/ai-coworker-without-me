@@ -717,10 +717,12 @@ function withoutNeedsHumanNote(text: string) {
 
 // 따옴표 안은 남의 말이나 이름(화면의 단추 이름 「답 필요 없음」 등)을 옮긴 것이라 보지 않는다(2026-12-29: 단추 이름을 인용한 긴 부탁 글이 알림으로 읽혀
 // 사람 결정 요청이 거절됐다). 작은따옴표는 don't 같은 줄임에 쓰여서 따옴표로 보지 않는다.
-const QUOTED_WORDS = /「[^」]{0,200}」|『[^』]{0,200}』|“[^”]{0,200}”|"[^"\n]{0,200}"|`[^`\n]{0,200}`/g
+const QUOTED_WORDS = /「[^」]{0,200}」|『[^』]{0,200}』|“[^”]{0,200}”|‘[^’]{0,200}’|"[^"\n]{0,200}"|`[^`\n]{0,200}`/g
 export function saysNoAnswer(text: unknown): boolean {
-  if (typeof text !== 'string' || ASKS.test(text)) return false
-  const own = text.replace(QUOTED_WORDS, ' ')
+  if (typeof text !== 'string') return false
+  // 사람에게 보일 요약과 미리 채운 답안은 받는 쪽이 할 말이다. 보낸 쪽의 말(원문)만 본다. 인용한 말도 보낸 쪽의 말이 아니다.
+  const own = parseHumanAsk(text).body.replace(QUOTED_WORDS, ' ')
+  if (ASKS.test(own)) return false
   return NO_ANSWER_TEXT.some(re => re.test(own))
 }
 

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdtempSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { composeHumanAsk } from '../src/humanask'
 import { Bridge, defersToHuman, onlyDefersToHuman, isSavedBridge, parsePorts, routeId, saysNoAnswer, type BridgeEvent, type SavedBridge } from '../src/bridge'
 import { decodeCode, encodeCode } from '../src/code'
 import { newKeyPair, open, ReplayGuard, seal, fromB64 } from '../src/crypto'
@@ -939,6 +940,13 @@ describe('viewer', () => {
     ])
       expect([text, saysNoAnswer(text)]).toEqual([text, false])
     expect(saysNoAnswer(undefined)).toBe(false)
+    // 인용한 글 속의 물음표는 보낸 쪽이 묻는 것이 아니다: 알림은 알림이다.
+    expect(saysNoAnswer('아까 물으신 「오늘 배포할까요?」 건은 처리했습니다. 답은 필요 없습니다.')).toBe(true)
+    // 둥근 작은따옴표로 인용한 단추 이름도 인용이다.
+    expect(saysNoAnswer('화면의 ‘답 필요 없음’ 단추 자리를 정해 주세요.')).toBe(false)
+    // 사람에게 보일 요약과 미리 채운 답안은 받는 쪽이 할 말이다.
+    expect(saysNoAnswer(composeHumanAsk('1안과 2안 중 하나로 정해 주세요.', '1안 · 2안 결정', '1안으로 진행합니다. 추가 회신은 필요 없습니다.'))).toBe(false)
+    expect(saysNoAnswer(composeHumanAsk('처리했습니다. 답은 필요 없습니다.', '처리 알림', '알겠습니다.'))).toBe(true)
   })
 
   test('a notice written only in the text is still a notice: the sender marks it, and one from an older sender is marked on arrival', async () => {
