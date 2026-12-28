@@ -447,9 +447,10 @@
   // 새 사건이 왔을 때: 지금 조건의 첫 쪽을 다시 받아, 아직 없는 행만 위에 끼운다.
   function freshRaw() {
     var mine = rround
-    var top = rrows.length ? rrows[0].id : 0
     return get(rawPath(0, PAGE)).then(function (d) {
       if (mine !== rround) return
+      // 맨 위 행은 답이 온 지금의 것으로 본다(기다리는 사이에 조건이 바뀌어 표가 새로 채워졌을 수 있다).
+      var top = rrows.length ? rrows[0].id : 0
       var add = d.rows.filter(function (r) { return r.id > top })
       if (!rrows.length) rnext = d.next
       add.reverse().forEach(function (r) { rrows.unshift(r); rbody.insertBefore(rowEl(r), rbody.firstChild) })
@@ -558,7 +559,7 @@
   function start() {
     var mine = ++round
     if (!cfg.url) return fail('config.js 에 수집 서버를 부를 주소가 없습니다.')
-    if (!periodOk()) { app.textContent = ''; app.appendChild(h('div', 'blank', null, h('h2', '', '기간을 고르세요'), h('p', '', '시작일과 끝일을 고르면 그 기간으로 보입니다. 끝일은 그날을 포함합니다. 시작일은 끝일보다 늦을 수 없고, 기간은 3,660일까지입니다.'))); return }
+    if (!periodOk()) { rround++; rrows = []; rbody.textContent = ''; raw.hidden = true; app.textContent = ''; app.appendChild(h('div', 'blank', null, h('h2', '', '기간을 고르세요'), h('p', '', '시작일과 끝일을 고르면 그 기간으로 보입니다. 끝일은 그날을 포함합니다. 시작일은 끝일보다 늦을 수 없고, 기간은 3,660일까지입니다.'))); return }
     load().then(function () { watch(mine) }, function (e) {
       live.textContent = '○ 끊김'
       fail(e.message === '401' ? '읽기 토큰이 맞지 않습니다(401).' : '수집 서버에 닿지 않습니다. 잠시 뒤 다시 겁니다.')
