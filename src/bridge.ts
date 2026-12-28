@@ -1351,7 +1351,7 @@ export class Bridge {
   // 세션 id 는 이 다리의 공개키로, 대화 id 는 두 다리의 공개키와 대화 id 로 만든다. 그래서 양쪽 PC 가 같은 세션과 대화를 같은 id 로 낸다(원래 값은 서버에 가지 않는다).
   // 게스트(이쪽이 낸 게스트 접근키로 들어온 세션, 또는 이쪽이 남의 게스트 키로 들어간 세션)에 관한 것은 아무것도 세지 않는다.
   private mctx(): MetricFields {
-    return { sid: this.metricsId, app: appOf(this.about?.app) }
+    return { sid: this.metricsId, app: appOf(this.about?.app), model: this.about?.model, effort: this.about?.effort }
   }
   get metricsId() {
     return hid(`s:${this.key}`)

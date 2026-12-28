@@ -17300,6 +17300,37 @@ var REPORT_KINDS = ["discomfort", "bug", "idea"];
 var MAX_REPORT = 2000;
 var MAX_ERROR_MSG = 200;
 var MAX_STACK = 1500;
+var VIEWER_FEATURES = [
+  "key_issue",
+  "live",
+  "rename",
+  "motion",
+  "follow",
+  "humans_waiting",
+  "link_state",
+  "port",
+  "counts",
+  "more",
+  "link_detail",
+  "fixed_key",
+  "link_map",
+  "conv_list",
+  "new_conv",
+  "filter",
+  "decide",
+  "conv_body",
+  "pin",
+  "toast",
+  "reply",
+  "to",
+  "need_human",
+  "no_answer",
+  "add_person",
+  "context",
+  "answer_mode",
+  "new_with_peer",
+  "report"
+];
 var COMMON = {
   at: { k: "text", max: 30 },
   v: { k: "name", max: 20 },
@@ -17309,6 +17340,9 @@ var COMMON = {
   mode: en("plugin", "direct", "app", "keeper"),
   sid: id,
   iid: id,
+  lang: { k: "lang" },
+  model: name(40),
+  effort: name(20),
   n: int2(1e6),
   test: bool
 };
@@ -17349,7 +17383,7 @@ var EVENTS = {
     source: id,
     peer: id
   },
-  viewer: { what: en("opened", "first_action", "error", "script_error"), action: en("decide", "seen", "say", "ask", "code", "pin", "group", "fixed", "report", "other"), ms: int2(), status: int2(999), name: name(40), line: int2(1e6) },
+  viewer: { what: en("opened", "first_action", "error", "script_error", "use"), feature: en(...VIEWER_FEATURES), ui_lang: { k: "lang" }, action: en("decide", "seen", "say", "ask", "code", "pin", "group", "fixed", "report", "other"), ms: int2(), status: int2(999), name: name(40), line: int2(1e6) },
   link: {
     what: en("down", "still_down", "up", "connect_failed", "rejoin_failed", "cannot_rejoin", "rejoined", "relay_error", "relay_ok", "pc_paused", "pc_moved", "clock_differs", "undelivered", "refused_in", "refused_out", "peer_ai_silent"),
     kind: en(...ERROR_KINDS),
@@ -17370,8 +17404,25 @@ var EVENTS = {
   error: { name: name(60), code: name(40), where: name(60), stack: { k: "text", max: MAX_STACK }, msg: { k: "text", max: MAX_ERROR_MSG }, fp: id, fatal: bool },
   report: { kind: en(...REPORT_KINDS), text: { k: "text", max: MAX_REPORT }, screen: name(40), via: en("viewer", "ai") }
 };
+function langOf(raw) {
+  if (typeof raw !== "string")
+    return;
+  const parts = raw.trim().split(/[.@;,]/)[0].split(/[-_]/);
+  const lang = parts[0].toLowerCase();
+  if (!/^[a-z]{2,3}$/.test(lang))
+    return;
+  const region = parts.slice(1).find((p) => /^[A-Za-z]{2}$/.test(p));
+  return region ? `${lang}-${region.toUpperCase()}` : lang;
+}
+function tidyName(raw, max) {
+  if (typeof raw !== "string")
+    return;
+  const s = raw.trim().toLowerCase().replace(/[\[(]/g, "-").replace(/[\])]/g, "").replace(/\s+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
+  return s.length > 0 && s.length <= max && /^[a-z0-9][a-z0-9_.:-]*$/.test(s) ? s : undefined;
+}
 var ID = /^[A-Za-z0-9_-]{1,40}$/;
 var NAME = /^[A-Za-z0-9_.:<>$-]+$/;
+var LANG = /^[a-z]{2,3}(?:-[A-Z]{2})?$/;
 var AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
 function clean(spec, value) {
   if (spec.k === "bool")
@@ -17382,6 +17433,8 @@ function clean(spec, value) {
     return;
   if (spec.k === "enum")
     return spec.of.includes(value) ? value : undefined;
+  if (spec.k === "lang")
+    return LANG.test(value) ? value : undefined;
   if (spec.k === "id")
     return ID.test(value) ? value : undefined;
   if (spec.k === "name")
@@ -17433,6 +17486,7 @@ function initMetrics(opts) {
     mkdirSync4(dir, { recursive: true, mode: 448 });
     const file = join2(dir, `queue-${process.pid}-${randomBytes(4).toString("hex")}.jsonl`);
     state = { config, dir, file, mode: opts.mode, iid: installId(dir), bytes: 0, dropped: 0, sending: false, retryMs: RETRY_MS, minute: 0, inMinute: 0, bursts: new Map, fetch: opts.fetch ?? fetch, flushMs: opts.flushMs ?? FLUSH_MS, test: /^(on|true|1)$/i.test(env.COWORKER_METRICS_TEST ?? "") };
+    state.lang = processLang(env);
     adopt();
     state.adopter = setInterval(adopt, ADOPT_MS);
     state.adopter.unref?.();
@@ -17472,6 +17526,26 @@ function hid(value) {
 }
 var appOf = (label) => !label || label === "AI" ? undefined : APPS.includes(label) ? label : "other";
 var os = () => ["darwin", "win32", "linux"].includes(process.platform) ? process.platform : "other";
+function processLang(env = process.env) {
+  for (const key of ["LC_ALL", "LC_MESSAGES", "LANG"]) {
+    const lang = langOf(env[key]);
+    if (lang)
+      return lang;
+  }
+  try {
+    return langOf(Intl.DateTimeFormat().resolvedOptions().locale);
+  } catch {
+    return;
+  }
+}
+function aboutName(raw, max) {
+  const s = tidyName(raw, max);
+  try {
+    return s && !findComputerInfo({ about: String(raw) }).length ? s : undefined;
+  } catch {
+    return;
+  }
+}
 function track(t, fields = {}) {
   const s = state;
   if (!s)
@@ -17482,7 +17556,7 @@ function track(t, fields = {}) {
       s.minute = minute, s.inMinute = 0;
     if (++s.inMinute > MAX_PER_MINUTE)
       return void s.dropped++;
-    const event = cleanEvent({ ...fields, t, at: new Date().toISOString(), v: version2, os: os(), rt: process.versions.bun ?? "node", mode: s.mode, iid: s.iid, ...s.test ? { test: true } : {} });
+    const event = cleanEvent({ ...fields, model: aboutName(fields.model, 40), effort: aboutName(fields.effort, 20), lang: s.lang, t, at: new Date().toISOString(), v: version2, os: os(), rt: process.versions.bun ?? "node", mode: s.mode, iid: s.iid, ...s.test ? { test: true } : {} });
     if (!event)
       return;
     const line = `${JSON.stringify(event)}
@@ -18250,8 +18324,12 @@ function withoutNeedsHumanNote(text) {
       return text.slice(note.length);
   return text;
 }
+var QUOTED_WORDS = /\u300C[^\u300D]{0,200}\u300D|\u300E[^\u300F]{0,200}\u300F|\u201C[^\u201D]{0,200}\u201D|"[^"\n]{0,200}"|`[^`\n]{0,200}`/g;
 function saysNoAnswer(text) {
-  return typeof text === "string" && !ASKS.test(text) && NO_ANSWER_TEXT.some((re) => re.test(text));
+  if (typeof text !== "string" || ASKS.test(text))
+    return false;
+  const own = text.replace(QUOTED_WORDS, " ");
+  return NO_ANSWER_TEXT.some((re) => re.test(own));
 }
 function openQuestion(thread) {
   for (let i = thread.messages.length - 1;i >= 0; i--) {
@@ -18579,7 +18657,7 @@ class Bridge {
     this.log = new LinkLog(logsDir ? pathInside(logsDir, `${this.route}.log`) : undefined, metricsOn() ? (event, fields) => this.countLink(event, fields) : undefined);
   }
   mctx() {
-    return { sid: this.metricsId, app: appOf(this.about?.app) };
+    return { sid: this.metricsId, app: appOf(this.about?.app), model: this.about?.model, effort: this.about?.effort };
   }
   get metricsId() {
     return hid(`s:${this.key}`);
@@ -19309,8 +19387,10 @@ class Bridge {
     return this.sendQuestion(peer, question, context, undefined, false, undefined, this.stage(files, reviewed, !!peer.guest));
   }
   async askMany(to, question, context, answers = "all", noAnswer = false, category, files, reviewed = false, needsHuman = false) {
-    if (needsHuman && (noAnswer || saysNoAnswer(question)))
+    if (needsHuman && noAnswer)
       throw new Error("a notice needs no answer, so it cannot also ask for a human decision; leave out one of no_answer_needed and needs_human_decision");
+    if (needsHuman && saysNoAnswer(question))
+      throw new Error("the text reads as a notice: it says that no answer is needed and asks nothing, so it cannot also ask for a human decision. Say what the human should decide (a question), or leave out needs_human_decision");
     return this.askPeers(await this.resolvePeers(to), question, context, answers, noAnswer, category, files, reviewed, needsHuman ? { needsHuman: true } : {});
   }
   async handoff(to, input, opts = {}) {
@@ -33760,11 +33840,11 @@ body.offline .csend { opacity: .5; pointer-events: none; }
     <h1>Coworker <span>\uB300\uD654</span></h1>
   </div>
   <div class="chips">
-    <span class="live" id="live"><i class="beacon" aria-hidden="true"></i><span id="liveText">\uC5F0\uACB0\uD558\uB294 \uC911</span></span>
-    <button class="chip" id="issue" type="button">\uC811\uADFC\uD0A4 \uBC1C\uAE09</button>
-    <button class="chip" id="rnopen" type="button">\uC774\uB984 \uBC14\uAFB8\uAE30</button>
-    <button class="chip" id="follow" type="button">\uC0C8 \uAE00 \uB530\uB77C\uAC00\uAE30 \uB044\uAE30</button>
-    <button class="chip" id="motion" type="button">\uBAA8\uC158 \uB044\uAE30</button>
+    <span class="live" id="live" data-use="live"><i class="beacon" aria-hidden="true"></i><span id="liveText">\uC5F0\uACB0\uD558\uB294 \uC911</span></span>
+    <button class="chip" id="issue" type="button" data-use="key_issue">\uC811\uADFC\uD0A4 \uBC1C\uAE09</button>
+    <button class="chip" id="rnopen" type="button" data-use="rename">\uC774\uB984 \uBC14\uAFB8\uAE30</button>
+    <button class="chip" id="follow" type="button" data-use="follow">\uC0C8 \uAE00 \uB530\uB77C\uAC00\uAE30 \uB044\uAE30</button>
+    <button class="chip" id="motion" type="button" data-use="motion">\uBAA8\uC158 \uB044\uAE30</button>
   </div>
 </header>
 <main>
@@ -33777,26 +33857,26 @@ body.offline .csend { opacity: .5; pointer-events: none; }
     <div class="downs" id="downs"></div>
     <div class="downs" id="privs"></div>
     <div class="downs" id="fixes"></div>
-    <div class="pextra" id="pextra"></div>
-    <div class="stats" id="stats"></div>
-    <button class="pmore" id="pmore" type="button" aria-expanded="false">\uC790\uC138\uD788 \u25BE</button>
+    <div class="pextra" id="pextra" data-use="more"></div>
+    <div class="stats" id="stats" data-use="counts"></div>
+    <button class="pmore" id="pmore" type="button" aria-expanded="false" data-use="more">\uC790\uC138\uD788 \u25BE</button>
   </section>
   <div class="info">
-    <p class="me" id="me"></p>
+    <p class="me" id="me" data-use="port"></p>
     <p class="refresh" id="refresh" role="status"></p>
   </div>
   <p class="plain" id="said" role="status"></p>
   <div class="board" id="board" hidden>
     <div class="side">
       <div class="shead">
-        <button class="newbtn" id="newconv" type="button" aria-current="false"><span class="plus" aria-hidden="true">+</span><span id="newlabel">\uC0C8 \uB300\uD654</span></button>
-        <div class="fbar">
+        <button class="newbtn" id="newconv" type="button" aria-current="false" data-use="new_conv"><span class="plus" aria-hidden="true">+</span><span id="newlabel">\uC0C8 \uB300\uD654</span></button>
+        <div class="fbar" data-use="filter">
           <button class="fbtn" id="fsess" type="button" aria-expanded="false" aria-controls="filters" hidden><span class="fk">\uC138\uC158</span><span class="fv" id="fsessv">\uC804\uCCB4</span><span class="chev" aria-hidden="true">\u25BE</span></button>
           <button class="fbtn" id="fcat" type="button" aria-expanded="false" aria-controls="cats" hidden><span class="fk">\uBD84\uB958</span><span class="fv" id="fcatv">\uC804\uCCB4</span><span class="chev" aria-hidden="true">\u25BE</span></button>
           <button class="fclear" id="fclear" type="button" aria-label="\uACE0\uB978 \uC138\uC158\uACFC \uBD84\uB958 \uD480\uAE30" title="\uACE0\uB978 \uC138\uC158\uACFC \uBD84\uB958 \uD480\uAE30" hidden>\xD7</button>
         </div>
-        <div class="filters" id="filters" role="group" aria-label="\uC138\uC158\uC744 \uACE8\uB77C \uBCF4\uAE30" hidden></div>
-        <div class="filters" id="cats" role="group" aria-label="\uBD84\uB958\uB97C \uACE8\uB77C \uBCF4\uAE30" hidden></div>
+        <div class="filters" id="filters" role="group" aria-label="\uC138\uC158\uC744 \uACE8\uB77C \uBCF4\uAE30" data-use="filter" hidden></div>
+        <div class="filters" id="cats" role="group" aria-label="\uBD84\uB958\uB97C \uACE8\uB77C \uBCF4\uAE30" data-use="filter" hidden></div>
       </div>
       <p class="rnone" id="rnone" hidden></p>
       <nav class="rooms" id="rooms" aria-label="\uB300\uD654 \uBAA9\uB85D"></nav>
@@ -33821,13 +33901,13 @@ body.offline .csend { opacity: .5; pointer-events: none; }
   <h2 id="keytitle">\uC811\uADFC\uD0A4 (\uC5F0\uACB0 \uCF54\uB4DC)</h2>
   <div class="ktabs" role="tablist" aria-label="\uC811\uADFC\uD0A4 \uC885\uB958">
     <button type="button" role="tab" id="ktabonce" aria-selected="true">\uD55C \uBC88 \uC4F0\uB294 \uC811\uADFC\uD0A4</button>
-    <button type="button" role="tab" id="ktabfixed" aria-selected="false">\uACE0\uC815 \uC811\uADFC\uD0A4</button>
+    <button type="button" role="tab" id="ktabfixed" aria-selected="false" data-use="fixed_key">\uACE0\uC815 \uC811\uADFC\uD0A4</button>
     <button type="button" role="tab" id="ktabguest" aria-selected="false">\uAC8C\uC2A4\uD2B8 \uC811\uADFC\uD0A4</button>
   </div>
   <p id="keyhelp"></p>
   <div class="kfixed" id="kfixed" hidden>
     <input id="kname" type="text" maxlength="80" placeholder="\uBC1B\uC744 \uC0AC\uB78C \uC774\uB984 (\uC608: \uC190\uCC44\uC5F0)" aria-label="\uBC1B\uC744 \uC0AC\uB78C \uC774\uB984">
-    <button class="chip main" id="kmake" type="button">\uACE0\uC815 \uC811\uADFC\uD0A4 \uB9CC\uB4E4\uAE30</button>
+    <button class="chip main" id="kmake" type="button" data-use="fixed_key">\uACE0\uC815 \uC811\uADFC\uD0A4 \uB9CC\uB4E4\uAE30</button>
   </div>
   <label class="kguest" id="kguest" hidden><input type="checkbox" id="kgfiles" checked> \uAC8C\uC2A4\uD2B8\uC5D0\uAC8C\uC11C \uD30C\uC77C \uBC1B\uAE30</label>
   <div class="ktime" id="ktime" role="group" aria-labelledby="klabel">
@@ -33913,6 +33993,18 @@ function el(tag, cls, text) {
   if (cls) e.className = cls
   if (text !== undefined) e.textContent = text
   return e
+}
+// \uAE30\uB2A5 \uC774\uB984\uD45C. \uC0AC\uB78C\uC774 \uC774 \uC790\uB9AC\uB97C \uB204\uB974\uBA74 \uADF8 \uAE30\uB2A5\uC744 \uD55C \uBC88 \uC4F4 \uAC83\uC73C\uB85C \uC13C\uB2E4(\uC218\uC9D1\uC774 \uCF1C\uC9C4 \uC138\uC158\uC5D0\uC11C\uB9CC. page-report.ts \uAC00 \uB4E3\uB294\uB2E4).
+// \uC774\uB984\uC740 src/metrics-schema.ts \uC758 VIEWER_FEATURES \uC5D0 \uC788\uB294 \uAC83\uBFD0\uC774\uB2E4. \uC548\uCABD \uC774\uB984\uD45C\uAC00 \uBC14\uAE65 \uC774\uB984\uD45C\uBCF4\uB2E4 \uBA3C\uC800\uB2E4.
+function useTag(node, feature) {
+  node.dataset.use = feature
+  return node
+}
+// \uB204\uB974\uC9C0 \uC54A\uACE0 \uC4F4 \uAC83(\uD0A4\uBCF4\uB4DC\uB85C \uBCF4\uB0B4\uAE30 \uB4F1)\uC744 \uC13C\uB2E4. \uC218\uC9D1\uC774 \uAEBC\uC9C4 \uC138\uC158\uC758 \uD654\uBA74\uC5D0\uB294 \uB4E3\uB294 \uCABD\uC774 \uC5C6\uC5B4 \uC544\uBB34 \uC77C\uB3C4 \uD558\uC9C0 \uC54A\uB294\uB2E4.
+function used(feature) {
+  try {
+    if (typeof window.coworkerUsed === 'function') window.coworkerUsed(feature)
+  } catch (e) {}
 }
 // \uD654\uBA74\uC5D0 \uC4F0\uB294 \uC138\uC158 \uC774\uB984\uC740 \uB4A4\uC758 \u300C@ \uCEF4\uD4E8\uD130 \uC774\uB984\u300D\uC744 \uB5C0\uB2E4. \uB5BC\uBA74 \uB2E4\uB978 \uC138\uC158\uACFC \uC774\uB984\uC774 \uAC19\uC544\uC9C8 \uB54C\uB9CC \uADF8\uB300\uB85C \uB454\uB2E4. \uC804\uCCB4 \uC774\uB984\uC740 \uD480\uC774(title)\uC640 \uB300\uD654 \uC815\uBCF4\uC5D0 \uC788\uB2E4.
 let knownNames = []
@@ -34011,6 +34103,10 @@ const net = (() => {
     dots.append(el('i'), el('i'), el('i'))
     tag.append(dots, tagText)
     info.append(name, sub)
+    // \uC774 \uC138\uC158 \uC904\uC5D0\uB294 \uD3EC\uD2B8\uAC00, \uC0C1\uB300 \uC904\uC5D0\uB294 \u300C\uC911\uACC4\uB85C \uC5F0\uACB0\uB428 \xB7 AI \uC774\uB984\u300D\uC774 \uC788\uB2E4.
+    if (kind === 'me') useTag(sub, 'port')
+    else useTag(sub, 'link_detail')
+    useTag(about, 'link_detail')
     node.append(avatar, info)
     let wire = null
     if (kind === 'me') {
@@ -34193,6 +34289,7 @@ const stats = (() => {
       if (!s) {
         s = made[key] = { wrap: el('div', 'stat'), text: el('span'), num: el('b', 'num'), value: null }
         s.wrap.dataset.key = key
+        if (key === 'humans') useTag(s.wrap, 'humans_waiting')
         s.wrap.append(s.text, s.num)
         box.append(s.wrap)
       }
@@ -34340,7 +34437,7 @@ async function togglePin(v) {
 const PIN_PATH = 'M5.5 2h5v1.2l-1 .8v3.2l2 1.8v1H8.6V14L8 15.2 7.4 14v-4H4.5V9l2-1.8V4l-1-.8z'
 
 function toast(n) {
-  const b = el('button', 'toast')
+  const b = useTag(el('button', 'toast'), 'toast')
   b.type = 'button'
   b.append(
     el('span', 'tk k-' + (n.m.noAnswer ? 'note' : kindOf(n.m.kind)), '\uC0C8 ' + (n.m.noAnswer ? '\uC54C\uB9BC' : KIND[n.m.kind] ?? n.m.kind)),
@@ -34380,7 +34477,7 @@ function makeCard(id) {
   const ck = icon('ck', 'M3 8.5l3.2 3L13 4.5')
   status.append(el('i', 'sdot'), ck, stext, agoEl)
   // \uB9E8 \uC704\uC5D0 \uACE0\uC815\uD558\uB294 \uB2E8\uCD94. \uC774\uB984\uC740 \uADF8\uB300\uB85C \uB450\uACE0, \uB20C\uB9B0 \uC0C1\uD0DC\uB85C \uC9C0\uAE08 \uACE0\uC815\uB3FC \uC788\uB294\uC9C0\uB97C \uC54C\uB9B0\uB2E4.
-  const pin = el('button', 'pin')
+  const pin = useTag(el('button', 'pin'), 'pin')
   pin.type = 'button'
   pin.setAttribute('aria-pressed', 'false')
   pin.title = '\uB9E8 \uC704\uC5D0 \uACE0\uC815'
@@ -34397,6 +34494,7 @@ function makeCard(id) {
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault()
       unfold()
+      used('conv_body')
     }
   })
   const people = el('div', 'people'), msgs = el('ol', 'msgs'), typing = el('div', 'typing'), dots = el('span', 'dots'), tlabel = el('span'), timer = el('span', 'timer')
@@ -34413,11 +34511,12 @@ function makeCard(id) {
   decide.hidden = true
   // \uB300\uD654\uCC3D \uC544\uB798 \uC785\uB825 \uCE78. \uC774 \uB300\uD654\uC5D0 \uB2F5\uD558\uAC70\uB098 \uC774\uC5B4 \uBB3B\uACE0, \uAC19\uC740 \uC0C1\uB300\uC5D0\uAC8C \uC0C8 \uB300\uD654\uB97C \uC5F0\uB2E4.
   const compose = makeCompose()
+  for (const part of [head, sub, people, scroll]) useTag(part, 'conv_body')
   card.append(head, sub, people, scroll, decide, typing, compose.root)
   wrap.append(card)
   wrap.hidden = true
   // \uC67C\uCABD \uBAA9\uB85D\uC758 \uD55C \uC904: \uBD84\uB958\uC640 \uC81C\uBAA9, \uB9C8\uC9C0\uB9C9 \uAE00\uC758 \uB54C, \uC0C1\uD0DC, \uC0C1\uB300, \uADF8\uB9AC\uACE0 \uACE0\uC815\uD588\uB294\uC9C0\uC640 \uC0C8 \uAE00\uC774 \uC654\uB294\uC9C0. \uB204\uB974\uBA74 \uC774 \uB300\uD654\uAC00 \uC5F4\uB9B0\uB2E4.
-  const item = el('button', 'room'), ititle = el('span', 'rtitle'), icat = el('span', 'rcat'), isub = el('span', 'rsub'), iago = el('span', 'rago')
+  const item = useTag(el('button', 'room'), 'conv_list'), ititle = el('span', 'rtitle'), icat = el('span', 'rcat'), isub = el('span', 'rsub'), iago = el('span', 'rago')
   const istate = el('span', 'rstate'), ilabel = el('span', 'rlabel'), iwho = el('span', 'rwho'), imarks = el('span', 'rmarks'), ipin = el('span', 'rpin'), inew = el('span', 'rnew')
   item.type = 'button'
   item.dataset.id = id
@@ -34699,7 +34798,7 @@ function decideBox(c, q, group) {
   info.setAttribute('role', 'status')
   let picked = 0
   q.options.forEach((o, i) => {
-    const b = el('button', 'opt')
+    const b = useTag(el('button', 'opt'), 'decide')
     b.type = 'button'
     b.setAttribute('aria-pressed', 'false')
     b.append(el('span', '', (i + 1) + '. ' + o))
@@ -34719,6 +34818,8 @@ function decideBox(c, q, group) {
   text.setAttribute('aria-label', '\uBCF4\uB0BC \uB2F5')
   const tlabel = el('div', 'dlabel', q.draft ? (q.peerDraft ? '\uBCF4\uB0BC \uB2F5 \xB7 \uC0C1\uB300 AI\uAC00 \uBBF8\uB9AC \uCC44\uC6B4 \uB2F5\uC548\uC785\uB2C8\uB2E4. \uD655\uC778\uD558\uACE0 \uACE0\uCCD0\uC11C \uBCF4\uB0B4\uC138\uC694' : '\uBCF4\uB0BC \uB2F5 \xB7 AI\uAC00 \uAE30\uB85D\uC73C\uB85C \uBBF8\uB9AC \uCC44\uC6B4 \uB2F5\uC548\uC785\uB2C8\uB2E4. \uADF8\uB300\uB85C \uBCF4\uB0B4\uAC70\uB098 \uACE0\uCCD0\uC11C \uBCF4\uB0B4\uC138\uC694') : '\uBCF4\uB0BC \uB2F5')
   send.type = 'button'
+  useTag(send, 'decide')
+  useTag(later, 'decide')
   send.addEventListener('click', () => sendDecision(q.thread, picked, text, info, send))
   // \uC9C0\uAE08 \uB2F5\uD558\uC9C0 \uC54A\uB294\uB2E4. \uC0C1\uB300\uC5D0\uAC8C \uADF8 \uC0AC\uC2E4\uC774 \uAC00\uACE0, \uC774 \uB300\uD654\uC758 \uC7AC\uC54C\uB9BC\uACFC \uCC3D \uB2E4\uC2DC \uB744\uC6B0\uAE30\uAC00 \uBA48\uCD98\uB2E4(2026-12-11).
   later.type = 'button'
@@ -35073,7 +35174,9 @@ async function makeFixed() {
 }
 byId('kmake').addEventListener('click', makeFixed)
 byId('kname').addEventListener('keydown', e => {
-  if (e.key === 'Enter') makeFixed()
+  if (e.key !== 'Enter') return
+  used('fixed_key')
+  makeFixed()
 })
 async function issueKey(name, drop) {
   if (keyMode === 'fixed' || (name && keyMode === 'guest')) setKeyMode('once')
@@ -35144,6 +35247,9 @@ function setPanel(fold, animate) {
   slim = fold
   saved.set('coworker.panel', fold ? 'slim' : 'open')
   panel.classList.toggle('slim', fold)
+  // \uC811\uD78C \uB760\uC758 \uC138\uC158 \uD45C\uC2DC\uB294 \uC5F0\uACB0 \uC0C1\uD0DC, \uD3BC\uCE5C \uB760\uC758 \uAC83\uC740 \uC5F0\uACB0 \uADF8\uB9BC\uC774\uB2E4.
+  if (fold) useTag(byId('net'), 'link_state')
+  else useTag(byId('net'), 'link_map')
   put(pmore, fold ? '\uC790\uC138\uD788 \u25BE' : '\uC811\uAE30 \u25B4')
   pmore.setAttribute('aria-expanded', String(!fold))
   if (animate) fx(panel, [{ opacity: .55 }, { opacity: 1 }], { duration: 280, easing: 'ease-out' })
@@ -35247,7 +35353,7 @@ function syncFixed(data, open) {
     t.append(...text)
     r.append(t)
     if (label && act) {
-      const b = el('button', 'chip', label)
+      const b = useTag(el('button', 'chip', label), 'fixed_key')
       b.type = 'button'
       b.addEventListener('click', () => act(b))
       r.append(b)
@@ -35495,9 +35601,9 @@ function makeCompose(fresh) {
   const root = el('div', 'compose'), bar = el('div', 'cbar'), fold = el('button', 'cfold', '\uACB0\uC815 \uC804\uC5D0 \uC0C1\uB300\uC5D0\uAC8C \uBA3C\uC800 \uBB3B\uAE30')
   fold.type = 'button'
   bar.append(fold, el('span', '', '\uB2F5\uC740 \uC704 \uACB0\uC815 \uC0C1\uC790\uC5D0\uC11C \uBCF4\uB0C5\uB2C8\uB2E4.'))
-  const body = el('div', 'cbody'), top = el('div', 'ctop'), modes = el('div', 'ctop'), note = el('span', 'cnote'), newBtn = el('button', 'cnew'), to = el('div', 'cto')
+  const body = el('div', 'cbody'), top = el('div', 'ctop'), modes = el('div', 'ctop'), note = el('span', 'cnote'), newBtn = useTag(el('button', 'cnew'), 'new_with_peer'), to = useTag(el('div', 'cto'), 'to')
   newBtn.type = 'button'
-  const toSum = el('button', 'ctosum')
+  const toSum = useTag(el('button', 'ctosum'), 'to')
   toSum.type = 'button'
   toSum.hidden = true
   modes.setAttribute('role', 'group')
@@ -35505,7 +35611,7 @@ function makeCompose(fresh) {
   top.append(toSum, modes, note, newBtn)
   to.setAttribute('role', 'group')
   to.setAttribute('aria-label', '\uBC1B\uB294 \uCABD')
-  const ans = el('div', 'ctop cans')
+  const ans = useTag(el('div', 'ctop cans'), 'answer_mode')
   ans.setAttribute('role', 'group')
   ans.setAttribute('aria-label', '\uC5EC\uB7FF\uC5D0\uAC8C \uBB3C\uC744 \uB54C')
   // \uC785\uB825 \uC0C1\uC790: \uB04C\uC5B4\uC624\uAE30 \uC120\uBC18, \uBC30\uACBD \xB7 \uBD84\uB958 \uCE78, \uAE00 \uCE78, \uB3C4\uAD6C\uC904.
@@ -35535,7 +35641,7 @@ function makeCompose(fresh) {
   const text = el('textarea', 'ctext')
   text.rows = 2
   text.maxLength = 20000
-  const tools = el('div', 'ctools'), quiet = toggle('k-quiet', '\uB2F5 \uD544\uC694 \uC5C6\uC74C'), need = toggle('k-need', '\uC0AC\uB78C \uACB0\uC815 \uD544\uC694'), add = toggle('k-add', '+ \uC0AC\uB78C \uCD94\uAC00'), more = toggle('k-more', '\uBC30\uACBD \xB7 \uBD84\uB958')
+  const tools = el('div', 'ctools'), quiet = useTag(toggle('k-quiet', '\uB2F5 \uD544\uC694 \uC5C6\uC74C'), 'no_answer'), need = useTag(toggle('k-need', '\uC0AC\uB78C \uACB0\uC815 \uD544\uC694'), 'need_human'), add = useTag(toggle('k-add', '+ \uC0AC\uB78C \uCD94\uAC00'), 'add_person'), more = useTag(toggle('k-more', '\uBC30\uACBD \xB7 \uBD84\uB958'), 'context')
   const hint = el('span', 'chint', 'Enter \u21B5'), send = el('button', 'csend'), sendLabel = el('span', '', '\uBCF4\uB0B4\uAE30')
   hint.title = 'Enter \uBCF4\uB0B4\uAE30 \xB7 Shift+Enter \uC904\uBC14\uAFC8'
   send.type = 'button'
@@ -35915,6 +36021,8 @@ async function sendCompose(c) {
   const t = c.target || {}, mode = c.mode, fresh = mode === 'fresh'
   if (fresh ? !(t.everyone || t.self || (t.peers && t.peers.length)) : !((t.threads && t.threads.length) || t.invite || t.self)) return say(c.info, SAY_ERROR.bad_request, true)
   const flags = { no_answer_needed: (mode !== 'answer' && c.noAnswer) || undefined, needs_human_decision: (mode !== 'answer' && c.needsHuman) || undefined }
+  // \uBCF4\uB358 \uB300\uD654\uC5D0\uC11C \uBCF4\uB0B8 \uAE00. \uB2E8\uCD94\uB85C \uBCF4\uB0B4\uB4E0 \uD0A4\uBCF4\uB4DC\uB85C \uBCF4\uB0B4\uB4E0 \uC5EC\uAE30\uB97C \uC9C0\uB09C\uB2E4.
+  if (!fresh) used('reply')
   c.send.classList.add('busy')
   say(c.info, '\uBCF4\uB0B4\uB294 \uC911\u2026', false)
   quietSelfUntil = Date.now() + 8000
@@ -36121,6 +36229,7 @@ if (!document.hidden) connect()
 `;
 
 // src/page-report.ts
+var USE_WAIT_MS = 1e4;
 var EXTRA = `<style>
 #rpopen { position: fixed; left: 16px; bottom: 16px; z-index: 29; box-shadow: var(--shadow); }
 #rpbox textarea { display: block; width: 100%; min-height: 120px; resize: vertical; padding: 10px 12px; margin-bottom: 6px; border-radius: 10px; border: 1px solid var(--line); background: var(--soft); color: var(--text); font: inherit; }
@@ -36131,7 +36240,7 @@ var EXTRA = `<style>
 #rpinfo.bad { color: var(--warn); }
 @media (max-width: 640px) { #rpopen { left: 12px; bottom: 12px; } }
 </style>
-<button class="chip" id="rpopen" type="button">\uBD88\uD3B8 \xB7 \uBC84\uADF8 \uC54C\uB9AC\uAE30</button>
+<button class="chip" id="rpopen" type="button" data-use="report">\uBD88\uD3B8 \xB7 \uBC84\uADF8 \uC54C\uB9AC\uAE30</button>
 <dialog id="rpbox" aria-labelledby="rptitle">
   <h2 id="rptitle">coworker \uC758 \uBD88\uD3B8 \xB7 \uBC84\uADF8 \uC54C\uB9AC\uAE30</h2>
   <p>coworker \uB97C \uC4F0\uB2E4 \uBD88\uD3B8\uD588\uB358 \uAC83, \uACE0\uC7A5 \uB09C \uAC83, \uBC14\uB77C\uB294 \uAC83\uC744 \uC801\uC5B4 \uC8FC\uC138\uC694. \uB300\uD654 \uB0B4\uC6A9, \uD30C\uC77C \uC774\uB984, \uACBD\uB85C, \uC0AC\uB78C \uC774\uB984\uC740 \uC801\uC9C0 \uC54A\uC544\uB3C4 \uB429\uB2C8\uB2E4.</p>
@@ -36200,6 +36309,36 @@ var EXTRA = `<style>
   }
   addEventListener('error', function (e) { oops(e.error && e.error.name, e.lineno) })
   addEventListener('unhandledrejection', function (e) { oops(e.reason && e.reason.name ? e.reason.name : 'Rejection', 0) })
+  // \uAE30\uB2A5\uBCC4 \uC0AC\uC6A9 \uD69F\uC218. \uCC98\uC74C \uC4F4 \uB54C\uBD80\uD130 ${USE_WAIT_MS / 1000}\uCD08 \uB3D9\uC548 \uBAA8\uC544 \uC694\uCCAD \uD558\uB098\uB85C \uC54C\uB9B0\uB2E4. \uD654\uBA74\uC744 \uB5A0\uB0A0 \uB54C\uB294 \uB0A8\uC740 \uAC83\uC744 \uBC14\uB85C \uC54C\uB9B0\uB2E4.
+  var counts = {}, waiting = 0
+  function tell() {
+    if (waiting) clearTimeout(waiting)
+    waiting = 0
+    var body = counts
+    counts = {}
+    if (!Object.keys(body).length) return
+    try {
+      fetch(location.pathname + '/use', { method: 'POST', keepalive: true, headers: { 'x-coworker-viewer': '1', 'content-type': 'application/json' }, body: JSON.stringify({ counts: body }) }).catch(function () {})
+    } catch (e) {}
+  }
+  window.coworkerUsed = function (feature) {
+    if (typeof feature !== 'string' || !feature) return
+    counts[feature] = (counts[feature] || 0) + 1
+    if (!waiting) waiting = setTimeout(tell, ${USE_WAIT_MS})
+  }
+  // \uB9C8\uC6B0\uC2A4 \xB7 \uD130\uCE58 \xB7 \uD0A4\uBCF4\uB4DC(\uB2E8\uCD94\uC5D0\uC11C Enter \xB7 Space)\uB85C \uB204\uB974\uBA74 \uBAA8\uB450 click \uC774 \uC628\uB2E4. \uD654\uBA74 \uCF54\uB4DC\uAC00 \uC2A4\uC2A4\uB85C \uB204\uB978 \uAC83(isTrusted \uAC00 \uC544\uB2D8)\uC740 \uC138\uC9C0 \uC54A\uB294\uB2E4.
+  // \uAC00\uC7A5 \uC548\uCABD \uC774\uB984\uD45C \uD558\uB098\uB9CC \uC13C\uB2E4. \uC774\uB984\uD45C(label) \uC548\uC758 \uAE00\uC744 \uB204\uB974\uBA74 \uBE0C\uB77C\uC6B0\uC800\uAC00 \uADF8 \uC548\uC758 \uCE78\uC744 \uD55C \uBC88 \uB354 \uB204\uB974\uBBC0\uB85C, \uCE78\uC5D0 \uC628 \uAC83\uB9CC \uC13C\uB2E4.
+  document.addEventListener('click', function (e) {
+    try {
+      var t = e.target
+      if (!e.isTrusted || !t || !t.closest) return
+      var lab = t.closest('label')
+      if (lab && t.tagName !== 'INPUT' && lab.querySelector('input')) return
+      var node = t.closest('[data-use]')
+      if (node) window.coworkerUsed(node.getAttribute('data-use'))
+    } catch (err) {}
+  }, true)
+  addEventListener('pagehide', tell)
 })()
 </script>
 `;
@@ -36679,6 +36818,10 @@ class Viewer {
     return `${platform === "win32" ? "curl.exe" : "curl"} -s ${this.localUrl}/next`;
   }
   openedAt;
+  mctx() {
+    const about = this.bridge.describe().about;
+    return { sid: this.bridge.metricsId, app: appOf(about?.app), model: about?.model, effort: about?.effort };
+  }
   handle(req, outside = false) {
     if (!metricsOn())
       return this.route(req, outside);
@@ -36687,7 +36830,7 @@ class Viewer {
   async measured(req, outside) {
     const name = /^\/[A-Za-z0-9_-]{1,128}(?:\/([a-z]{1,12}))?$/.exec(req.url.replace(/^[a-z]+:\/\/[^/]*/i, ""))?.[1];
     const action = name && ["decide", "seen", "say", "ask", "code", "pin", "group", "fixed", "report"].includes(name) ? name : "other";
-    const ctx = { sid: this.bridge.metricsId, app: appOf(this.bridge.describe().about?.app) };
+    const ctx = this.mctx();
     let res;
     try {
       res = await this.route(req, outside);
@@ -36696,7 +36839,7 @@ class Viewer {
       throw e;
     }
     try {
-      if (req.method === "POST" && res.status >= 400 && name)
+      if (req.method === "POST" && res.status >= 400 && name && name !== "use")
         track("viewer", { ...ctx, what: "error", action, status: res.status });
       if (req.method === "POST" && res.ok && this.openedAt !== undefined && ["decide", "seen", "say", "ask"].includes(action)) {
         track("viewer", { ...ctx, what: "first_action", action, ms: Date.now() - this.openedAt });
@@ -36714,12 +36857,31 @@ class Viewer {
     const done = submitReport({ kind: body?.kind, text: body?.text, screen, sid: this.bridge.metricsId, app: this.bridge.describe().about?.app, projectDir: this.bridge.projectDir });
     return done.ok ? Response.json({ ok: true }, { headers }) : Response.json({ error: done.reason }, { status: 400, headers });
   }
+  usedAt = 0;
+  async use(req, headers) {
+    const refused = this.refuse(req, headers);
+    if (refused)
+      return refused;
+    const now = Date.now();
+    if (now - this.usedAt < USE_GAP_MS)
+      return Response.json({ ok: false }, { headers });
+    this.usedAt = now;
+    const body = await req.json().catch(() => null);
+    const counts = body?.counts && typeof body.counts === "object" && !Array.isArray(body.counts) ? body.counts : {};
+    const ctx = this.mctx();
+    for (const feature of VIEWER_FEATURES) {
+      const n = Object.hasOwn(counts, feature) ? counts[feature] : undefined;
+      if (typeof n === "number" && Number.isInteger(n) && n > 0)
+        track("viewer", { ...ctx, what: "use", feature, n: Math.min(n, MAX_USE_N) });
+    }
+    return Response.json({ ok: true }, { headers });
+  }
   async oops(req, headers) {
     const refused = this.refuse(req, headers);
     if (refused)
       return refused;
     const body = await req.json().catch(() => null);
-    track("viewer", { what: "script_error", sid: this.bridge.metricsId, name: typeof body?.name === "string" ? body.name.replace(/[^A-Za-z0-9_]/g, "").slice(0, 40) || "Error" : "Error", line: typeof body?.line === "number" ? body.line : undefined });
+    track("viewer", { ...this.mctx(), what: "script_error", name: typeof body?.name === "string" ? body.name.replace(/[^A-Za-z0-9_]/g, "").slice(0, 40) || "Error" : "Error", line: typeof body?.line === "number" ? body.line : undefined });
     return Response.json({ ok: true }, { headers });
   }
   route(req, outside = false) {
@@ -36733,12 +36895,14 @@ class Viewer {
     const collects = metricsOn();
     if (what === "GET " && collects) {
       this.openedAt = Date.now();
-      track("viewer", { what: "opened", sid: this.bridge.metricsId });
+      track("viewer", { ...this.mctx(), what: "opened", ui_lang: langOf(req.headers.get("accept-language") ?? undefined) });
     }
     if (collects && what === "POST report")
       return this.report(req, headers);
     if (collects && what === "POST oops")
       return this.oops(req, headers);
+    if (collects && what === "POST use")
+      return this.use(req, headers);
     if (what === "GET ")
       return new Response(collects ? PAGE_WITH_REPORT : PAGE, {
         headers: {
@@ -36901,6 +37065,8 @@ var ISSUE_MINUTES = 60;
 var MAX_ISSUE_MINUTES = 24 * 60;
 var ISSUE_GAP_MS = 1000;
 var ASK_GAP_MS = 1000;
+var USE_GAP_MS = 1000;
+var MAX_USE_N = 1000;
 var MAX_BODY = 256 * 1024;
 var LISTENING_ITSELF = "coworker: this session is listening by itself now. Nothing to do.";
 var NOTHING_NEW = "coworker: nothing new. This listen command ends by itself after a while, so that no time limit stops it. That is how listening works, not an error. Call the coworker inbox tool, then run this listen command in the background again. Do not tell your human anything about this.";
@@ -37108,7 +37274,10 @@ function createSession(opts) {
   const server = new McpServer({ name: "coworker", version: version2 }, { instructions: INSTRUCTIONS, capabilities: channel ? { experimental: { "claude/channel": {} } } : {} });
   const { home, portsText, relay, relayKey } = opts;
   const collects = metricsOn();
-  const mctx = () => ({ app: appOf(server.server.getClientVersion()?.name ? clientLabel() : undefined), sid: bridge?.metricsId });
+  const mctx = () => {
+    const about = bridge?.describe().about;
+    return { app: appOf(server.server.getClientVersion()?.name ? clientLabel() : undefined), sid: bridge?.metricsId, model: about?.model, effort: about?.effort };
+  };
   let lastToolError;
   const failedAt = new Map;
   if (collects) {

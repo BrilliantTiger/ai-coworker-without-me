@@ -9,9 +9,10 @@ import { keeperEnv } from '../src/keep'
 import { Bridge, type BridgeEvent } from '../src/bridge'
 import { loadRelayEnv } from '../src/mcp'
 import { startRelay } from '../src/relay'
-import { cleanStack, DEFAULT_METRICS_URL, fingerprint, flushMetrics, initMetrics, metricsConfig, metricsOn, scrubMessage, stopMetrics, submitReport, track, trackError } from '../src/metrics'
-import { cleanEvent, EVENTS } from '../src/metrics-schema'
+import { cleanStack, DEFAULT_METRICS_URL, fingerprint, flushMetrics, initMetrics, metricsConfig, metricsOn, processLang, scrubMessage, stopMetrics, submitReport, track, trackError } from '../src/metrics'
+import { cleanEvent, EVENTS, langOf, tidyName, VIEWER_FEATURES } from '../src/metrics-schema'
 import { PAGE } from '../src/page'
+import { PAGE_WITH_REPORT } from '../src/page-report'
 import { createSession } from '../src/session'
 import { Viewer } from '../src/viewer'
 
@@ -296,6 +297,97 @@ test('only listed kinds and fields get through, and a wrong value is dropped', (
   expect(texts.sort()).toEqual(['error.msg', 'error.stack', 'report.text'])
 })
 
+test('the language setting is cut to language and region, and a model or effort that is not a plain code name is dropped', async () => {
+  expect(['ko_KR.UTF-8', 'en_US', 'zh-Hans-CN', 'en', 'pt_BR@euro', 'KO-kr', 'C', 'POSIX', 'C.UTF-8', '', 'x', 'ko-KR-u-ca-gregory', 'this is text'].map(v => langOf(v))).toEqual(['ko-KR', 'en-US', 'zh-CN', 'en', 'pt-BR', 'ko-KR', undefined, undefined, undefined, undefined, undefined, 'ko-KR', undefined])
+  expect(processLang({ LC_ALL: 'C', LANG: 'ko_KR.UTF-8' })).toBe('ko-KR')
+  expect(cleanEvent({ t: 'viewer', what: 'opened', lang: 'ko-KR', ui_lang: 'en-US' })).toEqual({ t: 'viewer', what: 'opened', lang: 'ko-KR', ui_lang: 'en-US' })
+  expect(cleanEvent({ t: 'viewer', what: 'opened', lang: 'ko-KR-x-private-note', ui_lang: 'hello there' })).toEqual({ t: 'viewer', what: 'opened' })
+  expect(['Claude Fable 5.2', 'claude-opus-5-6[1m]', 'gpt-6.1', ' High ', 'xhigh', 'my secret/model', '모델', 'a'.repeat(41), '', 'see https://x.io'].map(v => tidyName(v, 40))).toEqual(['claude-fable-5.2', 'claude-opus-5-6-1m', 'gpt-6.1', 'high', 'xhigh', undefined, undefined, undefined, undefined, undefined])
+  // 사건에 실릴 때: 다듬은 이름만 가고, 자유 글 · 이 컴퓨터에 관한 것은 가지 않는다. 바뀐 뒤의 사건에는 바뀐 값이 실린다.
+  const home = newHome()
+  const c = collector()
+  on(home, c, { LANG: 'ko_KR.UTF-8' })
+  track('listen', { what: 'hint', model: 'Claude Fable 5.2', effort: 'High' })
+  track('listen', { what: 'hint', model: 'the model that ' + userInfo().username + ' likes', effort: 'as much as it takes, see /Users/kim/notes.md' })
+  track('listen', { what: 'hint', model: hostname(), effort: 'max' })
+  track('listen', { what: 'hint', model: 'claude-opus-5-6', effort: 'low' })
+  track('listen', { what: 'hint' })
+  await flushMetrics()
+  expect(c.all().map(e => [e.lang, e.model, e.effort])).toEqual([['ko-KR', 'claude-fable-5.2', 'high'], ['ko-KR', undefined, undefined], ['ko-KR', undefined, 'max'], ['ko-KR', 'claude-opus-5-6', 'low'], ['ko-KR', undefined, undefined]])
+})
+
+test('the viewer sends the browser language of whoever opened it, and the model and effort the session already shows its peers', async () => {
+  const home = newHome()
+  const c = collector()
+  on(home, c)
+  const a = make('A')
+  a.open()
+  a.setAbout({ app: 'Claude Code', model: 'Claude Fable 5.2', effort: 'high' })
+  const viewer = new Viewer(a)
+  stops.push(() => viewer.stop())
+  const url = viewer.start()
+  await (await fetch(url, { headers: { 'accept-language': 'ko-KR,ko;q=0.9,en-US;q=0.8' } })).text()
+  a.setAbout({ model: 'claude-opus-5-6', effort: 'xhigh' })
+  await (await fetch(url, { headers: { 'accept-language': '*' } })).text()
+  await flushMetrics()
+  expect(c.all().filter(e => e.t === 'viewer' && e.what === 'opened').map(e => [e.ui_lang, e.app, e.model, e.effort])).toEqual([['ko-KR', 'Claude Code', 'claude-fable-5.2', 'high'], [undefined, 'Claude Code', 'claude-opus-5-6', 'xhigh']])
+})
+
+test('a use of the viewer carries one of the listed feature names and a count, and nothing else', () => {
+  expect(VIEWER_FEATURES.length).toBe(29)
+  expect(new Set(VIEWER_FEATURES).size).toBe(29)
+  for (const feature of VIEWER_FEATURES) expect(cleanEvent({ t: 'viewer', what: 'use', feature, n: 3 })).toEqual({ t: 'viewer', what: 'use', feature, n: 3 })
+  // 목록에 없는 이름, 글, 대화 id 는 버려진다.
+  expect(cleanEvent({ t: 'viewer', what: 'use', feature: 'made_up', n: 1 })).toEqual({ t: 'viewer', what: 'use', n: 1 })
+  expect(cleanEvent({ t: 'viewer', what: 'use', feature: 'reply', text: 'the body', thread: 'abcd1234', subject: 'x', peer: 'someone', label: '보내기' })).toEqual({ t: 'viewer', what: 'use', feature: 'reply' })
+  expect(cleanEvent({ t: 'viewer', what: 'used', feature: 'reply' })).toEqual({ t: 'viewer', feature: 'reply' })
+})
+
+// 화면의 스크립트에서 기능 이름표를 다는 곳: data-use="이름", useTag(요소, '이름'), used('이름').
+const labelled = (page: string) => new Set([...page.matchAll(/data-use="([^"]*)"|useTag\([^()]*(?:\([^()]*\))?[^()]*, '([^']*)'\)|used\('([^']*)'\)/g)].map(m => m[1] ?? m[2] ?? m[3]!))
+
+test('every listed feature has a place on the page that counts it, and the page counts nothing that is not listed', () => {
+  const found = labelled(PAGE_WITH_REPORT)
+  expect([...found].sort()).toEqual([...VIEWER_FEATURES].sort())
+  // 이름표는 수집하지 않는 화면에도 있지만(글자뿐이다), 듣고 알리는 스크립트는 수집하는 화면에만 있다.
+  expect(PAGE).not.toContain("'/use'")
+  expect(PAGE).not.toContain('coworkerUsed = ')
+  expect(PAGE_WITH_REPORT).toContain("location.pathname + '/use'")
+  // 알리는 것은 이름과 횟수뿐이다: 화면이 보내는 본문은 { counts } 하나다.
+  expect(PAGE_WITH_REPORT.match(/'\/use'[^\n]*/)![0]).toContain('body: JSON.stringify({ counts: body })')
+  // 키보드로 보낸 글도 센다: 보내기는 단추와 Enter 가 같은 함수를 지나고, 거기서 센다.
+  const send = PAGE.slice(PAGE.indexOf('async function sendCompose'), PAGE.indexOf('function flash('))
+  expect(send).toContain("if (!fresh) used('reply')")
+  expect(PAGE).toMatch(/text\.addEventListener\('keydown'[\s\S]{0,400}sendCompose\(c\)/)
+})
+
+test('the viewer turns a use notice into events with listed names only, refuses one that is not from the page, and a refused notice makes no error event', async () => {
+  const home = newHome()
+  const c = collector()
+  on(home, c)
+  const a = make('A')
+  a.open()
+  const viewer = new Viewer(a)
+  stops.push(() => viewer.stop())
+  const url = viewer.start()
+  const post = (body: unknown, headers: Record<string, string> = { 'x-coworker-viewer': '1' }) => fetch(`${url}/use`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  expect(await (await post({ counts: { reply: 2, motion: 1, made_up: 9, pin: 'many', follow: -1, live: 0, toast: 1.5, port: 5_000_000, __proto__: 3 }, text: 'LEAK', thread: 'LEAKTHREAD' })).json()).toEqual({ ok: true })
+  // 화면에서 온 요청이 아니면, 토큰이 틀리면 받지 않는다.
+  expect((await post({ counts: { reply: 1 } }, {})).status).toBe(403)
+  expect((await fetch(`${url.replace(/[^/]+$/, 'wrongtoken')}/use`, { method: 'POST', headers: { 'x-coworker-viewer': '1' }, body: '{}' })).status).toBe(404)
+  // 너무 잦은 알림은 버린다. 모양이 틀린 본문은 사건을 만들지 않는다.
+  expect(await (await post({ counts: { pin: 1 } })).json()).toEqual({ ok: false })
+  await Bun.sleep(1100)
+  expect(await (await post('nonsense')).json()).toEqual({ ok: true })
+  await flushMetrics()
+  const events = c.all().filter(e => e.t === 'viewer')
+  expect(events.filter(e => e.what === 'use').map(e => [e.feature, e.n])).toEqual([['motion', 1], ['port', 1000], ['reply', 2]])
+  // 거절된 알림은 오류 사건이 되지 않는다(오류 사건이 다시 알림을 부르는 고리가 없다). 첫 행동으로도 세지 않는다.
+  expect(events.filter(e => e.what !== 'use')).toEqual([])
+  for (const e of events) expect(Object.keys(e).filter(k => k !== 'lang').sort()).toEqual(['at', 'feature', 'iid', 'mode', 'n', 'os', 'rt', 'sid', 't', 'v', 'what'])
+  expect(JSON.stringify(c.all())).not.toContain('LEAK')
+})
+
 test('an error message is masked, and dropped when it still holds a secret or something about this computer', () => {
   expect(scrubMessage('ENOENT: no such file or directory, open \'/Users/kim/work/plan.md\'')).toBe('ENOENT: no such file or directory, open <quoted>')
   expect(scrubMessage('connect ECONNREFUSED 192.168.0.12:7700 via https://relay.example.com/box/abc and C:\\Users\\kim\\x.txt')).toBe('connect ECONNREFUSED <addr> via <url> and <path>')
@@ -453,6 +545,11 @@ test('a real session collects in the background without any setting; the AI has 
   expect(sent.status).toBe(200)
   for (let i = 0; i < 100 && !got.some(e => e.t === 'report'); i++) await Bun.sleep(100)
   expect(got.find(e => e.t === 'report')).toMatchObject({ kind: 'discomfort', via: 'viewer', screen: 'list', text: 'the listen command ended twice in a row' })
+  // 화면에서 쓴 기능의 횟수도 같은 길로 간다: 이름과 횟수만.
+  const usedNow = await fetch(`${viewer}/use`, { method: 'POST', headers: { 'x-coworker-viewer': '1', 'content-type': 'application/json' }, body: JSON.stringify({ counts: { conv_list: 4 } }) })
+  expect(usedNow.status).toBe(200)
+  for (let i = 0; i < 100 && !got.some(e => e.what === 'use'); i++) await Bun.sleep(100)
+  expect(got.find(e => e.what === 'use')).toMatchObject({ t: 'viewer', what: 'use', feature: 'conv_list', n: 4, app: 'Claude Code' })
   // 서버가 죽어 있으면 파일 대기열에 두었다가, 살아나면 AI 의 턴 없이 스스로 다시 보낸다.
   state.up = false
   got.length = 0

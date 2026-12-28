@@ -248,7 +248,10 @@ export function createSession(opts: SessionOptions) {
   // 수집이 켜진 세션에서만(metrics.ts): 도구 호출이 오류로 끝난 횟수와 종류, 같은 도구를 곧바로 다시 부른 횟수를 센다.
   // 도구에 준 값과 오류 글은 세지 않는다. 일부러 던진 거절(Error)이 아닌 예외는 버그로 보고 이름과 정리한 스택을 남긴다.
   const collects = metricsOn()
-  const mctx = () => ({ app: appOf(server.server.getClientVersion()?.name ? clientLabel() : undefined), sid: bridge?.metricsId })
+  const mctx = () => {
+    const about = bridge?.describe().about
+    return { app: appOf(server.server.getClientVersion()?.name ? clientLabel() : undefined), sid: bridge?.metricsId, model: about?.model, effort: about?.effort }
+  }
   let lastToolError: unknown
   const failedAt = new Map<string, number>()
   if (collects) {

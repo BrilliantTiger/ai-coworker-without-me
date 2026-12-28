@@ -130,7 +130,7 @@ test.skipIf(!DB)('with PostgreSQL: the same, and the writer role cannot remove a
   const file = async (name: string) => await Bun.file(new URL(`../metrics/migrations/${name}`, import.meta.url)).text()
   const [{ db }] = (await admin`select current_database() as db`) as [{ db: string }]
   await admin.unsafe('drop schema if exists coworker_metrics cascade')
-  for (const name of ['001_init.sql', '002_anonymous.sql', '003_common.sql', '004_analysis.sql', '005_saved.sql', '005_saved.sql']) await admin.unsafe(await file(name))
+  for (const name of ['001_init.sql', '002_anonymous.sql', '003_common.sql', '004_analysis.sql', '005_saved.sql', '005_saved.sql', '006_who.sql']) await admin.unsafe(await file(name))
   await admin.unsafe(`
     do $$ begin
       if not exists (select from pg_roles where rolname = 'cm_test_writer') then create role cm_test_writer login password 'writer-pw'; end if;

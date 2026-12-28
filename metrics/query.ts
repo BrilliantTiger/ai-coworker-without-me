@@ -250,6 +250,11 @@ export const TABLES: Record<string, { about: string; columns: Record<string, str
       test: '시험으로 넣은 행인가. 보통 조회에서는 뺀다',
       fields: '사건의 모든 칸(JSON). fields->>\'what\' 처럼 꺼낸다',
       iid: '설치 id(컴퓨터 계정마다의 무작위 값. 사람 이름과 이어지지 않는다)',
+      country: '국가(ISO 두 글자). 서버가 보낸 쪽 주소로 찾아 붙였다. 주소는 저장하지 않는다. VPN 이면 다르게 나올 수 있다',
+      region: '지역(시 · 도 수준의 이름). country 와 같이 붙였다',
+      lang: '보낸 PC 의 언어 설정(언어-지역까지. 예: ko-KR)',
+      model: '그 세션의 AI 모델(코드 이름 꼴. 모르면 비어 있다)',
+      effort: '그 세션의 effort(모르면 비어 있다)',
     },
   },
   errors: {
@@ -269,7 +274,7 @@ export const EVENT_ABOUT: Record<string, string> = {
   msg: '글(질문 · 답 · 알림 · 합의문 · 인계)이 오갔다. 글 내용은 없다',
   delay: '받은 글이 AI 에게 읽히고 사람 화면에 보이기까지 걸린 시간',
   task: '사람에게 온 할 일(결정 요청 등)이 생기고, 보이고, 답해졌다',
-  viewer: '대화 보기 화면을 열고, 첫 행동을 하고, 오류를 받았다',
+  viewer: '대화 보기 화면을 열고, 첫 행동을 하고, 기능을 쓰고(use: feature 가 기능 이름, n 이 횟수), 오류를 받았다',
   link: '연결이 끊기고, 돌아오고, 실패하고, 거절됐다',
   blocked: '보내기가 막혔다(비밀값, 게스트에게 가는 컴퓨터 정보, 대화 보기 링크)',
   tool: 'AI 의 도구 호출이 오류로 끝났거나 곧바로 다시 불렸다',
@@ -283,7 +288,7 @@ export const EVENT_ABOUT: Record<string, string> = {
   report: '사람이 보낸 신고',
 }
 
-const KIND: Record<Spec['k'], string> = { enum: '정해진 값', int: '수', bool: '참 · 거짓', id: '해시한 id', name: '코드에 적힌 이름', text: '글' }
+const KIND: Record<Spec['k'], string> = { enum: '정해진 값', int: '수', bool: '참 · 거짓', id: '해시한 id', name: '코드에 적힌 이름', text: '글', lang: '언어 설정' }
 const specOf = (name: string, spec: Spec) => ({ name, kind: KIND[spec.k], ...(spec.k === 'enum' ? { values: [...spec.of] } : {}) })
 
 export async function describe(analyst: Analyst) {

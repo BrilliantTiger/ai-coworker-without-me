@@ -124,7 +124,7 @@ test('every "open in analysis" link on the overview names an example the analysi
   const app = read('app.js')
   const analysis = read('analysis.js')
   const names = [...app.matchAll(/section\('[^\n]*, '([^']+)'\)$/gm)].map(m => m[1]!)
-  expect(names.length).toBe(12)
+  expect(names.length).toBe(14)
   for (const name of names) expect(analysis).toContain(`[${JSON.stringify(name)},`)
   // 주소의 # 뒤만 쓴다: 서버로 가지 않는다.
   expect(app).toContain("a.href = 'analysis.html#ex=' + encodeURIComponent(ex)")

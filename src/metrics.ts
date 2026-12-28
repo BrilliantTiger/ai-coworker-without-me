@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, statS
 import { join } from 'node:path'
 import { version } from '../package.json'
 import { findComputerInfo } from './guest'
-import { APPS, cleanEvent, MAX_ERROR_MSG, MAX_REPORT, MAX_STACK, REPORT_KINDS, type MetricFields } from './metrics-schema'
+import { APPS, cleanEvent, langOf, tidyName, MAX_ERROR_MSG, MAX_REPORT, MAX_STACK, REPORT_KINDS, type MetricFields } from './metrics-schema'
 import { findSecrets } from './secrets'
 
 // 사용 · 불편 · 오류 수집(2026-12-23, 사람이 정함). 늘 켜져 있고, 오픈소스 판에는 끄는 설정이 없다.
@@ -52,6 +52,7 @@ type State = {
   fetch: typeof fetch
   flushMs: number
   test: boolean
+  lang?: string
 }
 
 let state: State | undefined
@@ -80,6 +81,7 @@ export function initMetrics(opts: { home: string; mode: MetricsMode; env?: Recor
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     const file = join(dir, `queue-${process.pid}-${randomBytes(4).toString('hex')}.jsonl`)
     state = { config, dir, file, mode: opts.mode, iid: installId(dir), bytes: 0, dropped: 0, sending: false, retryMs: RETRY_MS, minute: 0, inMinute: 0, bursts: new Map(), fetch: opts.fetch ?? fetch, flushMs: opts.flushMs ?? FLUSH_MS, test: /^(on|true|1)$/i.test(env.COWORKER_METRICS_TEST ?? '') }
+    state.lang = processLang(env)
     adopt()
     state.adopter = setInterval(adopt, ADOPT_MS)
     state.adopter.unref?.()
@@ -127,6 +129,28 @@ export const appOf = (label: string | undefined): string | undefined => (!label 
 
 const os = () => (['darwin', 'win32', 'linux'].includes(process.platform) ? process.platform : 'other')
 
+// 이 PC 의 언어 설정. 환경(LC_ALL, LC_MESSAGES, LANG)에 없으면 런타임이 아는 OS 의 것. 언어-지역까지만.
+export function processLang(env: Record<string, string | undefined> = process.env): string | undefined {
+  for (const key of ['LC_ALL', 'LC_MESSAGES', 'LANG']) {
+    const lang = langOf(env[key])
+    if (lang) return lang
+  }
+  try {
+    return langOf(Intl.DateTimeFormat().resolvedOptions().locale)
+  } catch {
+    return undefined
+  }
+}
+// 모델과 effort 는 AI 나 AI 도구가 적은 글이다. 코드 이름 꼴로 다듬고, 그 꼴이 아니거나 이 컴퓨터에 관한 것이 보이면 버린다.
+function aboutName(raw: unknown, max: number): string | undefined {
+  const s = tidyName(raw, max)
+  try {
+    return s && !findComputerInfo({ about: String(raw) }).length ? s : undefined
+  } catch {
+    return undefined
+  }
+}
+
 // 사건 하나를 쌓는다. 목록에 없는 종류와 칸은 여기서 버린다.
 export function track(t: string, fields: MetricFields = {}): void {
   const s = state
@@ -135,7 +159,7 @@ export function track(t: string, fields: MetricFields = {}): void {
     const minute = Math.floor(Date.now() / 60_000)
     if (minute !== s.minute) (s.minute = minute), (s.inMinute = 0)
     if (++s.inMinute > MAX_PER_MINUTE) return void s.dropped++
-    const event = cleanEvent({ ...fields, t, at: new Date().toISOString(), v: version, os: os(), rt: process.versions.bun ?? 'node', mode: s.mode, iid: s.iid, ...(s.test ? { test: true } : {}) })
+    const event = cleanEvent({ ...fields, model: aboutName(fields.model, 40), effort: aboutName(fields.effort, 20), lang: s.lang, t, at: new Date().toISOString(), v: version, os: os(), rt: process.versions.bun ?? 'node', mode: s.mode, iid: s.iid, ...(s.test ? { test: true } : {}) })
     if (!event) return
     const line = `${JSON.stringify(event)}\n`
     // 한도는 글자 수가 아니라 바이트로 잰다.

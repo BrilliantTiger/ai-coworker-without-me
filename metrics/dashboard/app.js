@@ -9,6 +9,16 @@
   var live = document.getElementById('live')
   var tip = document.getElementById('tip')
   var daysSel = document.getElementById('days')
+  var rangeBox = document.getElementById('range'), dfrom = document.getElementById('dfrom'), dto = document.getElementById('dto')
+  // 기간: 최근 며칠, 전체 기간, 직접 고른 날(끝일은 그날을 포함한다). 날은 한국 시간이다.
+  function periodOk() { return daysSel.value !== 'custom' || (!!dfrom.value && !!dto.value && dfrom.value <= dto.value) }
+  function periodQ() {
+    if (daysSel.value === 'all') return 'all=1'
+    if (daysSel.value === 'custom') return 'from=' + dfrom.value + '&to=' + dto.value
+    return 'days=' + daysSel.value
+  }
+  // 그래프의 한 칸이 한 주일 때, 그 칸의 첫날 → 끝날.
+  var binEnd = null
   var testBox = document.getElementById('test')
   var SVG = 'http://www.w3.org/2000/svg'
   var last = -1
@@ -22,6 +32,8 @@
     edited: '종류나 차례를 사람이 고치는 기능이 아직 없다. 기능이 생기면 이 자리에 센다.',
     perDay: '설치마다 (기간 안에 생긴 결정 요청 수 ÷ 그 설치의 사건이 하나라도 있던 날 수)를 구해 평균한 것. 「확인만」(봤음 표시)과 「직접 할 일」은 넣지 않았다.',
     decided: '보낸 답 가운데 사람이 정한 답과 AI가 스스로 답한 것의 수. 「답 안 함」은 뺀다. (PRD 01절 문제 5)',
+    who: '설치(무작위 설치 id)와 사건을 국가 · 지역 · 언어 · AI 도구 · 모델 · effort 로 나눈 것. 사람 이름과 세션 이름은 없다. 국가 · 지역은 수집 서버가 사건을 받을 때 보낸 쪽 주소로 찾아 그 둘만 남긴 것이다(주소는 저장하지 않는다. VPN 이면 다르게 나올 수 있다. IP Geolocation by DB-IP). 언어는 그 PC 의 언어 설정, 모델과 effort 는 그 세션이 연결한 상대에게 보이는 값이다. 한 설치가 여러 값으로 보냈으면 값마다 한 번씩 센다. 0.29.0 보다 옛 판의 사건에는 언어 · 모델 · effort 가 없어 「모름」이다.',
+    features: '대화 보기 화면의 기능마다 사람이 쓴 횟수(마우스 · 터치 · 키보드 모두)와 한 번이라도 쓴 설치 수. 보여 주기만 하는 자리는 그 자리를 누른 횟수다. 한 번도 쓰이지 않은 기능은 0 으로 보인다. 화면 코드가 스스로 한 것은 세지 않는다. 0.29.0 부터 모은다.',
   }
   var PAIN = {
     'task.dismissed': '질문 창을 답 없이 닫음', 'task.reminded': '답이 없어 다시 알림', 'task.declined': '「답 안 함」으로 넘김',
@@ -107,7 +119,7 @@
         }
       }
       var hit = s('rect', { x: x, y: T, width: step, height: H - T - B, class: 'hit', tabindex: 0 })
-      var say = function (ev) { showTip(ev.clientX !== undefined ? ev : { clientX: hit.getBoundingClientRect().left, clientY: hit.getBoundingClientRect().top }, [p.day].concat(p.label).concat(opts.pick ? ['누르면 이 날의 원본 행'] : [])) }
+      var say = function (ev) { showTip(ev.clientX !== undefined ? ev : { clientX: hit.getBoundingClientRect().left, clientY: hit.getBoundingClientRect().top }, [binEnd ? p.day + ' ~ ' + binEnd[p.day] + ' (한 주)' : p.day].concat(p.label).concat(opts.pick ? [binEnd ? '누르면 이 주의 원본 행' : '누르면 이 날의 원본 행'] : [])) }
       hit.addEventListener('mousemove', say)
       hit.addEventListener('focus', say)
       hit.addEventListener('mouseleave', hideTip)
@@ -116,7 +128,7 @@
         hit.setAttribute('class', 'hit pick')
         hit.setAttribute('role', 'button')
         hit.setAttribute('aria-label', p.day + ' 의 원본 행 보기')
-        var go = function () { hideTip(); showRaw(Object.assign({ day: p.day }, opts.pick)) }
+        var go = function () { hideTip(); showRaw(Object.assign(binEnd ? { from: p.day, to: binEnd[p.day] } : { day: p.day }, opts.pick)) }
         hit.addEventListener('click', go)
         hit.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); go() } })
       }
@@ -177,6 +189,20 @@
   function draw(d) {
     app.textContent = ''
     var p = d.prd
+    // 기간이 길면 서버가 날마다 그래프를 주 단위로 묶어 준다. 그때 한 칸은 그 날부터 다음 칸 전날까지다.
+    binEnd = null
+    if (d.period && d.period.unit === 'week') {
+      binEnd = {}
+      d.days.forEach(function (day, i) {
+        var next = d.days[i + 1]
+        binEnd[day] = next ? new Date(Date.parse(next + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10) : d.period.to
+      })
+    }
+    if (d.period) {
+      var span = Math.round((Date.parse(d.period.to + 'T00:00:00Z') - Date.parse(d.period.from + 'T00:00:00Z')) / 86400000) + 1
+      app.appendChild(h('p', 'note period', '기간 ' + d.period.from + ' ~ ' + d.period.to + ' (' + span + '일, 끝일 포함, 한국 시간)' + (binEnd ? ' · 날이 많아 그래프는 주 단위(월요일부터)로 묶었습니다.' : '')))
+      if (d.period.truncated) app.appendChild(h('p', 'note warn', '▲ 이 기간의 사건이 너무 많아 가장 오래된 쪽이 숫자에서 빠졌습니다(새것부터 20만 행까지만 셉니다). 기간을 좁혀 보세요.'))
+    }
     if (!d.events) {
       app.appendChild(h('div', 'blank', null,
         h('h2', '', testBox.checked ? '시험으로 넣은 사건이 없습니다' : '아직 받은 사건이 없습니다'),
@@ -186,7 +212,7 @@
     // ── PRD 성공 기준 다섯 ──
     var hero = h('section', 'hero')
     hero.appendChild(h('h2', '', 'PRD 성공 기준'))
-    hero.appendChild(h('p', 'heronote', '채연님 PRD 07절의 다섯 가지. 목표는 초안이고, 숫자 아래에 어떻게 셌는지 적었습니다. 기간 ' + d.days.length + '일, 설치 ' + d.installs.n + '개. 모든 설치에서 똑같이 모은 것이고, 사람을 가리는 이름은 없습니다.'))
+    hero.appendChild(h('p', 'heronote', '채연님 PRD 07절의 다섯 가지. 목표는 초안이고, 숫자 아래에 어떻게 셌는지 적었습니다. 설치 ' + d.installs.n + '개. 모든 설치에서 똑같이 모은 것이고, 사람을 가리는 이름은 없습니다.'))
     var figs = h('div', 'figs')
     ;[
       ['① 놓친 할 일', pct(p.stale.value), '목표 10% 이하', state(p.stale.value, 0.1, true), p.stale.den ? p.stale.den + '개 가운데 ' + p.stale.num + '개' : ''],
@@ -230,6 +256,35 @@
     }), 'wide'))
     u.appendChild(h('p', 'note', '세션의 합은 날마다의 세션 수를 더한 것입니다(이틀 켜 둔 세션은 2).'))
     app.appendChild(u)
+
+    // ── 누가 쓰나(익명) ──
+    var wh = section('누가 쓰나 (익명)', DEFS.who, '누가 쓰나: 국가 · 언어 · 모델마다 설치와 사건')
+    var WHO = [['country', '국가'], ['region', '지역'], ['lang', '언어'], ['app', 'AI 도구'], ['model', '모델'], ['effort', 'effort']]
+    var wgrid = h('div', 'two')
+    WHO.forEach(function (w) {
+      var list = (d.segments && d.segments[w[0]]) || []
+      var most = list.reduce(function (m, x) { return Math.max(m, x.installs) }, 1)
+      var box = h('div', 'whobox', null, h('h3', '', w[1]))
+      if (!list.length) box.appendChild(h('p', 'none', '○ 기간 안에 없음'))
+      else box.appendChild(table([w[1], '설치', '사건', '', ''], list.slice(0, 30).map(function (x) {
+        var name = x.value || '모름'
+        var pick = {}
+        // 지역은 「국가 · 지역」으로 적혀 있다. 원본 행은 지역 이름으로 거른다.
+        pick[w[0]] = w[0] === 'region' ? x.value.replace(/^[^·]*· /, '') : x.value
+        return [name, num(x.installs), num(x.events), bar(x.installs / most, name + ' 설치 ' + x.installs + '개'), x.value ? rawLink(w[1] + ' ' + name, pick) : '']
+      })))
+      if (list.length > 30) box.appendChild(h('p', 'note', '많은 것부터 30개를 보였습니다. 나머지는 분석 화면에서 봅니다.'))
+      wgrid.appendChild(box)
+    })
+    wh.appendChild(wgrid)
+    app.appendChild(wh)
+
+    // ── 기능별 사용 ──
+    var fu = section('기능별 사용', DEFS.features, '기능별 사용')
+    fu.appendChild(table(['자리', '지금 화면의 이름', '기획 분류', '누른 횟수', '쓴 설치', '날마다', ''], (d.features || []).map(function (x) {
+      return [x.place, x.label, x.tier, num(x.n), x.installs + '개', spark(d.days.map(function (day) { return x.daily[day] }), x.label + '의 날마다 흐름'), rawLink(x.label, { type: 'viewer', what: 'use', feature: x.id })]
+    }), 'wide'))
+    app.appendChild(fu)
 
     // ── 불편 신호 ──
     var pn = section('불편 신호', '사람이 쓰다가 막히거나 다시 해야 했던 일을 coworker 가 스스로 센 것. 많은 것부터.', '불편 신호: 무엇이 몇 번, 몇 설치에서')
@@ -304,7 +359,11 @@
   var raw = document.getElementById('raw')
   var rtype = document.getElementById('rtype'), rwhat = document.getElementById('rwhat'), rv = document.getElementById('rv'), riid = document.getElementById('riid'), rday = document.getElementById('rday')
   var rinfo = document.getElementById('rinfo'), rbody = document.getElementById('rbody'), rmore = document.getElementById('rmore')
-  var rf = { type: '', what: '', v: '', iid: '', day: '', fp: '' }
+  // 원본 행을 거르는 조건. from · to 는 그래프의 한 주를 눌렀을 때의 날 범위다.
+  var EQ = ['feature', 'country', 'region', 'lang', 'app', 'model', 'effort']
+  var EQ_NAME = { feature: '기능', country: '국가', region: '지역', lang: '언어', app: 'AI 도구', model: '모델', effort: 'effort' }
+  function blankFilter() { var f = { type: '', what: '', v: '', iid: '', day: '', fp: '', from: '', to: '' }; EQ.forEach(function (k) { f[k] = '' }); return f }
+  var rf = blankFilter()
   var rrows = [], rnext = null, rround = 0
   var PAGE = 100
   rtype.appendChild(new Option('전체', ''))
@@ -318,8 +377,8 @@
     rv.value = keep
   }
   function rawPath(before, limit) {
-    var q = '/v1/rows?days=' + daysSel.value + '&limit=' + limit + (testBox.checked ? '&test=1' : '')
-    ;['type', 'what', 'v', 'iid', 'day', 'fp'].forEach(function (k) { if (rf[k]) q += '&' + k + '=' + encodeURIComponent(rf[k]) })
+    var q = '/v1/rows?' + (rf.from && rf.to && !rf.day ? 'from=' + rf.from + '&to=' + rf.to : periodQ()) + '&limit=' + limit + (testBox.checked ? '&test=1' : '')
+    ;['type', 'what', 'v', 'iid', 'day', 'fp'].concat(EQ).forEach(function (k) { if (rf[k]) q += '&' + k + '=' + encodeURIComponent(rf[k]) })
     return q + (before ? '&before=' + before : '')
   }
   function full(iso) {
@@ -356,6 +415,8 @@
     if (rf.iid) on.push('설치 ' + short(rf.iid))
     if (rf.day) on.push('날 ' + rf.day)
     if (rf.fp) on.push('오류 지문 ' + rf.fp)
+    if (rf.from && rf.to && !rf.day) on.push('날 ' + rf.from + ' ~ ' + rf.to)
+    EQ.forEach(function (k) { if (rf[k]) on.push(EQ_NAME[k] + ' ' + rf[k]) })
     rinfo.textContent = (on.length ? on.join(' · ') + ' — ' : '') + (rrows.length ? rrows.length + '행을 보이는 중' + (rnext ? ' (더 있음)' : ' (끝)') : '이 조건에 맞는 행이 없습니다')
     rmore.hidden = !rnext
   }
@@ -395,7 +456,7 @@
   }
   // 조건을 바꿔 원본 표로 간다. keep: 다른 조건은 그대로 두고 이것만 더한다.
   function showRaw(filter, keep) {
-    if (!keep) rf = { type: '', what: '', v: '', iid: '', day: '', fp: '' }
+    if (!keep) rf = blankFilter()
     Object.keys(filter).forEach(function (k) { rf[k] = filter[k] })
     syncInputs()
     loadRaw(true)
@@ -413,7 +474,7 @@
   }
   ;[rtype, rv, rday].forEach(function (e) { e.addEventListener('change', fromInputs) })
   ;[rwhat, riid].forEach(function (e) { e.addEventListener('change', fromInputs); e.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') fromInputs() }) })
-  document.getElementById('rclear').addEventListener('click', function () { rf = { type: '', what: '', v: '', iid: '', day: '', fp: '' }; syncInputs(); loadRaw(true) })
+  document.getElementById('rclear').addEventListener('click', function () { rf = blankFilter(); syncInputs(); loadRaw(true) })
   rmore.addEventListener('click', function () { loadRaw(false) })
   // 지금 거른 결과를 모두 받아 파일로 낸다. 한 번에 500행씩, 많아도 MAX_SAVE 행까지.
   var MAX_SAVE = 50000
@@ -471,7 +532,7 @@
     })
   }
   function load() {
-    return get('/v1/summary?days=' + daysSel.value + (testBox.checked ? '&test=1' : '')).then(function (d) {
+    return get('/v1/summary?' + periodQ() + (testBox.checked ? '&test=1' : '')).then(function (d) {
       var first = last < 0
       last = d.last
       draw(d)
@@ -495,6 +556,7 @@
   function start() {
     var mine = ++round
     if (!cfg.url) return fail('config.js 에 수집 서버를 부를 주소가 없습니다.')
+    if (!periodOk()) { app.textContent = ''; app.appendChild(h('div', 'blank', null, h('h2', '', '기간을 고르세요'), h('p', '', '시작일과 끝일을 고르면 그 기간으로 보입니다. 끝일은 그날을 포함합니다. 시작일은 끝일보다 늦을 수 없습니다.'))); return }
     load().then(function () { watch(mine) }, function (e) {
       live.textContent = '○ 끊김'
       fail(e.message === '401' ? '읽기 토큰이 맞지 않습니다(401).' : '수집 서버에 닿지 않습니다. 잠시 뒤 다시 겁니다.')
@@ -502,7 +564,11 @@
     })
   }
   var restart = function () { raw.dataset.on = ''; start() }
-  daysSel.addEventListener('change', restart)
+  daysSel.addEventListener('change', function () {
+    rangeBox.hidden = daysSel.value !== 'custom'
+    restart()
+  })
+  ;[dfrom, dto].forEach(function (e) { e.addEventListener('change', restart) })
   testBox.addEventListener('change', restart)
   window.addEventListener('scroll', hideTip, { passive: true })
   start()
