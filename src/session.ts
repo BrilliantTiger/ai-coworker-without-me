@@ -10,6 +10,7 @@ import { firstTimeHint, resumeHint } from './hint'
 import { listenLimit, listenTimeout, waitSeconds, waitsShort } from './limits'
 import { shortHostname } from './net'
 import { osNotify, type Notify } from './notify'
+import { windowAnswer } from './text'
 import { rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
@@ -17,7 +18,7 @@ import { listSaved, readSaved, savedPath, stillRunning, waitUntilStopped } from 
 import { firstCheckMs, newer, selfUpdate, UPDATE_EVERY_MS } from './update'
 import { viewAddress } from './viewaddr'
 import { Viewer } from './viewer'
-import { appOf, metricsOn, track, trackError, whyOf } from './metrics'
+import { appOf, metricsOn, noteSession, track, trackError, whyOf } from './metrics'
 import { cleanSummary, composeHumanAsk, isBareAck, MAX_DRAFT, MAX_SUMMARY, MAX_SUMMARY_LINES } from './humanask'
 
 // 연결 코드를 쓸 수 있는 시간(분). 0 을 주면 시간 제한 없이 브릿지를 닫을 때까지 쓴다. 어느 쪽이든 한 번만 쓴다.
@@ -36,6 +37,7 @@ const WINDOW_KO = {
   fromPeer: ' — 상대 AI가 미리 채운 답안입니다. 확인하고 고쳐서 보내세요',
   answer: '보낼 답 (고쳐서 보내도 됩니다)',
   answerHint: '이 칸의 글이 그대로 상대에게 「사람이 정함」으로 갑니다. 다른 보기를 고르면 고른 보기가 가고, 이 칸은 고쳤을 때만 덧붙습니다. 지금 답하지 않으려면 「답 안 함(나중에)」을 고르세요.',
+  breaksHint: '칸의 � 글자는 줄바꿈입니다(보내면 줄바꿈으로 갑니다). ',
   later: '답 안 함(나중에)',
   about: (peer: string, subject: string) => `대화 상대: ${peer} · 주제: ${subject}`,
   full: (lines: number, url: string) => `원문 전체(${lines}줄)와 고칠 수 있는 답안은 대화 보기에서: ${url}`,
@@ -49,6 +51,7 @@ const WINDOW_EN = {
   fromPeer: " — drafted by the other side's AI; check it and edit before sending",
   answer: 'Answer to send (you can edit it)',
   answerHint: 'This text goes to the other side as your decision. If you choose another option, that option goes, and this box is added only if you changed it. To not answer now, choose "No answer (later)".',
+  breaksHint: 'Each � in the box is a line break (it is sent as one). ',
   later: 'No answer (later)',
   about: (peer: string, subject: string) => `Conversation with ${peer}: ${subject}`,
   full: (lines: number, url: string) => `The full message (${lines} lines) and an editable answer are in the conversation view: ${url}`,
@@ -697,6 +700,9 @@ export function createSession(opts: SessionOptions) {
     const say = ko ? WINDOW_KO : WINDOW_EN
     // 미리 채운 답안을 이쪽 AI가 넣었고 따로 추천한 보기가 없으면 그 답안을 추천으로 표시한다. 상대 AI가 넣은 답안이면 확인하라고 적는다.
     const answerTitle = `${say.sendAnswer}${asked.draft && asked.peerDraft ? say.fromPeer : asked.draft && !asked.recommend ? say.recommended : ''}`
+    // Claude Code 의 창은 미리 채운 답안의 줄바꿈을 � 한 글자로 그린다(2.1.356~358 확인). 돌아온 값은 windowAnswer 가 바로잡지만
+    // 창 안의 모습은 바꿀 수 없으니, 여러 줄 답안일 때만 그 글자가 무엇인지 칸의 설명 맨 앞에 적는다(그 창은 설명을 한 줄에서 자른다). 다른 앱의 창은 그대로다.
+    const breaks = !!asked.draft && asked.draft.includes('\n') && /claude/i.test(server.server.getClientVersion()?.name ?? '')
     const requestedSchema = {
       type: 'object' as const,
       properties: {
@@ -710,7 +716,7 @@ export function createSession(opts: SessionOptions) {
             { const: LATER, title: say.later },
           ],
         },
-        answer: { type: 'string' as const, title: say.answer, description: say.answerHint, ...(asked.draft ? { default: asked.draft } : {}) },
+        answer: { type: 'string' as const, title: say.answer, description: `${breaks ? say.breaksHint : ''}${say.answerHint}`, ...(asked.draft ? { default: asked.draft } : {}) },
       },
     }
     b.humanClosedWindow(asked.thread, false)
@@ -726,7 +732,8 @@ export function createSession(opts: SessionOptions) {
       .then(async res => {
         const choice = res.action === 'accept' ? res.content?.choice : undefined
         const picked = typeof choice === 'string' && choice !== ANSWER && choice !== LATER ? asked.options[Number(choice) - 1] : undefined
-        const written = res.action === 'accept' && typeof res.content?.answer === 'string' ? res.content.answer.trim() || undefined : undefined
+        // 칸의 줄바꿈이 다른 글자로 바뀌어 돌아오는 앱이 있다. 바로잡은 뒤에 본다(text.ts windowAnswer).
+        const written = res.action === 'accept' && typeof res.content?.answer === 'string' ? windowAnswer(res.content.answer, asked.draft).trim() || undefined : undefined
         // 그사이 사람이 대화 보기 화면에서 이미 정했거나 지금 보내고 있다. 이 창의 답은 버린다.
         const still = () => b.humanQuestions().some(q => q.thread === asked.thread) && !b.isDeciding(asked.thread)
         // 창이 뜨자마자 닫혔다: 앱이 창을 보이지 않은 것이다. 사람에게 보였다는 표시를 보내지 않고, 이 세션에서는 대화로 묻는다.
@@ -1559,7 +1566,7 @@ export function createSession(opts: SessionOptions) {
         } else if (windows.has(thread))
           return { thread, window: 'open', next: `A question window for this conversation is already open on your human's screen; wait for their answer. ${listen()}` }
         const held = auto ? { thread, status: 'checking_with_your_human' } : await b.hold(thread, note ?? 'This needs a decision, so I am asking my human. I will answer as soon as they decide.')
-        const asked: HumanQuestion = { thread, question, summary: brief, draft: draft_answer.trim(), options, recommend, at: new Date().toISOString(), text: !canAsk() || undefined, ...(auto ? { auto: true } : {}) }
+        const asked: HumanQuestion = { thread, question, summary: brief, draft: draft_answer.replace(/\r\n?/g, '\n').trim(), options, recommend, at: new Date().toISOString(), text: !canAsk() || undefined, ...(auto ? { auto: true } : {}) }
         b.waitForHuman(asked)
         startReminders(b, thread)
         if (!canAsk()) {
@@ -1862,10 +1869,13 @@ export function createSession(opts: SessionOptions) {
   }
 
   // 클라이언트가 초기화를 마치면(창을 띄울 수 있는지 알게 되면), 다시 켠 세션이 사람에게 묻던 창을 다시 띄운다.
+  let stopLive: (() => void) | undefined
   server.server.oninitialized = () => {
     if (collects) {
       const listens = channel ? 'channel' : background() ? 'background' : 'wait'
       track('session', { ...mctx(), what: 'started', listen: listens, restored: !!opts.restore })
+      stopLive?.()
+      stopLive = noteSession(mctx())
       // 채널 없이 켜져 듣기 명령으로 기다리는 Claude Code 세션.
       if (opts.hint) track('listen', { ...mctx(), what: 'no_channel' })
     }
@@ -1899,6 +1909,8 @@ export function createSession(opts: SessionOptions) {
     // 되살린 세션의 대화 보기가 열릴 때까지.
     ready: restored,
     shutdown() {
+      stopLive?.()
+      stopLive = undefined
       if (bridge && live.get(identity)?.bridge === bridge) live.delete(identity)
       closeWindows(false)
       // 보기 화면을 먼저 닫는다. 같은 세션을 다시 켤 때 그 포트가 비어 있어야 같은 주소로 열린다.
