@@ -148,6 +148,8 @@ describe('the question window and the conversation view', () => {
       await claude('wait_for_message', { timeout_sec: 5 })
       await claude('check_with_human', { thread: asked.thread, question: `배포 일정 ${n}번을 정해 주세요.`, summary: '배포 일정', draft_answer: lines, ...(options ? { options } : {}) })
       await until(() => shown.length >= n, `window ${n}`)
+      // 창 안에서는 줄바꿈이 � 로 보이니, 여러 줄 답안일 때 그 글자가 무엇인지 칸의 설명에 적혀 있다.
+      if (n === 1) expect(propsOf(shown[0]!).answer!.description).toStartWith('칸의 � 글자는 줄바꿈입니다')
       expect(propsOf(shown[n - 1]!).answer!.default).toBe(lines)
       const got = await gather<{ kind?: string; text?: string; thread?: string }>(codex, g => g.some(e => e.kind === 'answer' && e.thread === asked.thread), `decision ${n}`)
       return got.find(e => e.kind === 'answer' && e.thread === asked.thread)!.text!
@@ -243,6 +245,7 @@ describe('apps that do not show the window, other apps, handoffs and requests wr
     await until(() => shown.length > 0, 'the window in the other app')
     expect(shown[0]!.message).toContain(`미리 채운 답안(「보낼 답」 칸이 비어 있으면 이것을 옮겨 쓰거나 대화 보기에서 고쳐 보내세요):\n${DRAFT}`)
     expect(propsOf(shown[0]!).answer!.default).toBe(DRAFT)
+    expect(propsOf(shown[0]!).answer!.description).not.toContain('줄바꿈입니다')
   })
 
   test('a handoff that needs the human carries a summary and a drafted answer, or it is not sent', async () => {
