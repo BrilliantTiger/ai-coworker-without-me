@@ -126,6 +126,38 @@ describe('the question window and the conversation view', () => {
     expect(got.find(e => e.kind === 'answer')).toMatchObject({ human: true, text: `사람이 정했습니다: ${DRAFT}` })
   })
 
+  // Claude Code 는 여러 줄 답안을 칸에 미리 채우면 줄바꿈마다 U+FFFD 로 바꿔 돌려준다(2.1.356~2.1.358 에서 확인, 2026-12-29).
+  test('a several-line draft that comes back with its line breaks turned into U+FFFD is sent with the line breaks', async () => {
+    const lines = '첫째: 22일 오전에 넘겨받습니다.\n둘째: 비밀값은 23일 18시까지 바꿉니다.\n\n- 빈 줄 뒤의 항목'
+    const broken = (s: string) => s.replace(/\n/g, '\uFFFD')
+    let turn = 0
+    const { client, shown } = windowClient((p): ElicitResult => {
+      const draft = propsOf(p).answer!.default!
+      // 첫 창: 고치지 않고 보낸다. 둘째 창: 다른 보기를 고르고 칸은 그대로 둔다. 셋째 창: 줄바꿈을 CRLF 와 U+2028 로 적는 앱.
+      turn++
+      if (turn === 1) return { action: 'accept', content: { answer: broken(draft) } }
+      if (turn === 2) return { action: 'accept', content: { choice: '1', answer: broken(draft) } }
+      return { action: 'accept', content: { choice: 'answer', answer: '가\r\n나\u2028다\r라' } }
+    })
+    const claude = await session('claude-code', client)
+    const codex = await session('codex-mcp-client')
+    await codex('connect', { code: (await claude('open_bridge', {})).code })
+    await claude('wait_for_message', { timeout_sec: 5 })
+    const answerTo = async (n: number, options?: string[]) => {
+      const asked = await codex('send_question', { question: `배포 일정 ${n}번을 정해 주세요.` })
+      await claude('wait_for_message', { timeout_sec: 5 })
+      await claude('check_with_human', { thread: asked.thread, question: `배포 일정 ${n}번을 정해 주세요.`, summary: '배포 일정', draft_answer: lines, ...(options ? { options } : {}) })
+      await until(() => shown.length >= n, `window ${n}`)
+      expect(propsOf(shown[n - 1]!).answer!.default).toBe(lines)
+      const got = await gather<{ kind?: string; text?: string; thread?: string }>(codex, g => g.some(e => e.kind === 'answer' && e.thread === asked.thread), `decision ${n}`)
+      return got.find(e => e.kind === 'answer' && e.thread === asked.thread)!.text!
+    }
+    expect(await answerTo(1)).toBe(`사람이 정했습니다: ${lines}`)
+    // 다른 보기를 골랐고 칸은 미리 채운 그대로다(깨져 돌아왔을 뿐). 고른 보기만 간다.
+    expect(await answerTo(2, ['24일로 하루 늦춥니다'])).toBe('사람이 정했습니다: 24일로 하루 늦춥니다')
+    expect(await answerTo(3)).toBe('사람이 정했습니다: 가\n나\n다\n라')
+  })
+
   test('the conversation view keeps the full text, shows the summary and fills the answer box; another option goes without the unchanged draft', async () => {
     const { client, shown } = windowClient(() => new Promise<ElicitResult>(() => {}))
     const claude = await session('claude-code', client)

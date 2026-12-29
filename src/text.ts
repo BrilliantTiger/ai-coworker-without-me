@@ -23,3 +23,13 @@ export function fileText(bytes: Uint8Array): string | undefined {
     }
   return utf8Text(bytes)
 }
+
+// 질문 창(AI 도구가 그리는 MCP 입력 창)에서 돌아온 「보낼 답」의 줄바꿈을 바로잡는다.
+// Claude Code(2.1.356~2.1.358 에서 확인)는 여러 줄 글을 칸에 미리 채우면 줄바꿈마다 U+FFFD 한 글자로 바꿔 보여 주고, 사람이 고치지 않고 보내면 그대로 돌려준다.
+// 그대로 보내면 상대는 줄바꿈이 모두 깨진 글을 받고, 「미리 채운 답안 그대로인가」도 틀리게 가려진다.
+// 줄바꿈을 다르게 적는 앱도 있을 수 있어 CRLF · CR · U+2028 · U+2029 도 줄바꿈으로 맞춘다.
+// 미리 채운 답안에 원래 U+FFFD 가 들어 있었으면(깨진 글을 옮겨 적은 답안) 그 글자는 건드리지 않는다.
+export function windowAnswer(raw: string, draft?: string): string {
+  const text = raw.replace(/\r\n?|\u2028|\u2029/g, '\n')
+  return draft?.includes('\uFFFD') ? text : text.replace(/\uFFFD/g, '\n')
+}

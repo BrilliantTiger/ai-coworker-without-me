@@ -10,6 +10,7 @@ import { firstTimeHint, resumeHint } from './hint'
 import { listenLimit, listenTimeout, waitSeconds, waitsShort } from './limits'
 import { shortHostname } from './net'
 import { osNotify, type Notify } from './notify'
+import { windowAnswer } from './text'
 import { rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
@@ -726,7 +727,8 @@ export function createSession(opts: SessionOptions) {
       .then(async res => {
         const choice = res.action === 'accept' ? res.content?.choice : undefined
         const picked = typeof choice === 'string' && choice !== ANSWER && choice !== LATER ? asked.options[Number(choice) - 1] : undefined
-        const written = res.action === 'accept' && typeof res.content?.answer === 'string' ? res.content.answer.trim() || undefined : undefined
+        // 칸의 줄바꿈이 다른 글자로 바뀌어 돌아오는 앱이 있다. 바로잡은 뒤에 본다(text.ts windowAnswer).
+        const written = res.action === 'accept' && typeof res.content?.answer === 'string' ? windowAnswer(res.content.answer, asked.draft).trim() || undefined : undefined
         // 그사이 사람이 대화 보기 화면에서 이미 정했거나 지금 보내고 있다. 이 창의 답은 버린다.
         const still = () => b.humanQuestions().some(q => q.thread === asked.thread) && !b.isDeciding(asked.thread)
         // 창이 뜨자마자 닫혔다: 앱이 창을 보이지 않은 것이다. 사람에게 보였다는 표시를 보내지 않고, 이 세션에서는 대화로 묻는다.
