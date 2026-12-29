@@ -48,7 +48,7 @@ const weekOf = (day: string) => {
 }
 
 // 기간: days(오늘까지 며칠) 또는 from ~ to(둘 다 그날을 포함한다. 한국 시간의 날).
-export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days?: number; from?: string; to?: string; now?: number; lastId?: number; truncated?: boolean; firsts?: Record<string, string>; activity?: Activity[] }) {
+export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days?: number; from?: string; to?: string; now?: number; lastId?: number; truncated?: boolean; firsts?: Record<string, string>; activity?: Activity[]; surveys?: Row[] }) {
   const now = opts.now ?? Date.now()
   const to = opts.to ?? dayOf(now)
   const asked = opts.from ?? dayOf(dayStart(to) - ((opts.days ?? 14) - 1) * DAY)
@@ -250,7 +250,7 @@ export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days?: numb
     // 사람이 왜 답하지 못했나와 그 둘레(metrics/why.ts). 기간 하루 앞의 행까지 보고, 숫자는 기간 안의 것만 센다.
     why: why(all, { now, days, firsts: opts.firsts, inPeriod: at => inDays.has(dayOf(at)), binOf: at => binOf(dayOf(at)), dayOf }),
     // 0.30.0 부터 모으는 것과 다시 쓴 비율(metrics/more.ts).
-    more: more(all, { now, days, firsts: opts.firsts, activity: opts.activity, inPeriod: at => inDays.has(dayOf(at)), binOf: at => binOf(dayOf(at)), dayOf }),
+    more: more(all, { now, days, firsts: opts.firsts, activity: opts.activity, surveys: opts.surveys, inPeriod: at => inDays.has(dayOf(at)), binOf: at => binOf(dayOf(at)), dayOf }),
     features: FEATURES.map(x => ({ ...x, n: uses.get(x.id)!.n, installs: uses.get(x.id)!.installs.size, daily: uses.get(x.id)!.daily })),
     pain: [...pain].map(([key, p]) => ({ key, n: p.n, installs: p.installs.size, daily: p.daily, detail: p.detail })).sort((a, b) => b.n - a.n),
     reports: reports.sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 200),

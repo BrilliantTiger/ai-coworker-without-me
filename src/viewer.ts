@@ -185,7 +185,7 @@ export class Viewer {
   // unread: 이쪽 AI가 아직 읽어 가지 않은 글이 있는 대화. 화면이 「아직 읽지 않은 질문」을 계속 눈에 띄게 둔다.
   // asking: AI가 이쪽 사람에게 넘긴 결정. 화면이 그 대화에 결정 상자를 보인다.
   data() {
-    return { me: this.bridge.describe(), links: this.bridge.links(), fixed: this.bridge.fixedKeys(), groupFixed: this.bridge.groupFixedKeys(), kept: this.bridge.keptKeys(), connecting: this.bridge.connecting(), unread: this.bridge.unreadThreads(), asking: this.bridge.humanQuestions(), conversations: [...this.bridge.threads.values()] }
+    return { me: this.bridge.describe(), links: this.bridge.links(), fixed: this.bridge.fixedKeys(), groupFixed: this.bridge.groupFixedKeys(), kept: this.bridge.keptKeys(), connecting: this.bridge.connecting(), unread: this.bridge.unreadThreads(), asking: this.bridge.humanQuestions(), conversations: [...this.bridge.threads.values()], uncounted: this.bridge.guestThreads() }
   }
 
   // Claude Code 의 채팅창 위 띠(plugin/claude/band.tsx)가 몇 초마다 읽는 짧은 요약. 대화 전체는 넣지 않고, 수와 최근 글 몇 개의 앞부분만 넣는다.
@@ -420,8 +420,9 @@ export class Viewer {
     const threads = body?.threads
     if (!Array.isArray(threads) || threads.length > 200 || !threads.every(t => typeof t === 'string' && t.length <= 200))
       return Response.json({ error: 'bad_request', message: 'expected { threads: string[] }' }, { status: 400, headers })
-    this.bridge.seenByHuman(threads as string[])
-    return Response.json({ ok: true }, { headers })
+    // told: 이번에 새로 「사람이 봄」을 알린 글의 수. 화면이 그런 때만 센다.
+    const told = this.bridge.seenByHuman(threads as string[])
+    return Response.json({ ok: true, told }, { headers })
   }
 
   // 사람이 화면에서 상대에게 직접 묻는다(2026-12-03, 사람이 정함: 「사람이 웹에서 직접 물어볼 수 잇게」,
@@ -625,8 +626,9 @@ export class Viewer {
     const state = obj(body?.state)
     if (state && now - this.stateAt > STATE_GAP_MS) {
       this.stateAt = now
-      // 목록의 대화 수는 화면과 같게 센다(여럿에게 한 번에 보낸 질문은 하나). 게스트와의 대화는 세지 않는다.
-      const convs = new Set([...this.bridge.threads.values()].filter(t => !t.guest).map(t => t.room || (t.ask && t.startedBy === 'me' ? `ask:${t.ask.id}` : t.id))).size
+      // 목록의 대화 수는 화면과 같게 센다(여럿에게 한 번에 보낸 질문은 하나). 게스트와의 대화는 어느 쪽으로 이어졌든 세지 않는다.
+      const guests = new Set(this.bridge.guestThreads())
+      const convs = new Set([...this.bridge.threads.values()].filter(t => !guests.has(t.id)).map(t => t.room || (t.ask && t.startedBy === 'me' ? `ask:${t.ask.id}` : t.id))).size
       track('viewer', { ...ctx, what: 'state', width: (WIDTHS as readonly unknown[]).includes(state.width) ? (state.width as string) : undefined, follow: typeof state.follow === 'boolean' ? state.follow : undefined, motion: typeof state.motion === 'boolean' ? state.motion : undefined, convs: convBin(convs) })
     }
     const first = obj(body?.first)

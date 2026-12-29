@@ -57,6 +57,9 @@ test('an answer from the question window gets its line breaks back, and a draft 
   expect(windowAnswer('a\r\nb\rc\u2028d\u2029e')).toBe('a\nb\nc\nd\ne')
   // 답안에 원래 그 글자가 있었으면 건드리지 않는다.
   expect(windowAnswer('깨진 글자 \uFFFD 를 그대로 옮깁니다', '깨진 글자 \uFFFD 를 그대로 옮깁니다')).toBe('깨진 글자 \uFFFD 를 그대로 옮깁니다')
+  // 여러 줄 답안을 미리 채운 창이 아니면(답안이 없거나 한 줄) 사람이 적은 그 글자를 줄바꿈으로 바꾸지 않는다.
+  expect(windowAnswer('출력에 \uFFFD 문자가 나옵니다')).toBe('출력에 \uFFFD 문자가 나옵니다')
+  expect(windowAnswer('출력에 \uFFFD 문자가 나옵니다', '한 줄 답안')).toBe('출력에 \uFFFD 문자가 나옵니다')
   const draft = '11개 항목을 22일 오전에 넘겨받고, 비밀값 교체는 23일 18시까지 끝내겠습니다.'
   expect(draftUse(draft, `  ${draft}\n`)).toBe('kept')
   expect(draftUse('첫 줄\n둘째 줄', '첫 줄 둘째 줄')).toBe('kept')
@@ -224,6 +227,14 @@ test('the sessions kept on at once are counted from marker files, once an hour f
   await flushMetrics()
   expect(c.events.filter(e => e.t === 'install')).toMatchObject([{ what: 'sessions', sessions: 3, claude: 2, codex: 1 }])
   expect(readdirSync(dir).filter(f => f.startsWith('.hour-'))).toEqual(['.hour-500'])
+  // 한 프로세스의 세션 둘은 표시도 둘이다(앱 모드). 끝난 세션의 것만 지워진다.
+  const mine = () => readdirSync(dir).filter(f => !f.startsWith('.') && !/^(111|222)-/.test(f))
+  expect(mine().length).toBe(2)
+  const stopThird = noteSession({ app: 'Codex' }, () => 500 * hour + 3000)
+  expect(mine().length).toBe(3)
+  stopThird()
+  stopThird()
+  expect(mine().length).toBe(2)
   stopMetrics()
   // 끝난 세션은 자기 표시를 지운다.
   expect(existsSync(dir) ? readdirSync(dir).filter(f => !f.startsWith('.') && !/^(111|222)-/.test(f)) : []).toEqual([])

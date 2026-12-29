@@ -66,4 +66,9 @@ test('asked_by_human and human_wrote mark the guest among the sessions the human
   await host.sayAsHuman({ threads: [thread], kind: 'question', text: 'And the last line?' })
   const wrote = await eventOf(host, 'human_wrote')
   expect(wrote.to[0].guest).toBe(true)
+
+  // 수집: 대화 보기 화면이 세지 않을 대화. 게스트를 들인 쪽에서도, 게스트 접근키로 들어간 쪽에서도 게스트와의 대화는 모두 든다.
+  await until('the guest has the conversation', () => guest.threads.size === 1)
+  expect(host.guestThreads()).toEqual([thread])
+  expect(guest.guestThreads()).toEqual([...guest.threads.keys()])
 }, 30_000)

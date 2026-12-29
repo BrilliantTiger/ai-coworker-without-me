@@ -270,12 +270,12 @@ export function createCollector(store: Store, opts: CollectorOptions = {}) {
     const until = span ? new Date(dayStart(span.to) + 2 * 24 * 60 * 60_000).toISOString() : undefined
     const firstDayAt = new Date(dayStart(span ? span.from : dayOf(dayStart(today) - (days - 1) * 24 * 60 * 60_000))).toISOString()
     const cap = opts.rowsCap ?? ROWS_CAP
-    const [got, groups, id, firsts, activity] = await Promise.all([store.rows(since, test, until, cap), store.errors(test), lastId(), store.firsts(test), store.activity(test)])
+    const [got, groups, id, firsts, activity, surveys] = await Promise.all([store.rows(since, test, until, cap), store.errors(test), lastId(), store.firsts(test), store.activity(test), store.surveys(test)])
     // 상한을 넘으면 새것 쪽만 센다. 기간 안의 행이 빠졌으면(남은 것 가운데 가장 오래된 것이 기간 안이면) 화면이 알린다.
     const all = got.length > cap ? got.slice(got.length - cap) : got
     const truncated = got.length > cap && all[0]!.at >= firstDayAt
     log(`GET /v1/summary 200 ${token.name} rows=${all.length}${truncated ? ' cut' : ''}`)
-    return json(200, summarize(all, groups, { ...(span ?? { days }), now: now(), lastId: id, truncated, firsts, activity }), headers)
+    return json(200, summarize(all, groups, { ...(span ?? { days }), now: now(), lastId: id, truncated, firsts, activity, surveys }), headers)
   }
 
   // 분석: 표와 칸의 목록, 그리고 SELECT 한 문장.

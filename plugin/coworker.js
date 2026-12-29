@@ -17073,8 +17073,9 @@ function fileText(bytes) {
 function windowAnswer(raw, draft) {
   const text = raw.replace(/\r\n?|\u2028|\u2029/g, `
 `);
-  return draft?.includes("\uFFFD") ? text : text.replace(/\uFFFD/g, `
-`);
+  return draft?.includes(`
+`) && !draft.includes("\uFFFD") ? text.replace(/\uFFFD/g, `
+`) : text;
 }
 function draftUse(draft, written) {
   const words = (s) => s.split(/\s+/).filter(Boolean);
@@ -17642,24 +17643,25 @@ var LIVE_FRESH_MS = 25 * 60000;
 var LIVE_SAMPLE_MS = 60 * 60000;
 var LIVE_SLOTS = ["claude", "codex", "antigravity", "gemini", "other"];
 var liveSlot = (app) => app === "Claude Code" ? "claude" : app === "Codex" ? "codex" : app === "Antigravity" ? "antigravity" : app === "Gemini CLI" ? "gemini" : "other";
-var live;
+var lives = new Set;
 var liveExit = false;
-function dropLive() {
-  const l = live;
-  live = undefined;
-  if (!l)
+function dropOne(l) {
+  if (!lives.delete(l))
     return;
   clearInterval(l.timer);
   try {
     unlinkSync(l.file);
   } catch {}
 }
+function dropLive() {
+  for (const l of [...lives])
+    dropOne(l);
+}
 function noteSession(ctx = {}, now = Date.now) {
   const s = state;
   if (!s)
-    return;
+    return () => {};
   try {
-    dropLive();
     const dir = join2(s.dir, "live");
     mkdirSync4(dir, { recursive: true, mode: 448 });
     const file = join2(dir, `${process.pid}-${randomBytes(3).toString("hex")}`);
@@ -17672,13 +17674,17 @@ function noteSession(ctx = {}, now = Date.now) {
     };
     const timer = setInterval(beat, LIVE_BEAT_MS);
     timer.unref?.();
-    live = { file, timer };
+    const one = { file, timer };
+    lives.add(one);
     beat();
     if (!liveExit) {
       liveExit = true;
       process.on("exit", dropLive);
     }
-  } catch {}
+    return () => dropOne(one);
+  } catch {
+    return () => {};
+  }
 }
 function sampleSessions(dir, ctx, at) {
   const mark = `.hour-${Math.floor(at / LIVE_SAMPLE_MS)}`;
@@ -18887,6 +18893,9 @@ class Bridge {
   mthread(threadId) {
     const other = this.threads.get(threadId)?.peer;
     return hid(`t:${[this.key, other && other !== SELF_PEER ? other : this.key].sort().join("|")}:${threadId}`);
+  }
+  guestThreads() {
+    return [...this.threads.values()].filter((t) => t.guest || this.peers.get(t.peer)?.guest).map((t) => t.id);
   }
   aboutGuest(threadId) {
     const t = this.threads.get(threadId);
@@ -21924,10 +21933,13 @@ ${f.evidence}`).join(`
     }
     this.deciding.add(threadId);
     this.tellMark(thread, "seen_by_human");
-    const used = asked.draft && written ? draftUse(asked.draft, written) : undefined;
-    const draftUsed = !asked.draft ? undefined : picked && (!used || used === "kept") ? "option" : used ?? undefined;
-    if (picked && written && asked.draft && written.trim() === asked.draft.trim())
+    const same = (a, b) => a.replace(/\r\n?/g, `
+`).trim() === b.replace(/\r\n?/g, `
+`).trim();
+    if (picked && written && asked.draft && same(written, asked.draft))
       written = undefined;
+    const used = asked.draft && written ? draftUse(asked.draft, written) : undefined;
+    const draftUsed = !asked.draft ? undefined : picked && !written ? "option" : used;
     const ko = KOREAN.test(asked.question + asked.options.join("") + (written ?? ""));
     const text = decisionText(picked, written, ko);
     try {
@@ -22012,10 +22024,10 @@ ${body}`;
   }
   tellMark(thread, mark, ids) {
     if (thread.self)
-      return;
+      return 0;
     const peer = this.peers.get(thread.peer);
     if (!peer?.can?.includes("deliver"))
-      return;
+      return 0;
     const msgs = [];
     let oldest = Infinity;
     for (const m of thread.messages) {
@@ -22026,20 +22038,23 @@ ${body}`;
       oldest = Math.min(oldest, Date.parse(m.at) || Infinity);
     }
     if (!msgs.length)
-      return;
+      return 0;
     if (mark !== "received" && Number.isFinite(oldest) && !peer.guest)
       this.m("delay", { stage: mark === "read_by_ai" ? "ai_read" : "human_seen", ms: Math.max(0, Date.now() - oldest), n: msgs.length, thread: this.mthread(thread.id), peer: this.mpeer(peer.key) });
     this.dirty();
     this.sendOrQueue(peer, { type: "mark", thread: thread.id, msgs: msgs.slice(-200), mark }, thread.id).catch(() => {});
+    return msgs.length;
   }
   seenByHuman(threadIds) {
+    let told = 0;
     for (const id of threadIds.slice(0, 200)) {
       const t = this.threads.get(id);
       if (t)
         this.viewed.set(id, Date.now());
       if (t)
-        this.tellMark(t, "seen_by_human");
+        told += this.tellMark(t, "seen_by_human");
     }
+    return told;
   }
   takeMark(peer, p) {
     const thread = isThreadId(p.thread) ? this.threads.get(p.thread) : undefined;
@@ -34238,8 +34253,14 @@ function used(feature) {
 }
 // \uD654\uBA74\uC5D0\uC11C \uC77C\uC5B4\uB09C \uC77C\uC744 \uC138\uB294 \uCABD\uC5D0 \uC54C\uB9B0\uB2E4: \u300C\uC0AC\uB78C\uC774 \uBD04\u300D\uC744 \uC54C\uB9BC(seen), \uC0AC\uB78C\uC774 \uBAA9\uB85D\uC5D0\uC11C \uB300\uD654\uB97C \uC5F6(open), \uB530\uB77C\uAC00\uAE30\uB85C \uC800\uC808\uB85C \uB118\uC5B4\uAC10(jump).
 // \uC138\uB294 \uCABD(page-report.ts)\uC740 \uD69F\uC218\uC640 \uAC78\uB9B0 \uAD6C\uAC04\uB9CC \uC138\uC158\uC5D0 \uC54C\uB9B0\uB2E4. \uC218\uC9D1\uC774 \uAEBC\uC9C4 \uC138\uC158\uC758 \uD654\uBA74\uC5D0\uB294 \uB4E3\uB294 \uCABD\uC774 \uC5C6\uB2E4.
+// \uAC8C\uC2A4\uD2B8\uC640\uC758 \uB300\uD654(\uC5B4\uB290 \uCABD\uC73C\uB85C \uC774\uC5B4\uC84C\uB4E0)\uC5D0 \uAD00\uD55C \uAC83\uC740 \uC138\uC9C0 \uC54A\uB294\uB2E4. \uC138\uC158\uC774 \uADF8\uB7F0 \uB300\uD654\uC758 id \uB97C uncounted \uB85C \uC54C\uB824 \uC900\uB2E4.
+function uncounted(id) {
+  const v = id ? cards.get(id) : undefined, list = lastData && lastData.uncounted
+  return !!(v && v.threads && list && v.threads.some(t => list.includes(t)))
+}
 function noted(what, id) {
   try {
+    if (uncounted(id) || uncounted(active)) return
     if (typeof window.coworkerNoted === 'function') window.coworkerNoted(what, id)
   } catch (e) {}
 }
@@ -35136,8 +35157,9 @@ function tellSeen() {
   const sig = convs.map(c => c.id + ':' + c.messages.filter(m => m.from !== 'me').length).join('|')
   if (!sig || sig === seenSig) return
   seenSig = sig
-  post('/seen', { threads: v.threads }).catch(() => {})
-  noted('seen')
+  // \uC138\uB294 \uAC83\uC740 \uC138\uC158\uC774 \uC774\uBC88\uC5D0 \uC0C8\uB85C \u300C\uC0AC\uB78C\uC774 \uBD04\u300D\uC744 \uC54C\uB9B0 \uAE00\uC774 \uC788\uC744 \uB54C\uB9CC\uC774\uB2E4(\uC774\uBBF8 \uC54C\uB9B0 \uB300\uD654\uB97C \uB2E4\uC2DC \uC5F4\uAC70\uB098 \uC0C1\uB300 \uAE00\uC774 \uC5C6\uB294 \uB300\uD654\uB294 \uC138\uC9C0 \uC54A\uB294\uB2E4).
+  const id = active
+  post('/seen', { threads: v.threads }).then(res => res.json()).then(got => { if (got && got.told > 0) noted('seen', id) }).catch(() => {})
 }
 
 // \uC5EC\uB7EC \uC138\uC158\uACFC \uC774\uC5B4\uC838 \uC788\uC73C\uBA74 \uC138\uC158\uC744 \uACE8\uB77C \uADF8 \uC138\uC158\uACFC \uB098\uB208 \uB300\uD654\uB9CC \uBCF8\uB2E4. \uC5F0\uACB0 \uADF8\uB9BC\uC758 \uC138\uC158\uC744 \uB20C\uB7EC\uB3C4 \uB41C\uB2E4.
@@ -35223,7 +35245,7 @@ function applyFilter(byPerson) {
     active = ''
     for (const v of cards.values()) if (!v.wrap.hidden) v.wrap.hidden = true
     if (top) activate(top, false)
-    else if (!board.hidden) openNew(byPerson)
+    else if (!board.hidden) openNew(byPerson, undefined, true)
   }
   if (before) settle(before)
   for (const [row, picked] of [[filters, filter], [cats, catFilter]])
@@ -36175,7 +36197,8 @@ function syncRoomCompose(v, room, links, me) {
 // \u300C\uC0C8 \uB300\uD654\u300D \uCE74\uB4DC. \uC624\uB978\uCABD \uB300\uD654 \uC790\uB9AC\uC5D0 \uC5F4\uB9B0\uB2E4. \uC138\uC158 \uC774\uB984\uD45C\uB098 \uC5F0\uACB0 \uADF8\uB9BC\uC73C\uB85C \uACE0\uB978 \uC138\uC158\uC774 \uBBF8\uB9AC \uACE8\uB77C\uC838 \uC788\uB2E4.
 const newButton = byId('newconv'), newWrap = byId('newwrap'), newLabel = byId('newlabel'), rnone = byId('rnone')
 let newCompose = null
-function openNew(focus, preset) {
+// auto: \uC0AC\uB78C\uC774 \u300C\uC0C8 \uB300\uD654\u300D\uB97C \uB204\uB978 \uAC83\uC774 \uC544\uB2C8\uB77C \uBCF4\uC5EC \uC904 \uB300\uD654\uAC00 \uC5C6\uC5B4 \uD654\uBA74\uC774 \uC2A4\uC2A4\uB85C \uC5F0 \uAC83. \uCC3D\uC744 \uC5F0 \uD69F\uC218\uC5D0 \uC138\uC9C0 \uC54A\uB294\uB2E4.
+function openNew(focus, preset, auto) {
   if (!newCompose) {
     newCompose = makeCompose(true)
     byId('newbox').append(newCompose.root)
@@ -36194,6 +36217,7 @@ function openNew(focus, preset) {
     v.item.setAttribute('aria-current', 'false')
     if (!v.wrap.hidden) v.wrap.hidden = true
   }
+  if (newWrap.hidden) newWrap.dataset.by = auto ? 'auto' : 'hand'
   newWrap.hidden = false
   newButton.setAttribute('aria-current', 'true')
   syncNew()
@@ -36633,6 +36657,7 @@ main > .svcard { margin: 18px 0 56px; max-width: 520px; }
   }, 1500)
   // \uC0AC\uB78C\uC758 \uC785\uB825: \uB204\uB984 \xB7 \uD720 \xB7 \uAE00\uC790\uCE68. \uD654\uBA74 \uCF54\uB4DC\uAC00 \uC2A4\uC2A4\uB85C \uAD74\uB9B0 \uAC83\uC740 \uC138\uC9C0 \uC54A\uC73C\uB824\uACE0 scroll \uC774 \uC544\uB2C8\uB77C \uD720\uC744 \uBCF8\uB2E4.
   var shownAt = document.hidden ? 0 : Date.now(), lastInput = 0, firstTold = false, pending = []
+  var isMac = /Mac|iPhone|iPad/.test(navigator.platform || '')
   function input(kind) {
     return function (e) {
       if (!e.isTrusted) return
@@ -36644,7 +36669,8 @@ main > .svcard { margin: 18px 0 56px; max-width: 520px; }
         var d = now - pending.shift()
         bump(d < 1000 ? 'seen_then_1s' : d < 10000 ? 'seen_then_10s' : d < 60000 ? 'seen_then_1m' : d < 600000 ? 'seen_then_10m' : 'seen_then_more')
       }
-      if (kind === 'key' && (e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'f' || e.key === 'F')) bump('find')
+      // \uCC3E\uAE30: \uB9E5\uC740 Cmd+F, \uADF8 \uBC16\uC740 Ctrl+F. \uB204\uB974\uACE0 \uC788\uC5B4 \uB418\uD480\uC774\uB418\uB294 \uAC83\uACFC Shift \uB97C \uD568\uAED8 \uB204\uB978 \uAC83(\uB2E4\uB978 \uB2E8\uCD95\uD0A4)\uC740 \uC138\uC9C0 \uC54A\uB294\uB2E4. \uB9E5\uC758 Ctrl+F \uB294 \uCEE4\uC11C\uB97C \uC62E\uAE30\uB294 \uD0A4\uB2E4.
+      if (kind === 'key' && !e.repeat && !e.altKey && !e.shiftKey && (isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && (e.key === 'f' || e.key === 'F')) bump('find')
     }
   }
   addEventListener('pointerdown', input('click'), { capture: true, passive: true })
@@ -36710,13 +36736,14 @@ main > .svcard { margin: 18px 0 56px; max-width: 520px; }
     }).observe(document.body, { attributes: true, attributeFilter: ['class'] })
   } catch (e) {}
   // \uCC3D\uC774\uB098 \uCE74\uB4DC\uB97C \uC5F0 \uD69F\uC218\uC640, \uADF8 \uC548\uC5D0\uC11C \uC544\uBB34\uAC83\uB3C4 \uD558\uC9C0 \uC54A\uACE0 \uB2EB\uC740 \uD69F\uC218. \u300C\uD55C \uAC83\u300D\uC740 \uADF8 \uC548\uC758 \uB2E8\uCD94 \xB7 \uCE78\uC744 \uB204\uB974\uAC70\uB098 \uAE00\uC744 \uCE58\uAC70\uB098 \uBCF5\uC0AC\uD55C \uAC83\uC774\uB2E4(\uB2EB\uAE30 \uB2E8\uCD94\uC640 \uBC14\uAE65 \uB204\uB984\uC740 \uBE7C\uACE0).
-  function panel(key, root, isOpen, attr) {
+  // counted: \uC774\uBC88\uC5D0 \uC5F4\uB9B0 \uAC83\uC744 \uC140\uC9C0(\uD654\uBA74\uC774 \uC2A4\uC2A4\uB85C \uC5F0 \uAC83\uC740 \uC138\uC9C0 \uC54A\uB294\uB2E4). \uC5C6\uC73C\uBA74 \uB298 \uC13C\uB2E4.
+  function panel(key, root, isOpen, attr, counted) {
     if (!root) return
-    var open = false, did = false
+    var open = false, did = false, skip = false
     function check() {
       var now = isOpen()
-      if (now && !open) { open = true; did = false; bump(key + '_open') }
-      else if (!now && open) { open = false; if (!did) bump(key + '_idle') }
+      if (now && !open) { open = true; did = false; skip = !!counted && !counted(); if (!skip) bump(key + '_open') }
+      else if (!now && open) { open = false; if (!did && !skip) bump(key + '_idle') }
     }
     function act(e) {
       if (!open || !e.isTrusted) return
@@ -36741,7 +36768,7 @@ main > .svcard { margin: 18px 0 56px; max-width: 520px; }
   dialog('rename', 'rnbox')
   dialog('report', 'rpbox')
   var nw = document.getElementById('newwrap')
-  panel('new_conv', nw, function () { return !nw.hidden }, 'hidden')
+  panel('new_conv', nw, function () { return !nw.hidden }, 'hidden', function () { return nw.dataset.by !== 'auto' })
 })()
 // \uD55C \uBB3C\uC74C \uCE74\uB4DC(2026-12-29 \uC0AC\uB78C\uC774 \uC815\uD568). \uD654\uBA74 \uC548\uC758 \uC791\uC740 \uCE74\uB4DC\uB2E4: \uCC3D\uC774\uB098 \uD654\uBA74\uC744 \uAC00\uB9AC\uB294 \uCE35\uC774 \uC544\uB2C8\uACE0, \uACB0\uC815 \uC0C1\uC790 \xB7 \uB300\uD654 \xB7 \uAE00 \uC4F0\uB294 \uACF3\uC744 \uAC00\uB9AC\uAC70\uB098 \uBC00\uC9C0 \uC54A\uB294\uB2E4.
 // \uB113\uC740 \uCC3D\uC5D0\uC11C\uB294 \uC67C\uCABD \uBAA9\uB85D \uC544\uB798\uC5D0, \uC881\uC740 \uCC3D\uC774\uB098 \uB300\uD654\uAC00 \uC5C6\uC744 \uB54C\uB294 \uD654\uBA74 \uB9E8 \uC544\uB798\uC5D0 \uB454\uB2E4. \uBCF4\uAE30\uB97C \uB204\uB974\uBA74 \uADF8 \uD0A4 \uD558\uB098\uAC00 \uC138\uC158\uC73C\uB85C \uAC00\uACE0 \uCE74\uB4DC\uB294 \uC0AC\uB77C\uC9C4\uB2E4. \uAE00 \uCE78\uC740 \uC5C6\uB2E4.
@@ -36800,12 +36827,20 @@ main > .svcard { margin: 18px 0 56px; max-width: 520px; }
     narrow.addEventListener('change', place)
     if (board) new MutationObserver(place).observe(board, { attributes: true, attributeFilter: ['hidden'] })
     // \uCE74\uB4DC\uAC00 \uC2E4\uC81C\uB85C \uD654\uBA74\uC5D0 \uB4E4\uC5B4\uC654\uC744 \uB54C \uD55C \uBC88 \u300C\uBCF4\uC784\u300D\uC744 \uC54C\uB9B0\uB2E4.
+    var told = false
     var seen = new IntersectionObserver(function (es) {
-      if (document.hidden || !es.some(function (e) { return e.isIntersecting })) return
+      if (told || document.hidden || !es.some(function (e) { return e.isIntersecting })) return
+      told = true
       seen.disconnect()
       tell('shown')
     })
     seen.observe(card)
+    // \uAC00\uB824\uC9C4 \uD0ED\uC5D0\uC11C \uC5F4\uB838\uC73C\uBA74 \uC55E\uC73C\uB85C \uC654\uC744 \uB54C \uB2E4\uC2DC \uBCF8\uB2E4(\uB2E4\uC2DC \uC9C0\uCF1C\uBCF4\uAC8C \uD558\uBA74 \uC9C0\uAE08 \uBAA8\uC2B5\uC73C\uB85C \uD55C \uBC88 \uB354 \uC54C\uB824 \uC900\uB2E4).
+    document.addEventListener('visibilitychange', function () {
+      if (told || document.hidden || !card.isConnected) return
+      seen.unobserve(card)
+      seen.observe(card)
+    })
   } catch (e) {}
 })()
 </script>
@@ -36950,7 +36985,7 @@ class Viewer {
     this.server = undefined;
   }
   data() {
-    return { me: this.bridge.describe(), links: this.bridge.links(), fixed: this.bridge.fixedKeys(), groupFixed: this.bridge.groupFixedKeys(), kept: this.bridge.keptKeys(), connecting: this.bridge.connecting(), unread: this.bridge.unreadThreads(), asking: this.bridge.humanQuestions(), conversations: [...this.bridge.threads.values()] };
+    return { me: this.bridge.describe(), links: this.bridge.links(), fixed: this.bridge.fixedKeys(), groupFixed: this.bridge.groupFixedKeys(), kept: this.bridge.keptKeys(), connecting: this.bridge.connecting(), unread: this.bridge.unreadThreads(), asking: this.bridge.humanQuestions(), conversations: [...this.bridge.threads.values()], uncounted: this.bridge.guestThreads() };
   }
   status() {
     const waiting = { yours: 0, theirs: 0, yourHuman: 0, theirHuman: 0 };
@@ -37168,8 +37203,8 @@ class Viewer {
     const threads = body?.threads;
     if (!Array.isArray(threads) || threads.length > 200 || !threads.every((t) => typeof t === "string" && t.length <= 200))
       return Response.json({ error: "bad_request", message: "expected { threads: string[] }" }, { status: 400, headers });
-    this.bridge.seenByHuman(threads);
-    return Response.json({ ok: true }, { headers });
+    const told = this.bridge.seenByHuman(threads);
+    return Response.json({ ok: true, told }, { headers });
   }
   async ask(req, headers) {
     const refused = this.refuse(req, headers);
@@ -37370,7 +37405,8 @@ class Viewer {
     const state = obj(body?.state);
     if (state && now - this.stateAt > STATE_GAP_MS) {
       this.stateAt = now;
-      const convs = new Set([...this.bridge.threads.values()].filter((t) => !t.guest).map((t) => t.room || (t.ask && t.startedBy === "me" ? `ask:${t.ask.id}` : t.id))).size;
+      const guests = new Set(this.bridge.guestThreads());
+      const convs = new Set([...this.bridge.threads.values()].filter((t) => !guests.has(t.id)).map((t) => t.room || (t.ask && t.startedBy === "me" ? `ask:${t.ask.id}` : t.id))).size;
       track("viewer", { ...ctx, what: "state", width: WIDTHS.includes(state.width) ? state.width : undefined, follow: typeof state.follow === "boolean" ? state.follow : undefined, motion: typeof state.motion === "boolean" ? state.motion : undefined, convs: convBin(convs) });
     }
     const first = obj(body?.first);
@@ -37683,7 +37719,7 @@ var WINDOW_EN = {
   fullInChat: (lines) => `The full message (${lines} lines) is in the AI conversation. Close this window (Esc) to see it; it opens again with the next reminder.`
 };
 var REMIND_MS = Number(process.env.COWORKER_REMIND_MS) || 10 * 60000;
-var live2 = new Map;
+var live = new Map;
 function fullPaths(files) {
   if (!files?.length)
     return;
@@ -38014,10 +38050,10 @@ ${text}` : "";
       moved = true;
       closeWindows(false);
       dropViewer();
-      if (live2.get(identity)?.bridge === b)
-        live2.delete(identity);
+      if (live.get(identity)?.bridge === b)
+        live.delete(identity);
     };
-    live2.set(identity, {
+    live.set(identity, {
       bridge: b,
       release: () => {
         if (bridge !== b)
@@ -38029,8 +38065,8 @@ ${text}` : "";
   }
   function switchTo(id) {
     if (bridge) {
-      if (live2.get(identity)?.bridge === bridge)
-        live2.delete(identity);
+      if (live.get(identity)?.bridge === bridge)
+        live.delete(identity);
       bridge.shutdown();
       bridge = undefined;
     }
@@ -38047,7 +38083,7 @@ ${text}` : "";
   }
   function findEarlier(wanted) {
     const all = listSaved(home);
-    if (live2.has(wanted) || all.some((e) => e.id === wanted))
+    if (live.has(wanted) || all.some((e) => e.id === wanted))
       return wanted;
     const needle = wanted.toLowerCase();
     const matches = all.filter((e) => e.id !== identity && e.saved.name.toLowerCase().includes(needle));
@@ -38062,7 +38098,7 @@ ${text}` : "";
         throw new Error(`this session already has an open bridge (session_id ${identity}); keep using it, or close it first`);
       return bridge;
     }
-    const held = live2.get(id);
+    const held = live.get(id);
     if (held?.bridge.isOpen) {
       held.release();
       switchTo(id);
@@ -38777,7 +38813,8 @@ ${asked.draft}` : head;
     } else if (windows.has(thread))
       return { thread, window: "open", next: `A question window for this conversation is already open on your human's screen; wait for their answer. ${listen()}` };
     const held = auto ? { thread, status: "checking_with_your_human" } : await b.hold(thread, note ?? "This needs a decision, so I am asking my human. I will answer as soon as they decide.");
-    const asked = { thread, question, summary: brief, draft: draft_answer.trim(), options, recommend, at: new Date().toISOString(), text: !canAsk() || undefined, ...auto ? { auto: true } : {} };
+    const asked = { thread, question, summary: brief, draft: draft_answer.replace(/\r\n?/g, `
+`).trim(), options, recommend, at: new Date().toISOString(), text: !canAsk() || undefined, ...auto ? { auto: true } : {} };
     b.waitForHuman(asked);
     startReminders(b, thread);
     if (!canAsk()) {
@@ -38986,11 +39023,13 @@ ${asked.draft}` : head;
       return `Also tell your human once: coworker ${ready} is installed (this session still runs ${version2}). To switch now, restart coworker via /mcp (or start a new session), then call open_bridge with resume set to this session_id (${identity}) to bring the bridge back.`;
     return isCodex() ? `Also tell your human once: coworker ${installedUpdate} is installed (this session still runs ${version2}). Restarting Codex uses it; after that, call open_bridge with resume set to this session_id (${identity}) to bring the bridge back.` : `Also tell your human once: coworker ${installedUpdate} is installed (this session still runs ${version2}). Typing /reload-plugins, or restarting Claude Code, uses it; the bridge and its conversations come back by themselves.`;
   };
+  let stopLive;
   server.server.oninitialized = () => {
     if (collects) {
       const listens = channel ? "channel" : background() ? "background" : "wait";
       track("session", { ...mctx(), what: "started", listen: listens, restored: !!opts.restore });
-      noteSession(mctx());
+      stopLive?.();
+      stopLive = noteSession(mctx());
       if (opts.hint)
         track("listen", { ...mctx(), what: "no_channel" });
     }
@@ -39017,8 +39056,10 @@ ${asked.draft}` : head;
     server,
     ready: restored,
     shutdown() {
-      if (bridge && live2.get(identity)?.bridge === bridge)
-        live2.delete(identity);
+      stopLive?.();
+      stopLive = undefined;
+      if (bridge && live.get(identity)?.bridge === bridge)
+        live.delete(identity);
       closeWindows(false);
       viewer?.stop();
       bridge?.shutdown();

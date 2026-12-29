@@ -796,8 +796,14 @@ function used(feature) {
 }
 // 화면에서 일어난 일을 세는 쪽에 알린다: 「사람이 봄」을 알림(seen), 사람이 목록에서 대화를 엶(open), 따라가기로 저절로 넘어감(jump).
 // 세는 쪽(page-report.ts)은 횟수와 걸린 구간만 세션에 알린다. 수집이 꺼진 세션의 화면에는 듣는 쪽이 없다.
+// 게스트와의 대화(어느 쪽으로 이어졌든)에 관한 것은 세지 않는다. 세션이 그런 대화의 id 를 uncounted 로 알려 준다.
+function uncounted(id) {
+  const v = id ? cards.get(id) : undefined, list = lastData && lastData.uncounted
+  return !!(v && v.threads && list && v.threads.some(t => list.includes(t)))
+}
 function noted(what, id) {
   try {
+    if (uncounted(id) || uncounted(active)) return
     if (typeof window.coworkerNoted === 'function') window.coworkerNoted(what, id)
   } catch (e) {}
 }
@@ -1694,8 +1700,9 @@ function tellSeen() {
   const sig = convs.map(c => c.id + ':' + c.messages.filter(m => m.from !== 'me').length).join('|')
   if (!sig || sig === seenSig) return
   seenSig = sig
-  post('/seen', { threads: v.threads }).catch(() => {})
-  noted('seen')
+  // 세는 것은 세션이 이번에 새로 「사람이 봄」을 알린 글이 있을 때만이다(이미 알린 대화를 다시 열거나 상대 글이 없는 대화는 세지 않는다).
+  const id = active
+  post('/seen', { threads: v.threads }).then(res => res.json()).then(got => { if (got && got.told > 0) noted('seen', id) }).catch(() => {})
 }
 
 // 여러 세션과 이어져 있으면 세션을 골라 그 세션과 나눈 대화만 본다. 연결 그림의 세션을 눌러도 된다.
@@ -1781,7 +1788,7 @@ function applyFilter(byPerson) {
     active = ''
     for (const v of cards.values()) if (!v.wrap.hidden) v.wrap.hidden = true
     if (top) activate(top, false)
-    else if (!board.hidden) openNew(byPerson)
+    else if (!board.hidden) openNew(byPerson, undefined, true)
   }
   if (before) settle(before)
   for (const [row, picked] of [[filters, filter], [cats, catFilter]])
@@ -2733,7 +2740,8 @@ function syncRoomCompose(v, room, links, me) {
 // 「새 대화」 카드. 오른쪽 대화 자리에 열린다. 세션 이름표나 연결 그림으로 고른 세션이 미리 골라져 있다.
 const newButton = byId('newconv'), newWrap = byId('newwrap'), newLabel = byId('newlabel'), rnone = byId('rnone')
 let newCompose = null
-function openNew(focus, preset) {
+// auto: 사람이 「새 대화」를 누른 것이 아니라 보여 줄 대화가 없어 화면이 스스로 연 것. 창을 연 횟수에 세지 않는다.
+function openNew(focus, preset, auto) {
   if (!newCompose) {
     newCompose = makeCompose(true)
     byId('newbox').append(newCompose.root)
@@ -2752,6 +2760,7 @@ function openNew(focus, preset) {
     v.item.setAttribute('aria-current', 'false')
     if (!v.wrap.hidden) v.wrap.hidden = true
   }
+  if (newWrap.hidden) newWrap.dataset.by = auto ? 'auto' : 'hand'
   newWrap.hidden = false
   newButton.setAttribute('aria-current', 'true')
   syncNew()

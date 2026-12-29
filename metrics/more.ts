@@ -50,7 +50,7 @@ const bin = (bins: readonly number[], v: number) => {
 // activity: 설치 · 날(한국 시간)마다 사건이 있었는지와, 그날 「쓴」 것이 있었는지(used). 전체 기간에서 읽는다.
 export type Activity = { who: string; day: string; used: boolean }
 
-export function more(all: Row[], opts: { now: number; inPeriod: (at: number) => boolean; dayOf: (at: number) => string; days: string[]; binOf: (at: number) => string; firsts?: Record<string, string>; activity?: Activity[] }) {
+export function more(all: Row[], opts: { now: number; inPeriod: (at: number) => boolean; dayOf: (at: number) => string; days: string[]; binOf: (at: number) => string; firsts?: Record<string, string>; activity?: Activity[]; surveys?: Row[] }) {
   const { now, inPeriod, dayOf } = opts
   const rows = [...all].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.id - b.id))
   const firstOf = (who: string) => (opts.firsts?.[who] !== undefined ? Date.parse(opts.firsts[who]!) : undefined)
@@ -70,16 +70,18 @@ export function more(all: Row[], opts: { now: number; inPeriod: (at: number) => 
   const keys = Object.fromEntries((['all', 'fresh', 'old'] as const).map(g => [g, Object.fromEntries(KEY_KINDS.map(k => [k, { made: new Count(), used: new Count(), dropped: new Count(), bins: KEY_BINS.map(() => 0).concat(0), ms: [] as number[] }]))])) as Record<'all' | 'fresh' | 'old', Record<(typeof KEY_KINDS)[number], { made: Count; used: Count; dropped: Count; bins: number[]; ms: number[] }>>
   const live = { c: new Count(), bins: SESSION_BINS.map(() => 0), maxBy: new Map<string, number>(), apps: Object.fromEntries(APP_SLOTS.map(a => [a, 0])) as Record<string, number> }
   const survey = { shown: new Set<string>(), closed: new Set<string>(), answer: new Map<string, string>() }
+  // 한 물음의 답은 기간과 상관없이 설치의 마지막 답을 센다(한 설치에 한 번뿐인 물음이다). surveys: 전체 기간의 그 사건들. 없으면(시험) 받은 행에서 찾는다.
+  for (const r of opts.surveys ?? rows) {
+    const f = r.fields as Record<string, unknown>
+    if (r.type !== 'survey') continue
+    if (f.what === 'shown') survey.shown.add(r.who)
+    else if (f.what === 'closed') survey.closed.add(r.who)
+    else if (f.what === 'answered' && typeof f.choice === 'string') survey.answer.set(r.who, f.choice)
+  }
   for (const r of rows) {
     const f = r.fields as Record<string, unknown>
     const at = Date.parse(r.at)
     const n = r.n || 1
-    // 한 물음의 답은 기간과 상관없이 설치의 마지막 답을 센다(한 설치에 한 번뿐인 물음이다).
-    if (r.type === 'survey') {
-      if (f.what === 'shown') survey.shown.add(r.who)
-      else if (f.what === 'closed') survey.closed.add(r.who)
-      else if (f.what === 'answered' && typeof f.choice === 'string') survey.answer.set(r.who, f.choice)
-    }
     if (!inPeriod(at)) continue
     const dayKey = `${r.who}:${dayOf(at)}`
     if (typeof f.sid === 'string') {

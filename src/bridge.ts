@@ -1365,6 +1365,10 @@ export class Bridge {
     const other = this.threads.get(threadId)?.peer
     return hid(`t:${[this.key, other && other !== SELF_PEER ? other : this.key].sort().join('|')}:${threadId}`)
   }
+  // 게스트와의 대화(게스트가 내게 들어왔든 내가 남의 게스트 접근키로 들어갔든). 대화 보기 화면이 이 대화들에 관한 것을 세지 않게 알려 준다.
+  guestThreads(): string[] {
+    return [...this.threads.values()].filter(t => t.guest || this.peers.get(t.peer)?.guest).map(t => t.id)
+  }
   private aboutGuest(threadId: string) {
     const t = this.threads.get(threadId)
     return !!(t && this.peers.get(t.peer)?.guest)
@@ -1776,6 +1780,7 @@ export class Bridge {
 
   // 이미 이어진 세션에 「고정 허용」을 한다. 그 세션의 PC에 묶인 고정 접근키를 만들고, 그 세션이 0.18.0 이상이면 바로 보내서 그 PC가 받아 둔다.
   // 옛 판이면 보내지 못한다: 사람이 코드를 복사해 보낸다. 신원 서명을 보내지 않은 세션(옛 판)에는 묶을 PC가 없어서 하지 않는다.
+  // 수집: 여기서 만든 키는 key 사건(made · used)으로 세지 않는다. 이미 이어진 상대에게 주는 것이라 「만든 뒤 연결까지 갔나」를 볼 것이 없다.
   async allowFixed(to: string): Promise<{ id: string; code: string; sent: boolean; peer: string }> {
     const peer = await this.resolvePeer(to)
     if (isGuestIn(peer)) throw new Error(`${labelOf(peer)} joined with a guest key; a fixed access key is for colleagues in the group, not for guests`)
@@ -4631,9 +4636,12 @@ export class Bridge {
     this.tellMark(thread, 'seen_by_human')
     // 다른 보기를 골랐는데 「보낼 답」 칸이 미리 채운 그대로면 그 칸은 보내지 않는다. 고른 보기와 맞지 않는 답안이 덧붙지 않게 한다.
     // 수집: 미리 채운 답안을 어떻게 했나(갈래만).
+    // 줄바꿈 적는 법(CRLF)만 다른 것은 같은 글로 본다.
+    const same = (a: string, b: string) => a.replace(/\r\n?/g, '\n').trim() === b.replace(/\r\n?/g, '\n').trim()
+    if (picked && written && asked.draft && same(written, asked.draft)) written = undefined
+    // 보기를 고르고 답안은 보내지 않았으면 option. 답안도 함께 갔으면 그 답안을 어떻게 했는지(kept · edited · rewritten)다.
     const used = asked.draft && written ? draftUse(asked.draft, written) : undefined
-    const draftUsed = !asked.draft ? undefined : picked && (!used || used === 'kept') ? 'option' : (used ?? undefined)
-    if (picked && written && asked.draft && written.trim() === asked.draft.trim()) written = undefined
+    const draftUsed = !asked.draft ? undefined : picked && !written ? 'option' : used
     const ko = KOREAN.test(asked.question + asked.options.join('') + (written ?? ''))
     const text = decisionText(picked, written, ko)
     try {
@@ -4721,10 +4729,11 @@ export class Bridge {
 
   // 받은 글의 표시를 보낸 쪽에 돌려준다. 이 표시를 아는 상대(can 에 deliver)에게만, 같은 표시는 글마다 한 번만 보낸다.
   // ids 를 주면 그 글만, 아니면 그 대화에서 상대가 보낸 글 모두.
-  private tellMark(thread: Thread, mark: Mark, ids?: string[]) {
-    if (thread.self) return
+  // 돌려주는 값: 이번에 새로 표시를 알린 글의 수.
+  private tellMark(thread: Thread, mark: Mark, ids?: string[]): number {
+    if (thread.self) return 0
     const peer = this.peers.get(thread.peer)
-    if (!peer?.can?.includes('deliver')) return
+    if (!peer?.can?.includes('deliver')) return 0
     const msgs: string[] = []
     let oldest = Infinity
     for (const m of thread.messages) {
@@ -4733,19 +4742,23 @@ export class Bridge {
       msgs.push(m.id)
       oldest = Math.min(oldest, Date.parse(m.at) || Infinity)
     }
-    if (!msgs.length) return
+    if (!msgs.length) return 0
     if (mark !== 'received' && Number.isFinite(oldest) && !peer.guest) this.m('delay', { stage: mark === 'read_by_ai' ? 'ai_read' : 'human_seen', ms: Math.max(0, Date.now() - oldest), n: msgs.length, thread: this.mthread(thread.id), peer: this.mpeer(peer.key) })
     this.dirty()
     void this.sendOrQueue(peer, { type: 'mark', thread: thread.id, msgs: msgs.slice(-200), mark }, thread.id).catch(() => {})
+    return msgs.length
   }
 
   // 이쪽 사람의 대화 보기 화면에 이 대화들이 보였다. 보낸 쪽에 「사람에게 보임」으로 알린다.
-  seenByHuman(threadIds: string[]) {
+  // 돌려주는 값: 이번에 「사람이 봄」을 새로 알린 글의 수(이미 알린 글 · 상대 글이 없는 대화는 0).
+  seenByHuman(threadIds: string[]): number {
+    let told = 0
     for (const id of threadIds.slice(0, 200)) {
       const t = this.threads.get(id)
       if (t) this.viewed.set(id, Date.now())
-      if (t) this.tellMark(t, 'seen_by_human')
+      if (t) told += this.tellMark(t, 'seen_by_human')
     }
+    return told
   }
 
   // 상대가 돌려준 표시를 보낸 글에 적는다.

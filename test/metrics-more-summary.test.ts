@@ -91,6 +91,9 @@ test('the numbers from the events added in 0.30.0 follow their definitions', () 
   expect(m.sessions_now).toMatchObject({ samples: { n: 3, installs: 2 }, bins: [1, 1, 0, 1], max_by_install: [0, 1, 0, 1], apps: { claude: 3, codex: 9 } })
   expect(m.survey).toMatchObject({ shown: 2, answered: 1, closed: 1 })
   expect(m.survey.choices.filter(c => c.installs).map(c => [c.key, c.installs])).toEqual([['pm', 1]])
+  // 한 물음은 전체 기간에서 센다: 수집 서버가 따로 읽어 준 그 사건들(고른 기간 밖의 것도)로 센다.
+  const old = [row(A, 40 * DAY, 'survey', { what: 'shown', q: 'job' }), row(A, 40 * DAY - MIN, 'survey', { what: 'answered', q: 'job', choice: 'dev' })]
+  expect(summarize([], [], { days: 2, now: NOW, surveys: old }).more.survey).toMatchObject({ shown: 1, answered: 1, closed: 0 })
 })
 
 test('coming back within a week is counted by the week an install was first seen, from every day on record', async () => {

@@ -38,6 +38,8 @@ export interface Store {
   firsts(test: boolean): Promise<Record<string, string>>
   // 설치 · 날(한국 시간)마다: 사건이 있었고, 그날 「쓴」 것(글 · 화면 열기 · 결정 · 새 연결)이 있었는지. 전체 기간.
   activity(test: boolean): Promise<{ who: string; day: string; used: boolean }[]>
+  // 한 물음 카드의 사건 전부(전체 기간, 오래된 것부터). 설치에 한 번뿐인 물음이라 고른 기간과 상관없이 센다.
+  surveys(test: boolean): Promise<Row[]>
   raw(q: RawQuery): Promise<RawRow[]>
   errors(test: boolean): Promise<ErrorGroup[]>
   lastId(): Promise<number>
@@ -77,6 +79,9 @@ export class MemoryStore implements Store {
   }
   async rows(since: string, test: boolean, until?: string, cap = ROWS_CAP) {
     return this.events.filter(e => e.at >= since && (!until || e.at < until) && e.test === test).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.id - b.id)).slice(-(cap + 1))
+  }
+  async surveys(test: boolean) {
+    return this.events.filter(e => e.test === test && e.type === 'survey').sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.id - b.id))
   }
   async activity(test: boolean) {
     const out = new Map<string, { who: string; day: string; used: boolean }>()
@@ -188,6 +193,12 @@ export class PgStore implements Store {
   async first(test: boolean) {
     const rows = (await this.ro`select min(at) as at from coworker_metrics.events where test = ${test}`) as { at: Date | string | null }[]
     return rows[0]?.at ? new Date(rows[0].at).toISOString() : undefined
+  }
+  async surveys(test: boolean) {
+    const rows = (await this.ro`
+      select e.id, e.at, e.iid, e.type, e.n, e.fields from coworker_metrics.events e
+      where e.test = ${test} and e.type = 'survey' order by e.at, e.id limit ${ROWS_CAP}`) as { id: string | number; at: Date | string; iid: string | null; type: string; n: number; fields: MetricEvent | string }[]
+    return rows.map(r => ({ id: Number(r.id), at: new Date(r.at).toISOString(), who: whoOf(r.iid), iid: r.iid ?? undefined, type: r.type, n: r.n, fields: typeof r.fields === 'string' ? (JSON.parse(r.fields) as MetricEvent) : r.fields }))
   }
   async activity(test: boolean) {
     const rows = (await this.ro`

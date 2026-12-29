@@ -1566,7 +1566,7 @@ export function createSession(opts: SessionOptions) {
         } else if (windows.has(thread))
           return { thread, window: 'open', next: `A question window for this conversation is already open on your human's screen; wait for their answer. ${listen()}` }
         const held = auto ? { thread, status: 'checking_with_your_human' } : await b.hold(thread, note ?? 'This needs a decision, so I am asking my human. I will answer as soon as they decide.')
-        const asked: HumanQuestion = { thread, question, summary: brief, draft: draft_answer.trim(), options, recommend, at: new Date().toISOString(), text: !canAsk() || undefined, ...(auto ? { auto: true } : {}) }
+        const asked: HumanQuestion = { thread, question, summary: brief, draft: draft_answer.replace(/\r\n?/g, '\n').trim(), options, recommend, at: new Date().toISOString(), text: !canAsk() || undefined, ...(auto ? { auto: true } : {}) }
         b.waitForHuman(asked)
         startReminders(b, thread)
         if (!canAsk()) {
@@ -1869,11 +1869,13 @@ export function createSession(opts: SessionOptions) {
   }
 
   // 클라이언트가 초기화를 마치면(창을 띄울 수 있는지 알게 되면), 다시 켠 세션이 사람에게 묻던 창을 다시 띄운다.
+  let stopLive: (() => void) | undefined
   server.server.oninitialized = () => {
     if (collects) {
       const listens = channel ? 'channel' : background() ? 'background' : 'wait'
       track('session', { ...mctx(), what: 'started', listen: listens, restored: !!opts.restore })
-      noteSession(mctx())
+      stopLive?.()
+      stopLive = noteSession(mctx())
       // 채널 없이 켜져 듣기 명령으로 기다리는 Claude Code 세션.
       if (opts.hint) track('listen', { ...mctx(), what: 'no_channel' })
     }
@@ -1907,6 +1909,8 @@ export function createSession(opts: SessionOptions) {
     // 되살린 세션의 대화 보기가 열릴 때까지.
     ready: restored,
     shutdown() {
+      stopLive?.()
+      stopLive = undefined
       if (bridge && live.get(identity)?.bridge === bridge) live.delete(identity)
       closeWindows(false)
       // 보기 화면을 먼저 닫는다. 같은 세션을 다시 켤 때 그 포트가 비어 있어야 같은 주소로 열린다.

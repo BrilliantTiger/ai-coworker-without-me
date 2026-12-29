@@ -161,23 +161,25 @@ const LIVE_FRESH_MS = 25 * 60_000
 const LIVE_SAMPLE_MS = 60 * 60_000
 const LIVE_SLOTS = ['claude', 'codex', 'antigravity', 'gemini', 'other'] as const
 const liveSlot = (app: string | undefined) => (app === 'Claude Code' ? 'claude' : app === 'Codex' ? 'codex' : app === 'Antigravity' ? 'antigravity' : app === 'Gemini CLI' ? 'gemini' : 'other')
-let live: { file: string; timer: ReturnType<typeof setInterval> } | undefined
+// 한 프로세스가 세션 여럿을 띄우는 앱 모드(serve)가 있어 표시는 세션마다 따로 둔다.
+type Live = { file: string; timer: ReturnType<typeof setInterval> }
+const lives = new Set<Live>()
 let liveExit = false
-function dropLive() {
-  const l = live
-  live = undefined
-  if (!l) return
+function dropOne(l: Live) {
+  if (!lives.delete(l)) return
   clearInterval(l.timer)
   try {
     unlinkSync(l.file)
   } catch {}
 }
-// AI 도구와 이어진 세션이 한 번 부른다. ctx: 그 세션의 공통 칸(sid, app …).
-export function noteSession(ctx: MetricFields = {}, now: () => number = Date.now): void {
+function dropLive() {
+  for (const l of [...lives]) dropOne(l)
+}
+// AI 도구와 이어진 세션이 한 번 부른다. ctx: 그 세션의 공통 칸(sid, app …). 돌려주는 것을 부르면 그 세션의 표시를 지운다(세션이 끝날 때).
+export function noteSession(ctx: MetricFields = {}, now: () => number = Date.now): () => void {
   const s = state
-  if (!s) return
+  if (!s) return () => {}
   try {
-    dropLive()
     const dir = join(s.dir, 'live')
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     const file = join(dir, `${process.pid}-${randomBytes(3).toString('hex')}`)
@@ -190,13 +192,17 @@ export function noteSession(ctx: MetricFields = {}, now: () => number = Date.now
     }
     const timer = setInterval(beat, LIVE_BEAT_MS)
     timer.unref?.()
-    live = { file, timer }
+    const one: Live = { file, timer }
+    lives.add(one)
     beat()
     if (!liveExit) {
       liveExit = true
       process.on('exit', dropLive)
     }
-  } catch {}
+    return () => dropOne(one)
+  } catch {
+    return () => {}
+  }
 }
 function sampleSessions(dir: string, ctx: MetricFields, at: number) {
   const mark = `.hour-${Math.floor(at / LIVE_SAMPLE_MS)}`

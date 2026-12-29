@@ -171,6 +171,7 @@ main > .svcard { margin: 18px 0 56px; max-width: 520px; }
   }, 1500)
   // 사람의 입력: 누름 · 휠 · 글자침. 화면 코드가 스스로 굴린 것은 세지 않으려고 scroll 이 아니라 휠을 본다.
   var shownAt = document.hidden ? 0 : Date.now(), lastInput = 0, firstTold = false, pending = []
+  var isMac = /Mac|iPhone|iPad/.test(navigator.platform || '')
   function input(kind) {
     return function (e) {
       if (!e.isTrusted) return
@@ -182,7 +183,8 @@ main > .svcard { margin: 18px 0 56px; max-width: 520px; }
         var d = now - pending.shift()
         bump(d < 1000 ? 'seen_then_1s' : d < 10000 ? 'seen_then_10s' : d < 60000 ? 'seen_then_1m' : d < 600000 ? 'seen_then_10m' : 'seen_then_more')
       }
-      if (kind === 'key' && (e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'f' || e.key === 'F')) bump('find')
+      // 찾기: 맥은 Cmd+F, 그 밖은 Ctrl+F. 누르고 있어 되풀이되는 것과 Shift 를 함께 누른 것(다른 단축키)은 세지 않는다. 맥의 Ctrl+F 는 커서를 옮기는 키다.
+      if (kind === 'key' && !e.repeat && !e.altKey && !e.shiftKey && (isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && (e.key === 'f' || e.key === 'F')) bump('find')
     }
   }
   addEventListener('pointerdown', input('click'), { capture: true, passive: true })
@@ -248,13 +250,14 @@ main > .svcard { margin: 18px 0 56px; max-width: 520px; }
     }).observe(document.body, { attributes: true, attributeFilter: ['class'] })
   } catch (e) {}
   // 창이나 카드를 연 횟수와, 그 안에서 아무것도 하지 않고 닫은 횟수. 「한 것」은 그 안의 단추 · 칸을 누르거나 글을 치거나 복사한 것이다(닫기 단추와 바깥 누름은 빼고).
-  function panel(key, root, isOpen, attr) {
+  // counted: 이번에 열린 것을 셀지(화면이 스스로 연 것은 세지 않는다). 없으면 늘 센다.
+  function panel(key, root, isOpen, attr, counted) {
     if (!root) return
-    var open = false, did = false
+    var open = false, did = false, skip = false
     function check() {
       var now = isOpen()
-      if (now && !open) { open = true; did = false; bump(key + '_open') }
-      else if (!now && open) { open = false; if (!did) bump(key + '_idle') }
+      if (now && !open) { open = true; did = false; skip = !!counted && !counted(); if (!skip) bump(key + '_open') }
+      else if (!now && open) { open = false; if (!did && !skip) bump(key + '_idle') }
     }
     function act(e) {
       if (!open || !e.isTrusted) return
@@ -279,7 +282,7 @@ main > .svcard { margin: 18px 0 56px; max-width: 520px; }
   dialog('rename', 'rnbox')
   dialog('report', 'rpbox')
   var nw = document.getElementById('newwrap')
-  panel('new_conv', nw, function () { return !nw.hidden }, 'hidden')
+  panel('new_conv', nw, function () { return !nw.hidden }, 'hidden', function () { return nw.dataset.by !== 'auto' })
 })()
 // 한 물음 카드(2026-12-29 사람이 정함). 화면 안의 작은 카드다: 창이나 화면을 가리는 층이 아니고, 결정 상자 · 대화 · 글 쓰는 곳을 가리거나 밀지 않는다.
 // 넓은 창에서는 왼쪽 목록 아래에, 좁은 창이나 대화가 없을 때는 화면 맨 아래에 둔다. 보기를 누르면 그 키 하나가 세션으로 가고 카드는 사라진다. 글 칸은 없다.
@@ -338,12 +341,20 @@ main > .svcard { margin: 18px 0 56px; max-width: 520px; }
     narrow.addEventListener('change', place)
     if (board) new MutationObserver(place).observe(board, { attributes: true, attributeFilter: ['hidden'] })
     // 카드가 실제로 화면에 들어왔을 때 한 번 「보임」을 알린다.
+    var told = false
     var seen = new IntersectionObserver(function (es) {
-      if (document.hidden || !es.some(function (e) { return e.isIntersecting })) return
+      if (told || document.hidden || !es.some(function (e) { return e.isIntersecting })) return
+      told = true
       seen.disconnect()
       tell('shown')
     })
     seen.observe(card)
+    // 가려진 탭에서 열렸으면 앞으로 왔을 때 다시 본다(다시 지켜보게 하면 지금 모습으로 한 번 더 알려 준다).
+    document.addEventListener('visibilitychange', function () {
+      if (told || document.hidden || !card.isConnected) return
+      seen.unobserve(card)
+      seen.observe(card)
+    })
   } catch (e) {}
 })()
 </script>
