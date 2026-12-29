@@ -33,8 +33,19 @@
     edited: '종류나 차례를 사람이 고치는 기능이 아직 없다. 기능이 생기면 이 자리에 센다.',
     perDay: '설치마다 (기간 안에 생긴 결정 요청 수 ÷ 그 설치의 사건이 하나라도 있던 날 수)를 구해 평균한 것. 「확인만」(봤음 표시)과 「직접 할 일」은 넣지 않았다.',
     decided: '보낸 답 가운데 사람이 정한 답과 AI가 스스로 답한 것의 수. 「답 안 함」은 뺀다. (PRD 01절 문제 5)',
-    who: '설치(무작위 설치 id)와 사건을 국가 · 지역 · 언어 · AI 도구 · 모델 · effort 로 나눈 것. 사람 이름과 세션 이름은 없다. 국가 · 지역은 수집 서버가 사건을 받을 때 보낸 쪽 주소로 찾아 그 둘만 남긴 것이다(주소는 저장하지 않는다. VPN 이면 다르게 나올 수 있다. IP Geolocation by DB-IP). 언어는 그 PC 의 언어 설정, 모델과 effort 는 그 세션이 연결한 상대에게 보이는 값이다. 한 설치가 여러 값으로 보냈으면 값마다 한 번씩 센다. 0.29.0 보다 옛 판의 사건에는 언어 · 모델 · effort 가 없어 「모름」이다.',
-    features: '대화 보기 화면의 기능마다 사람이 쓴 횟수(마우스 · 터치 · 키보드 모두)와 한 번이라도 쓴 설치 수. 보여 주기만 하는 자리는 그 자리를 누른 횟수다. 한 번도 쓰이지 않은 기능은 0 으로 보인다. 화면 코드가 스스로 한 것은 세지 않는다. 0.29.0 부터 모은다.',
+    who: '설치(무작위 설치 id)와 사건을 국가 · 지역 · 언어 · AI 도구 · 모델 · effort 로 나눈 것. 사람 이름과 세션 이름은 없다. 국가 · 지역은 수집 서버가 사건을 받을 때 보낸 쪽 주소로 찾아 그 둘만 남긴 것이다(주소는 저장하지 않는다. VPN 이면 다르게 나올 수 있다. IP Geolocation by DB-IP). 언어는 그 PC 의 언어 설정, 모델과 effort 는 그 세션이 연결한 상대에게 보이는 값이다. 한 설치가 여러 값으로 보냈으면 값마다 한 번씩 센다. 0.29.0 보다 옛 판의 사건에는 언어 · 모델 · effort 가 없어 「모름」이다. 「언어(PC 환경)」는 coworker 프로세스가 물려받은 환경 값이라, 터미널이 영어 환경이면 한국어를 쓰는 사람도 en-US 로 나온다. 「화면 언어(브라우저)」는 대화 보기 화면을 연 브라우저의 언어 설정이고 화면을 연 사건에만 있다.',
+    why: '기간 안에 생긴 결정 요청(질문 창)을 세 갈래의 신호로 나눠 본 것. 한 요청이 여러 신호에 함께 잡힐 수 있어 더해서 100% 가 되지 않는다. 숫자는 「무슨 일이 있었는지」까지만 말하고 「왜」는 말하지 못한다: 갈래마다 아래에 이 숫자로 알 수 없는 것을 적었다. 쓰는 사람이 아직 적으니 건수와 설치 수를 그대로 본다.',
+    afterClose: '질문 창을 답 없이 닫은(「보낼 답」을 비운 채 닫은 것 포함) 결정 요청마다, 처음 닫은 때부터 그 요청이 끝난 때까지. 「AI 대화에서」는 창이 아니라 AI 도구의 대화에 답이 나간 것이고, 그 답이 「사람이 정함」으로 나갔는지는 같은 대화에 그때 나간 답의 표시로 가른다. 표시가 없으면 사람이 말해 AI가 옮긴 것인지 AI가 스스로 답한 것인지 알 수 없다.',
+    together: '설치(PC)마다 결정 요청이 생긴 때부터 끝난 때(답함 · 「답 안 함」 · 끝남)까지를 기다린 것으로 보고 겹친 것을 센다. 끝 사건이 없는 요청(세션이 그냥 꺼짐)은 그 세션의 마지막 사건 때까지 기다린 것으로 본다. 기간 하루 전보다 앞서 생겨 아직 기다리는 요청은 여기에 보이지 않는다(「전체 기간」으로 보면 든다).',
+    windows: '질문 창을 띄운 때부터 답 없이 닫힌 때까지를 구간으로 나눈 것. 「뜨자마자」의 기준은 정하지 않았다. 알아 둘 것: 1.5초 안에 닫힌 창은 coworker 가 「앱이 창을 띄우지 못했다」로 처리해 따로 세므로(맨 오른쪽 칸), 「1초 안」 칸은 보통 비어 있다. 질문 창은 AI 도구가 그리는 창이라 그 안에서 사람이 무엇을 눌렀는지는 모은 적이 없고 모을 수도 없다.',
+    questions: '사람이 답할 것 = 결정 요청(질문 창). AI가 답할 것 = 상대에게서 받은 질문 가운데 「사람 결정 필요」와 「답 필요 없음」 표시가 없는 것. AI 몫은 글이 아니라 대화 단위로 잇는다(글 id 는 모으지 않는다): 받은 질문 뒤에 그 대화로 나간 첫 답이 그때까지의 질문을 답한 것으로 센다.',
+    afterDecision: '사람이 답한 결정 요청마다, 답한 때부터 그 대화에 상대의 다음 글이 온 때까지. 「끝남」은 그 뒤 그 대화에 합의문이나 닫힘 글이 오간 것이다.',
+    aiThenHuman: 'AI가 스스로 보낸 답(「사람이 정함」 표시가 없는 답) 가운데, 그 뒤 같은 대화에 사람이 정한 답이 나간 횟수. 사람이 그 대화를 「열어 보기만」 한 횟수는 아직 모으지 않는다(다음 판부터).',
+    sessions: '어림이다. 설치 · 날마다 그날 사건을 보낸 세션(브릿지를 연 세션)의 수를 센 것. 세션이 꺼진 때는 모으지 않으므로 「같은 순간에 켜 둔 수」가 아니라 「그날 쓴 세션 수」다. 브릿지를 열지 않은 세션은 세지 못한다. 오른쪽 칸은 설치마다 가장 많았던 날로 나눈 것이다.',
+    withWhom: '어림이다. 사건에 실린 상대 세션(알아볼 수 없는 id)이 같은 설치(같은 PC)의 세션인지 다른 설치의 세션인지를 서버에서 이어 본 것. 「모름」은 그 상대가 기간 안에 사건을 보낸 적이 없는 것이다(옛 판, 수집 전). 게스트는 어느 사건에도 없으므로 여기에도 없다. 다른 설치가 내 다른 PC 인지, 팀 동료인지, 다른 회사 사람인지는 알 수 없다.',
+    opens: '참고로만 본다. 대화 보기 화면을 연 횟수이고, 설치가 화면을 한 번이라도 연 날마다 그날 연 횟수를 센 것이다. 많이 열었다는 것이 잘 쓴다는 뜻인지 헤맨다는 뜻인지는 이 숫자로 알 수 없다. 머문 시간은 아직 모으지 않는다(다음 판부터, 그것도 참고로만).',
+    firstRun: '기간 안에 첫 사건이 온 설치만 본다. 첫 사건부터 단계마다 처음 닿은 때까지의 가운데값. 「멈춘 설치」는 그 단계까지 차례로 닿고 다음 단계에 닿지 않은 설치다. 수집은 0.27.0(2026-12-23)부터라, 그 전부터 쓰던 설치의 첫 사건은 설치한 때가 아니라 판을 올린 뒤 처음 켠 때다. 그런 설치는 「연결됨」을 이어 둔 브릿지를 되살린 때로 센다.',
+    features: '대화 보기 화면의 기능마다 사람이 쓴 횟수(마우스 · 터치 · 키보드 모두)와 한 번이라도 쓴 설치 수. 보여 주기만 하는 자리는 그 자리를 누른 횟수다. 한 번도 쓰이지 않은 기능은 0 으로 보인다. 화면 코드가 스스로 한 것은 세지 않는다. 0.29.0 부터 모은다. 적게 눌렸다고 필요 없다는 뜻은 아니다: 못 찾아서 안 눌렀을 수도 있다.',
   }
   var PAIN = {
     'task.dismissed': '질문 창을 답 없이 닫음', 'task.reminded': '답이 없어 다시 알림', 'task.declined': '「답 안 함」으로 넘김',
@@ -187,6 +198,120 @@
     return ok ? '● 목표 안' : '◐ 목표 밖'
   }
 
+
+  // 건수와 설치 수를 함께. 쓰는 사람이 적어 비율만으로는 오해한다.
+  function cn(x, unit) { return num(x.n) + (unit || '건') + ' · 설치 ' + num(x.installs) + '곳' }
+  function sub(title) { return h('h3', 'subhead', title) }
+  var AFTER = { window: '다시 뜬 질문 창에서 답함', web: '대화 보기 화면에서 답함', chat_human: 'AI 대화에서 — 「사람이 정함」으로 나감', chat_ai: 'AI 대화에서 — 사람이 정했다는 표시 없이 나감', chat: 'AI 대화에서 — 나간 답을 찾지 못함', declined: '「답 안 함(나중에)」으로 넘김', replaced: '새 질문으로 바뀌어 끝남', bridge_closed: '브릿지를 닫아 끝남', none: '아직 답 없음' }
+  var STEPS = { connected: '연결됨', opened: '대화 보기 화면을 처음 엶', question: '첫 질문(보내거나 받음)', answer: '첫 답(보내거나 받음)' }
+  function drawWhy(d) {
+    var w = d.why, t = w.tasks
+    var wy = section('사람이 왜 답하지 못했나', DEFS.why)
+    wy.appendChild(h('p', 'lead', '기간 안에 생긴 결정 요청 ' + cn(t.created) + ' → 답함 ' + cn(t.answered) + ' · 「답 안 함」 ' + cn(t.declined) + ' · 답 없이 끝남 ' + cn(t.ended) + ' · 아직 기다림 ' + cn(t.waiting) + (t.answer_ms !== null ? ' · 답하기까지 가운데값 ' + dur(t.answer_ms) : '')))
+    var three = h('div', 'three')
+    var task = function (what) { return { type: 'task', what: what } }
+    ;[
+      ['못 봤을 수 있다', [
+        ['질문 창을 띄운 기록이 없음', w.unseen.never_shown, task('created')],
+        ['앱이 질문 창을 띄우지 못함', w.unseen.not_shown, task('dismissed')],
+        ['하루 안에 답하지 않음 (PRD ①과 같은 셈)', w.unseen.stale, task('created')],
+        ['답이 없어 다시 알림 (모두 ' + num(w.unseen.reminded.reminders) + '번)', w.unseen.reminded, task('reminded')],
+      ], '알 수 없는 것: 창이 떴어도 사람이 자리에 있었는지, 다른 창에 가렸는지. 지금은 「창을 띄웠다」까지만 안다. 대화 보기 화면에서 사람이 처음 누르거나 스크롤한 때는 다음 판부터 모을 예정이다.'],
+      ['봤지만 정하기 어려웠을 수 있다', [
+        ['질문 창을 보고 답 없이 닫음', w.hard.closed, task('dismissed')],
+        ['닫았다가 나중에 답함', w.hard.came_back, task('answered')],
+        ['「답 안 함(나중에)」으로 넘김', w.hard.declined, task('answered')],
+        ['답하기 전에 대화 원문을 엶', w.hard.opened_source, task('answered')],
+      ], '알 수 없는 것: 닫은 까닭이 판단이 어려워서인지, 바빠서 미룬 것인지. 원문을 연 것도 「요약만으로는 모자랐다」와 「그냥 확인했다」를 가르지 못한다.'],
+      ['보기에 하고 싶은 답이 없었을 수 있다', [
+        ['보기가 있던 요청', w.nofit.had_options, task('created')],
+        ['보기가 없던 요청', w.nofit.no_options, task('created')],
+        ['보기가 있는데 직접 써서 답함', w.nofit.wrote, task('answered')],
+        ['보기를 고르고 글도 덧붙임', w.nofit.both, task('answered')],
+        ['「보낼 답」을 비운 채 닫음', w.nofit.empty, task('dismissed')],
+      ], '알 수 없는 것: 직접 쓴 답이 보기에 없던 답인지, 같은 뜻을 제 말로 쓴 것인지(글은 모으지 않는다). 추천 답을 그대로 보냈는지 고쳤는지는 다음 판부터 모을 예정이다.'],
+    ].forEach(function (b) {
+      var box = h('div', 'whybox', null, sub(b[0]))
+      box.appendChild(table(['신호', '결정 요청', '설치', ''], b[1].map(function (r) { return [r[0], num(r[1].n) + '건', num(r[1].installs) + '곳', rawLink(r[0], r[2])] })))
+      box.appendChild(h('p', 'note', b[2]))
+      three.appendChild(box)
+    })
+    wy.appendChild(three)
+
+    var ac = w.after_close
+    wy.appendChild(sub('답 없이 닫은 질문은 그 뒤 어디에서, 얼마 만에 답을 받았나'))
+    wy.appendChild(h('p', 'note', DEFS.afterClose))
+    wy.appendChild(h('p', 'lead', '질문 창을 답 없이 닫은 결정 요청 ' + cn(ac)))
+    wy.appendChild(table(['그 뒤', '결정 요청', '설치', '닫은 때부터 (가운데값)', '가장 오래', ''], ac.by.map(function (x) {
+      return [AFTER[x.key] || x.key, num(x.n) + '건', num(x.installs) + '곳', dur(x.median_ms), dur(x.max_ms), rawLink(AFTER[x.key] || x.key, task(x.key === 'none' ? 'dismissed' : x.key === 'replaced' || x.key === 'bridge_closed' ? 'ended' : 'answered'))]
+    }), 'wide'))
+
+    var wn = w.windows
+    wy.appendChild(sub('질문 창이 뜬 뒤 답 없이 닫히기까지 (AI 도구별)'))
+    wy.appendChild(h('p', 'note', DEFS.windows))
+    if (!wn.by.length) wy.appendChild(h('p', 'none', '○ 기간 안에 띄운 질문 창이 없음'))
+    else wy.appendChild(table(['AI 도구', '창을 띄움', '창에서 답함', '1초 안에 닫힘', '1~3초', '3~10초', '10초 뒤', '닫은 것 가운데 답 칸이 빔', '창을 못 띄움(1.5초 안)', '설치', ''], wn.by.map(function (x) {
+      return [x.app || '모름', num(x.shown) + '번', num(x.answered) + '번', num(x.closed[0]) + '번', num(x.closed[1]) + '번', num(x.closed[2]) + '번', num(x.closed[3]) + '번', num(x.empty) + '번', num(x.not_shown) + '번', num(x.installs) + '곳', rawLink((x.app || '모름') + ' 의 닫힌 창', x.app ? { type: 'task', what: 'dismissed', app: x.app } : task('dismissed'))]
+    }), 'wide'))
+
+    var tg = w.together
+    wy.appendChild(sub('한 PC에서 결정 요청 여러 개가 함께 기다린 횟수'))
+    wy.appendChild(h('p', 'note', DEFS.together))
+    var dist = Object.keys(tg.max_by_install).sort(function (a, b) { return a - b }).map(function (k) { return k + '개까지: ' + tg.max_by_install[k] + '곳' }).join(' · ')
+    wy.appendChild(table(['무엇', '값', ''], [
+      ['기간 안에 생긴 결정 요청', num(tg.tasks) + '건', rawLink('생긴 결정 요청', task('created'))],
+      ['둘 이상이 함께 기다리기 시작한 횟수', num(tg.times) + '번', ''],
+      ['다른 요청이 기다리는 중에 새로 생긴 요청', num(tg.overlapped) + '건', ''],
+      ['한 설치에서 가장 많이 함께 기다린 수', num(tg.max) + '개', ''],
+      ['둘 이상이 함께 기다린 적이 있는 설치', num(tg.installs) + '곳 (결정 요청이 있던 설치 ' + num(t.created.installs) + '곳 가운데)', ''],
+      ['설치마다 가장 많았던 수', dist || '—', ''],
+      ['끝난 때를 모르는 요청 (세션의 마지막 사건 때까지로 봄)', num(tg.unknown_end) + '건', ''],
+    ]))
+    return wy
+  }
+  function drawFlow(d) {
+    var w = d.why, out = []
+    var q = section('받은 질문과 답: 사람이 답할 것과 AI가 답할 것', DEFS.questions)
+    var hq = w.questions.human, aq = w.questions.ai
+    q.appendChild(table(['누가 답할 것', '받음', '답함', '「답 안 함」', '답 없이 끝남', '남음', ''], [
+      ['사람 (결정 요청)', cn(hq.received), cn(hq.answered), cn(hq.declined), cn(hq.ended), cn(hq.waiting), rawLink('결정 요청', { type: 'task' })],
+      ['AI (받은 질문)', cn(aq.received), 'AI ' + cn(aq.by_ai) + ' / 사람이 정함 ' + cn(aq.by_human), '—', '—', cn(aq.waiting), rawLink('주고받은 글', { type: 'msg' })],
+    ], 'wide'))
+    out.push(q)
+    var ad = w.after_decision
+    var a = section('결정한 뒤: 그 대화의 다음 글까지', DEFS.afterDecision)
+    var names = ['1분 안', '10분 안', '1시간 안', '하루 안', '그 뒤']
+    a.appendChild(table(['무엇', '값', ''], [
+      ['사람이 답한 결정 요청', cn(ad.decided), rawLink('답한 결정 요청', { type: 'task', what: 'answered' })],
+      ['그 대화에 상대의 다음 글이 옴', cn(ad.got) + (ad.median_ms !== null ? ' · 가운데값 ' + dur(ad.median_ms) : ''), ''],
+      ['다음 글까지 걸린 시간', names.map(function (n, i) { return n + ' ' + ad.by_bin[i] + '건' }).join(' · '), ''],
+      ['그 뒤 합의문이나 닫힘으로 끝남', cn(ad.ended), ''],
+      ['아직 다음 글도 끝도 없음', cn(ad.silent), ''],
+    ]))
+    out.push(a)
+    var r = w.ai_then_human
+    var ah = section('AI가 스스로 답한 뒤 사람이 직접 다시 답함', DEFS.aiThenHuman)
+    ah.appendChild(h('p', 'lead', 'AI가 스스로 보낸 답 ' + cn(r.ai, '개') + ' 가운데, 그 뒤 같은 대화에 사람이 정한 답이 나간 것 ' + cn(r.human_after, '번')))
+    ah.appendChild(chart(d.days.map(function (day) { var x = r.daily[day]; return { day: day, value: x.human_after, label: ['그날 AI가 스스로 보낸 답 ' + x.ai + '개', '그 가운데 뒤에 사람이 다시 답함 ' + x.human_after + '번'] } }), { fmt: function (v) { return String(Math.round(v)) }, pick: { type: 'msg' }, title: '날마다 AI가 답한 뒤 사람이 다시 답한 횟수' }))
+    out.push(ah)
+    var fr = w.first_run
+    var f = section('처음 쓰는 설치의 흐름', DEFS.firstRun)
+    f.appendChild(h('p', 'lead', '기간 안에 첫 사건이 온 설치 ' + num(fr.installs) + '곳 · 그 전부터 보이던 설치 ' + num(fr.old_installs) + '곳(이 표에 넣지 않음)'))
+    f.appendChild(table(['단계', '닿은 설치', '첫 사건부터 (가운데값)', '여기서 멈춘 설치'], [['첫 사건 (처음 켬)', num(fr.installs) + '곳', '—', num(fr.stopped_at_start) + '곳']].concat(fr.steps.map(function (s) {
+      return [STEPS[s.key] || s.key, num(s.reached) + '곳', dur(s.median_ms), s.key === 'answer' ? '—' : num(s.stopped) + '곳']
+    }))))
+    out.push(f)
+    var vo = w.viewer_opens
+    var o = section('참고: 대화 보기 화면을 하루에 연 횟수', DEFS.opens)
+    o.appendChild(table(['무엇', '값', ''], [
+      ['화면을 연 횟수', cn(vo, '번'), rawLink('화면을 연 사건', { type: 'viewer', what: 'opened' })],
+      ['화면을 연 날 (설치 · 날)', num(vo.install_days) + '일', ''],
+      ['연 날 하루에 연 횟수', vo.per_day_median === null ? '—' : '가운데값 ' + num(vo.per_day_median) + '번 · 가장 많은 날 ' + num(vo.per_day_max) + '번', ''],
+    ]))
+    out.push(o)
+    return out
+  }
+
   function draw(d) {
     app.textContent = ''
     var p = d.prd
@@ -201,7 +326,7 @@
     }
     if (d.period) {
       var span = Math.round((Date.parse(d.period.to + 'T00:00:00Z') - Date.parse(d.period.from + 'T00:00:00Z')) / 86400000) + 1
-      app.appendChild(h('p', 'note period', '기간 ' + d.period.from + ' ~ ' + d.period.to + ' (' + span + '일, 끝일 포함, 한국 시간)' + (binEnd ? ' · 날이 많아 그래프는 주 단위(월요일부터)로 묶었습니다.' : '')))
+      app.appendChild(h('p', 'note period', '기간 ' + d.period.from + ' ~ ' + d.period.to + ' (' + span + '일, 끝일 포함, 한국 시간)' + (daysSel.value === 'all' ? ' · 「전체 기간」은 첫 사건이 온 날부터 오늘까지입니다.' : '') + (binEnd ? ' · 날이 많아 그래프는 주 단위(월요일부터)로 묶었습니다.' : '')))
       if (d.period.truncated) app.appendChild(h('p', 'note warn', '▲ 이 기간의 사건이 너무 많아 가장 오래된 쪽이 숫자에서 빠졌습니다(새것부터 20만 행까지만 셉니다). 기간을 좁혀 보세요.'))
     }
     if (!d.events) {
@@ -210,17 +335,19 @@
         h('p', '', '수집은 늘 켜져 있습니다. 0.27.0 이상인 coworker 세션이 켜지면 여기에 숫자가 나타납니다.')))
       return
     }
+    // ── 사람이 왜 답하지 못했나 ──
+    if (d.why) app.appendChild(drawWhy(d))
     // ── PRD 성공 기준 다섯 ──
     var hero = h('section', 'hero')
     hero.appendChild(h('h2', '', 'PRD 성공 기준'))
     hero.appendChild(h('p', 'heronote', '채연님 PRD 07절의 다섯 가지. 목표는 초안이고, 숫자 아래에 어떻게 셌는지 적었습니다. 설치 ' + d.installs.n + '개. 모든 설치에서 똑같이 모은 것이고, 사람을 가리는 이름은 없습니다.'))
     var figs = h('div', 'figs')
     ;[
-      ['① 놓친 할 일', pct(p.stale.value), '목표 10% 이하', state(p.stale.value, 0.1, true), p.stale.den ? p.stale.den + '개 가운데 ' + p.stale.num + '개' : ''],
-      ['② 상황 파악', dur(p.grasp.median_ms), '목표 30초 이내 · 근사치', state(p.grasp.median_ms, 30000, true), p.grasp.n ? p.grasp.n + '번 잰 가운데값' : ''],
-      ['③ 원문 의존', pct(p.opened.value), '목표 30% 이하', state(p.opened.value, 0.3, true), p.opened.den ? '답한 ' + p.opened.den + '개 가운데 ' + p.opened.num + '개' : ''],
+      ['① 놓친 할 일', pct(p.stale.value), '목표 10% 이하', state(p.stale.value, 0.1, true), p.stale.den ? p.stale.den + '개 가운데 ' + p.stale.num + '개 · 설치 ' + (p.stale.installs || 0) + '곳' : ''],
+      ['② 상황 파악', dur(p.grasp.median_ms), '목표 30초 이내 · 근사치', state(p.grasp.median_ms, 30000, true), p.grasp.n ? p.grasp.n + '번 잰 가운데값 · 설치 ' + (p.grasp.installs || 0) + '곳' : ''],
+      ['③ 원문 의존', pct(p.opened.value), '목표 30% 이하', state(p.opened.value, 0.3, true), p.opened.den ? '답한 ' + p.opened.den + '개 가운데 ' + p.opened.num + '개 · 설치 ' + (p.opened.installs || 0) + '곳' : ''],
       ['④ 잘못된 구분', '—', '목표 10% 이하', '○ 아직 수집 불가(기능 없음)', ''],
-      ['⑤ 하루 할 일 수', num(p.perDay.value, 1), '목표 없음 · 늘어나는지 본다', p.perDay.value === null ? '○ 아직 자료 없음' : '', p.perDay.n ? '기간 안에 ' + p.perDay.n + '개' : ''],
+      ['⑤ 하루 할 일 수', num(p.perDay.value, 1), '목표 없음 · 늘어나는지 본다', p.perDay.value === null ? '○ 아직 자료 없음' : '', p.perDay.n ? '기간 안에 ' + p.perDay.n + '개 · 설치 ' + d.installs.n + '곳의 평균' : ''],
     ].forEach(function (f) {
       figs.appendChild(h('div', 'fig', null, h('div', 'figname', f[0]), h('div', 'fignum', f[1]), h('div', 'figstate', f[3]), h('div', 'figmeta', f[2]), h('div', 'figmeta', f[4])))
     })
@@ -233,7 +360,7 @@
     grid.appendChild(a)
     var b = section('② 상황 파악 시간 (근사치)', DEFS.grasp, 'PRD ② 상황 파악 시간')
     b.appendChild(chart(d.days.map(function (day) { var v = p.grasp.daily[day]; return { day: day, value: v === null ? null : v / 1000, label: [v === null ? '잰 것 없음' : '가운데값 ' + dur(v)] } }), { target: 30, targetLabel: '목표 30초', fmt: function (v) { return Math.round(v) + '초' }, zero: true, pick: { type: 'viewer', what: 'first_action' }, title: '날마다 상황 파악 시간의 가운데값' }))
-    b.appendChild(h('p', 'note', '30초 안에 첫 행동을 한 비율: ' + pct(p.grasp.within)))
+    b.appendChild(h('p', 'note', '30초 안에 첫 행동을 한 비율: ' + pct(p.grasp.within) + (p.grasp.n ? ' (' + p.grasp.n + '번 가운데 ' + (p.grasp.within_n || 0) + '번 · 설치 ' + (p.grasp.installs || 0) + '곳)' : '')))
     grid.appendChild(b)
     var c = section('③ 답하기 전에 원문을 연 비율', DEFS.opened, 'PRD ③ 답하기 전에 원문을 연 비율')
     c.appendChild(chart(d.days.map(function (day) { var x = p.opened.daily[day]; return { day: day, value: x.den ? x.num / x.den : null, label: [x.den ? pct(x.num / x.den) + ' (' + x.num + '/' + x.den + ')' : '답한 결정 요청 없음'] } }), { max: 1, target: 0.3, targetLabel: '목표 30%', fmt: pct, zero: true, pick: { type: 'task', what: 'answered' }, title: '날마다 답하기 전에 원문을 연 비율' }))
@@ -245,7 +372,7 @@
     f.appendChild(h('p', 'none', '○ 아직 수집 불가(기능 없음)'))
     grid.appendChild(f)
     var g = section('사람이 정함과 AI가 스스로 답함', DEFS.decided, 'PRD ④ 대신: 사람이 정한 답과 AI 가 스스로 한 답')
-    g.appendChild(h('p', 'legend', null, h('span', 'key navy', ''), h('span', '', '사람이 정함 ' + p.decided.human + '개'), h('span', 'key coral', ''), h('span', '', 'AI가 스스로 답함 ' + p.decided.ai + '개'), h('span', 'ratio', '사람이 정한 비율 ' + pct(p.decided.value))))
+    g.appendChild(h('p', 'legend', null, h('span', 'key navy', ''), h('span', '', '사람이 정함 ' + p.decided.human + '개'), h('span', 'key coral', ''), h('span', '', 'AI가 스스로 답함 ' + p.decided.ai + '개'), h('span', 'ratio', '사람이 정한 비율 ' + pct(p.decided.value) + ' (' + (p.decided.human + p.decided.ai) + '개 가운데 ' + p.decided.human + '개 · 설치 ' + (p.decided.installs || 0) + '곳)')))
     g.appendChild(chart(d.days.map(function (day) { var x = p.decided.daily[day]; return { day: day, value: x.human, second: x.ai, label: ['사람이 정함 ' + x.human + '개', 'AI가 스스로 답함 ' + x.ai + '개'] } }), { fmt: function (v) { return String(Math.round(v)) }, pick: { type: 'msg' }, title: '날마다 사람이 정한 답과 AI가 스스로 답한 수' }))
     grid.appendChild(g)
     app.appendChild(grid)
@@ -258,12 +385,14 @@
     u.appendChild(h('p', 'note', '세션의 합은 날마다의 세션 수를 더한 것입니다(이틀 켜 둔 세션은 2).'))
     app.appendChild(u)
 
+    if (d.why) drawFlow(d).forEach(function (x) { app.appendChild(x) })
+
     // ── 누가 쓰나(익명) ──
     var wh = section('누가 쓰나 (익명)', DEFS.who, '누가 쓰나: 국가 · 언어 · 모델마다 설치와 사건')
-    var WHO = [['country', '국가'], ['region', '지역'], ['lang', '언어'], ['app', 'AI 도구'], ['model', '모델'], ['effort', 'effort']]
+    var WHO = [['country', '국가'], ['region', '지역'], ['lang', '언어 (PC 환경)'], ['ui_lang', '화면 언어 (브라우저)'], ['app', 'AI 도구'], ['model', '모델'], ['effort', 'effort']]
     var wgrid = h('div', 'two')
     WHO.forEach(function (w) {
-      var list = (d.segments && d.segments[w[0]]) || []
+      var list = (w[0] === 'ui_lang' ? d.ui_lang : d.segments && d.segments[w[0]]) || []
       var most = list.reduce(function (m, x) { return Math.max(m, x.installs) }, 1)
       var box = h('div', 'whobox', null, h('h3', '', w[1]))
       if (!list.length) box.appendChild(h('p', 'none', '○ 기간 안에 없음'))
@@ -272,13 +401,23 @@
         var pick = {}
         // 지역은 「국가 · 지역」으로 적혀 있다. 원본 행은 국가와 지역 이름으로 거른다(다른 나라에 같은 이름의 지역이 있다).
         if (w[0] === 'region') { pick.country = x.value.replace(/ · .*$/, ''); pick.region = x.value.replace(/^[^·]*· /, '') }
+        else if (w[0] === 'ui_lang') pick = { type: 'viewer', what: 'opened' }
         else pick[w[0]] = x.value
-        return [name, num(x.installs), num(x.events), bar(x.installs / most, name + ' 설치 ' + x.installs + '개'), x.value ? rawLink(w[1] + ' ' + name, pick) : '']
+        return [name, num(x.installs), num(x.events), bar(x.installs / most, name + ' 설치 ' + x.installs + '개'), x.value || w[0] === 'ui_lang' ? rawLink(w[1] + ' ' + name, pick) : '']
       })))
       if (list.length > 30) box.appendChild(h('p', 'note', '많은 것부터 30개를 보였습니다. 나머지는 분석 화면에서 봅니다.'))
       wgrid.appendChild(box)
     })
     wh.appendChild(wgrid)
+    if (d.why) {
+      var ss = d.why.sessions, ww = d.why.with_whom
+      wh.appendChild(sub('하루에 쓴 세션 수 (설치마다)'))
+      wh.appendChild(h('p', 'note', DEFS.sessions))
+      wh.appendChild(table(['그날 쓴 세션', '설치 · 날', '가장 많았던 날이 여기인 설치'], ss.bins.map(function (b, i) { return [b + '개', num(ss.install_days[i]) + '일', num(ss.installs[i]) + '곳'] })))
+      wh.appendChild(sub('누구의 AI와 연결하나'))
+      wh.appendChild(h('p', 'note', DEFS.withWhom))
+      wh.appendChild(table(['상대 세션', '상대 수', '그런 설치'], [['같은 설치(같은 PC)의 다른 세션', ww.same], ['다른 설치의 세션', ww.other], ['모름', ww.unknown]].map(function (r) { return [r[0], num(r[1].n) + '개', num(r[1].installs) + '곳'] })))
+    }
     app.appendChild(wh)
 
     // ── 기능별 사용 ──

@@ -1,5 +1,6 @@
 import { FEATURES } from './features'
 import type { ErrorGroup, Row } from './store'
+import { why } from './why'
 
 // 대시보드가 그리는 집계. 사건 행에서 그때그때 센다. 사람을 가리는 이름은 없다: 묶는 단위는 설치(무작위 설치 id)다.
 // 지표마다 어떻게 셌는지는 대시보드(metrics/dashboard/app.js 의 DEFS)에 한 줄씩 적혀 있고, 여기의 계산이 그 정의다.
@@ -46,7 +47,7 @@ const weekOf = (day: string) => {
 }
 
 // 기간: days(오늘까지 며칠) 또는 from ~ to(둘 다 그날을 포함한다. 한국 시간의 날).
-export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days?: number; from?: string; to?: string; now?: number; lastId?: number; truncated?: boolean }) {
+export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days?: number; from?: string; to?: string; now?: number; lastId?: number; truncated?: boolean; firsts?: Record<string, string> }) {
   const now = opts.now ?? Date.now()
   const to = opts.to ?? dayOf(now)
   const asked = opts.from ?? dayOf(dayStart(to) - ((opts.days ?? 14) - 1) * DAY)
@@ -122,6 +123,7 @@ export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days?: numb
   const graspDaily = perDay(() => [] as number[])
   const graspBy: Record<string, number[]> = {}
   const decided = { human: 0, ai: 0, daily: perDay(() => ({ human: 0, ai: 0 })) }
+  const decidedWho = new Set<string>()
   const usage = perDay(() => ({ questions: 0, answers: 0, notes: 0, agreements: 0, handoffs: 0, received: 0, sessions: 0, bridges: 0, connections: 0 }))
   const sessions = perDay(() => new Set<string>())
   const delays = { ai_read: [] as number[], human_seen: [] as number[] }
@@ -142,6 +144,8 @@ export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days?: numb
   const reports: Record<string, unknown>[] = []
   // 누가 쓰나(익명): 칸마다 값별 설치 수와 사건 수. 설치는 무작위 설치 id 다. 값이 없는 사건은 「모름」('')으로 센다.
   const WHO = ['country', 'region', 'lang', 'app', 'model', 'effort'] as const
+  // 화면 언어: 대화 보기 화면을 연 브라우저의 언어 설정. 화면을 연 사건에만 있다(0.29.0 부터).
+  const uiLang = new Map<string, { events: number; installs: Set<string> }>()
   const who = Object.fromEntries(WHO.map(k => [k, new Map<string, { events: number; installs: Set<string> }>()])) as Record<(typeof WHO)[number], Map<string, { events: number; installs: Set<string> }>>
   // 대화 보기 화면의 기능마다 쓴 횟수와 쓴 설치. 한 번도 쓰이지 않은 기능도 0 으로 남는다.
   const uses = new Map(FEATURES.map(x => [x.id as string, { n: 0, installs: new Set<string>(), daily: perDay(() => 0) }]))
@@ -176,6 +180,13 @@ export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days?: numb
       x.events += n
       x.installs.add(r.who)
     }
+    if (r.type === 'viewer' && f.what === 'opened') {
+      const v = typeof f.ui_lang === 'string' ? f.ui_lang : ''
+      const x = uiLang.get(v) ?? { events: 0, installs: new Set<string>() }
+      uiLang.set(v, x)
+      x.events += n
+      x.installs.add(r.who)
+    }
     const u = usage[d]!
     if (typeof f.sid === 'string') sessions[d]!.add(`${r.who}:${f.sid}`)
     if (r.type === 'msg') {
@@ -189,6 +200,7 @@ export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days?: numb
       if (f.dir === 'out' && f.kind === 'answer' && f.declined !== true) {
         const who = f.by === 'human' ? 'human' : 'ai'
         decided[who] += n
+        decidedWho.add(r.who)
         decided.daily[d]![who] += n
       }
     } else if (r.type === 'bridge' && f.what === 'opened') u.bridges += n
@@ -223,16 +235,19 @@ export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days?: numb
     installs: { n: installs.length, byVersion: installsByVersion },
     events: rows.length,
     prd: {
-      stale: { value: ratio(stale.num, stale.den), target: 0.1, ...stale },
-      grasp: { median_ms: median(grasp), target_ms: 30_000, n: grasp.length, within: ratio(grasp.filter(x => x <= 30_000).length, grasp.length), daily: Object.fromEntries(days.map(d => [d, median(graspDaily[d]!)])), byInstall: Object.fromEntries(Object.entries(graspBy).map(([k, v]) => [k, median(v)])) },
-      opened: { value: ratio(opened.num, opened.den), target: 0.3, ...opened },
+      stale: { value: ratio(stale.num, stale.den), target: 0.1, ...stale, installs: Object.keys(stale.byInstall).length },
+      grasp: { median_ms: median(grasp), target_ms: 30_000, n: grasp.length, installs: Object.keys(graspBy).length, within_n: grasp.filter(x => x <= 30_000).length, within: ratio(grasp.filter(x => x <= 30_000).length, grasp.length), daily: Object.fromEntries(days.map(d => [d, median(graspDaily[d]!)])), byInstall: Object.fromEntries(Object.entries(graspBy).map(([k, v]) => [k, median(v)])) },
+      opened: { value: ratio(opened.num, opened.den), target: 0.3, ...opened, installs: Object.keys(opened.byInstall).length },
       edited: { available: false },
       perDay: { value: rates.length ? rates.reduce((a, b) => a + b, 0) / rates.length : null, n: created.n, daily: created.daily, byInstall: perPerson },
-      decided: { value: ratio(decided.human, decided.human + decided.ai), ...decided },
+      decided: { value: ratio(decided.human, decided.human + decided.ai), ...decided, installs: decidedWho.size },
     },
     usage: { daily: usage, totals, decide_ms: median(decideMs), ai_read_ms: median(delays.ai_read), human_seen_ms: median(delays.human_seen), down_ms: median(downMs) },
     records,
     segments: Object.fromEntries(WHO.map(k => [k, [...who[k]].map(([value, x]) => ({ value, events: x.events, installs: x.installs.size })).sort((a, b) => b.installs - a.installs || b.events - a.events || (a.value < b.value ? -1 : 1))])),
+    ui_lang: [...uiLang].map(([value, x]) => ({ value, events: x.events, installs: x.installs.size })).sort((a, b) => b.installs - a.installs || b.events - a.events || (a.value < b.value ? -1 : 1)),
+    // 사람이 왜 답하지 못했나와 그 둘레(metrics/why.ts). 기간 하루 앞의 행까지 보고, 숫자는 기간 안의 것만 센다.
+    why: why(all, { now, days, firsts: opts.firsts, inPeriod: at => inDays.has(dayOf(at)), binOf: at => binOf(dayOf(at)), dayOf }),
     features: FEATURES.map(x => ({ ...x, n: uses.get(x.id)!.n, installs: uses.get(x.id)!.installs.size, daily: uses.get(x.id)!.daily })),
     pain: [...pain].map(([key, p]) => ({ key, n: p.n, installs: p.installs.size, daily: p.daily, detail: p.detail })).sort((a, b) => b.n - a.n),
     reports: reports.sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 200),

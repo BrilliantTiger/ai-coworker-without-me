@@ -110,6 +110,7 @@ tr:last-child td { border-bottom: 0; }
   .figs { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 0; }
   .fig:nth-child(odd) { padding-left: 0; border-left: 0; }
   .two { grid-template-columns: minmax(0, 1fr); }
+  .three { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 480px) {
   .top { padding: 24px 16px 16px; }
@@ -151,3 +152,9 @@ tr:last-child td { border-bottom: 0; }
 .whobox h3 { margin: 14px 0 6px; font-size: 15px; }
 /* 좁은 창: 표의 한글 칸이 글자마다 끊기지 않게 낱말 단위로 줄을 바꾼다(넘치면 표가 옆으로 밀린다). */
 .scroll th, .scroll td { word-break: keep-all; }
+
+/* 사람이 왜 답하지 못했나: 세 갈래를 나란히. 좁으면 한 줄씩. */
+.three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 36px; }
+.subhead { margin: 26px 0 6px; font-size: 15px; }
+.whybox .subhead { margin-top: 14px; }
+.lead { margin: 0 0 12px; max-width: 90ch; font-variant-numeric: tabular-nums; }
