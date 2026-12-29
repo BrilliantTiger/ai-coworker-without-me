@@ -17070,6 +17070,30 @@ function fileText(bytes) {
     }
   return utf8Text(bytes);
 }
+function windowAnswer(raw, draft) {
+  const text = raw.replace(/\r\n?|\u2028|\u2029/g, `
+`);
+  return draft?.includes("\uFFFD") ? text : text.replace(/\uFFFD/g, `
+`);
+}
+function draftUse(draft, written) {
+  const words = (s) => s.split(/\s+/).filter(Boolean);
+  const a = words(draft), b = words(written);
+  if (a.join(" ") === b.join(" "))
+    return "kept";
+  const left = new Map;
+  for (const w of b)
+    left.set(w, (left.get(w) ?? 0) + 1);
+  let kept = 0;
+  for (const w of a) {
+    const n = left.get(w) ?? 0;
+    if (n > 0) {
+      kept++;
+      left.set(w, n - 1);
+    }
+  }
+  return a.length > 0 && kept * 2 > a.length ? "edited" : "rewritten";
+}
 
 // src/guest.ts
 var PRIVATE_OR_VPN_IPV4 = /(?<![\d.])(?:10(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}|192\.168(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){2}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){2})(?![\d.])/;
@@ -17332,6 +17356,49 @@ var VIEWER_FEATURES = [
   "new_with_peer",
   "report"
 ];
+var VIEWER_COUNTS = [
+  "open_conv",
+  "open_ai_answered",
+  "follow_jump",
+  "follow_back_3s",
+  "follow_back_10s",
+  "follow_back_60s",
+  "live_lost",
+  "find",
+  "seen_active",
+  "seen_idle",
+  "seen_then_1s",
+  "seen_then_10s",
+  "seen_then_1m",
+  "seen_then_10m",
+  "seen_then_more",
+  "key_issue_open",
+  "key_issue_idle",
+  "rename_open",
+  "rename_idle",
+  "new_conv_open",
+  "new_conv_idle",
+  "report_open",
+  "report_idle"
+];
+var WIDTHS = ["narrow", "medium", "wide"];
+var CONV_BINS = ["0", "1-2", "3-5", "6-10", "11-20", "21-50", "51+"];
+var convBin = (n) => n <= 0 ? "0" : n <= 2 ? "1-2" : n <= 5 ? "3-5" : n <= 10 ? "6-10" : n <= 20 ? "11-20" : n <= 50 ? "21-50" : "51+";
+var SURVEY = {
+  q: "job",
+  ask: "\uC8FC\uB85C \uC5B4\uB5A4 \uC77C\uC744 \uD558\uC2DC\uB098\uC694?",
+  choices: [
+    { key: "dev", label: "\uAC1C\uBC1C" },
+    { key: "pm", label: "\uAE30\uD68D \xB7 PM" },
+    { key: "design", label: "\uB514\uC790\uC778" },
+    { key: "data", label: "\uB370\uC774\uD130 \uBD84\uC11D \xB7 \uC5F0\uAD6C" },
+    { key: "biz", label: "\uB9C8\uCF00\uD305 \xB7 \uC601\uC5C5 \xB7 \uC6B4\uC601" },
+    { key: "exec", label: "\uACBD\uC601 \xB7 \uB300\uD45C" },
+    { key: "student", label: "\uD559\uC0DD" },
+    { key: "other", label: "\uADF8 \uBC16" }
+  ]
+};
+var SURVEY_KEYS = SURVEY.choices.map((c) => c.key);
 var COMMON = {
   at: { k: "text", max: 30 },
   v: { k: "name", max: 20 },
@@ -17373,6 +17440,7 @@ var EVENTS = {
     surface: en("window", "web", "chat", "os"),
     how: en("answered", "declined", "closed", "empty", "not_shown", "bridge_closed"),
     picked: en("option", "written", "both"),
+    draft_use: en("kept", "edited", "rewritten", "option"),
     ms: int2(),
     reminders: int2(1e5),
     opened_source: bool,
@@ -17384,7 +17452,7 @@ var EVENTS = {
     source: id,
     peer: id
   },
-  viewer: { what: en("opened", "first_action", "error", "script_error", "use"), feature: en(...VIEWER_FEATURES), ui_lang: { k: "lang" }, action: en("decide", "seen", "say", "ask", "code", "pin", "group", "fixed", "report", "other"), ms: int2(), status: int2(999), name: name(40), line: int2(1e6) },
+  viewer: { what: en("opened", "first_action", "error", "script_error", "use", "state", "first_input", "count", "visit"), feature: en(...VIEWER_FEATURES), key: en(...VIEWER_COUNTS), width: en(...WIDTHS), follow: bool, motion: bool, convs: en(...CONV_BINS), input: en("click", "wheel", "key"), min: int2(1e5), ui_lang: { k: "lang" }, action: en("decide", "seen", "say", "ask", "code", "pin", "group", "fixed", "report", "other"), ms: int2(), status: int2(999), name: name(40), line: int2(1e6) },
   link: {
     what: en("down", "still_down", "up", "connect_failed", "rejoin_failed", "cannot_rejoin", "rejoined", "relay_error", "relay_ok", "pc_paused", "pc_moved", "clock_differs", "undelivered", "refused_in", "refused_out", "peer_ai_silent"),
     kind: en(...ERROR_KINDS),
@@ -17402,6 +17470,9 @@ var EVENTS = {
   restore: { what: en("failed") },
   rename: { who: en("self", "other", "by_other"), result: en("delivered", "queued") },
   spool: { what: en("dropped") },
+  key: { what: en("made", "used", "dropped"), kind: en("group", "private", "fixed"), ms: int2() },
+  install: { what: en("sessions"), sessions: int2(1e4), claude: int2(1e4), codex: int2(1e4), antigravity: int2(1e4), gemini: int2(1e4), other: int2(1e4) },
+  survey: { what: en("shown", "answered", "closed"), q: en(SURVEY.q), choice: en(...SURVEY_KEYS) },
   error: { name: name(60), code: name(40), where: name(60), stack: { k: "text", max: MAX_STACK }, msg: { k: "text", max: MAX_ERROR_MSG }, fp: id, fatal: bool },
   report: { kind: en(...REPORT_KINDS), text: { k: "text", max: MAX_REPORT }, screen: name(40), via: en("viewer", "ai") }
 };
@@ -17533,6 +17604,7 @@ function stopMetrics() {
   state = undefined;
   if (!s)
     return;
+  dropLive();
   clearTimeout(s.timer);
   clearInterval(s.adopter);
   for (const b of s.bursts.values())
@@ -17563,6 +17635,132 @@ function aboutModel(raw) {
     return s && !findComputerInfo({ about: String(raw) }).length && !findSecrets({ about: String(raw) }).length ? s : undefined;
   } catch {
     return;
+  }
+}
+var LIVE_BEAT_MS = 10 * 60000;
+var LIVE_FRESH_MS = 25 * 60000;
+var LIVE_SAMPLE_MS = 60 * 60000;
+var LIVE_SLOTS = ["claude", "codex", "antigravity", "gemini", "other"];
+var liveSlot = (app) => app === "Claude Code" ? "claude" : app === "Codex" ? "codex" : app === "Antigravity" ? "antigravity" : app === "Gemini CLI" ? "gemini" : "other";
+var live;
+var liveExit = false;
+function dropLive() {
+  const l = live;
+  live = undefined;
+  if (!l)
+    return;
+  clearInterval(l.timer);
+  try {
+    unlinkSync(l.file);
+  } catch {}
+}
+function noteSession(ctx = {}, now = Date.now) {
+  const s = state;
+  if (!s)
+    return;
+  try {
+    dropLive();
+    const dir = join2(s.dir, "live");
+    mkdirSync4(dir, { recursive: true, mode: 448 });
+    const file = join2(dir, `${process.pid}-${randomBytes(3).toString("hex")}`);
+    const slot = liveSlot(typeof ctx.app === "string" ? ctx.app : undefined);
+    const beat = () => {
+      try {
+        writeFileSync3(file, slot, { mode: 384 });
+        sampleSessions(dir, ctx, now());
+      } catch {}
+    };
+    const timer = setInterval(beat, LIVE_BEAT_MS);
+    timer.unref?.();
+    live = { file, timer };
+    beat();
+    if (!liveExit) {
+      liveExit = true;
+      process.on("exit", dropLive);
+    }
+  } catch {}
+}
+function sampleSessions(dir, ctx, at) {
+  const mark = `.hour-${Math.floor(at / LIVE_SAMPLE_MS)}`;
+  try {
+    writeFileSync3(join2(dir, mark), "", { flag: "wx", mode: 384 });
+  } catch {
+    return;
+  }
+  const counts = {};
+  let sessions = 0;
+  for (const name of readdirSync(dir)) {
+    const path = join2(dir, name);
+    try {
+      if (name.startsWith(".hour-")) {
+        if (name !== mark)
+          unlinkSync(path);
+        continue;
+      }
+      const age = at - statSync(path).mtimeMs;
+      if (age > 24 * 60 * 60000)
+        unlinkSync(path);
+      if (age > LIVE_FRESH_MS)
+        continue;
+      const slot = readFileSync2(path, "utf8").trim();
+      const key = LIVE_SLOTS.includes(slot) ? slot : "other";
+      counts[key] = (counts[key] ?? 0) + 1;
+      sessions++;
+    } catch {}
+  }
+  track("install", { ...ctx, what: "sessions", sessions, ...counts });
+}
+var SURVEY_REPICK_MS = 60000;
+function readSurvey(s) {
+  try {
+    const v = JSON.parse(readFileSync2(join2(s.dir, "survey.json"), "utf8"));
+    return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+  } catch {
+    return {};
+  }
+}
+function surveyPending() {
+  const s = state;
+  if (!s)
+    return false;
+  const v = readSurvey(s);
+  return !v.answered && !v.closed;
+}
+function noteSurvey(what, choice, ctx = {}) {
+  const s = state;
+  if (!s)
+    return false;
+  try {
+    const v = readSurvey(s);
+    const at = new Date().toISOString();
+    const fields = { ...ctx, q: SURVEY.q };
+    if (what === "shown") {
+      if (v.shown || v.answered || v.closed)
+        return false;
+      v.shown = at;
+      fields.what = "shown";
+    } else if (what === "answered") {
+      if (typeof choice !== "string" || !SURVEY_KEYS.includes(choice) || v.closed)
+        return false;
+      if (v.answered && (Date.now() - Date.parse(v.answered) > SURVEY_REPICK_MS || v.choice === choice))
+        return false;
+      v.answered ??= at;
+      v.choice = choice;
+      fields.what = "answered";
+      fields.choice = choice;
+    } else if (what === "closed") {
+      if (v.closed || v.answered)
+        return false;
+      v.closed = at;
+      fields.what = "closed";
+    } else
+      return false;
+    writeFileSync3(join2(s.dir, "survey.json"), `${JSON.stringify(v)}
+`, { mode: 384 });
+    track("survey", fields);
+    return true;
+  } catch {
+    return false;
   }
 }
 function track(t, fields = {}) {
@@ -18779,7 +18977,7 @@ class Bridge {
           m.noAnswer = true;
     b.outbox = saved.outbox.filter((o) => b.peers.has(o.peer));
     for (const t of saved.tokens)
-      b.tokens.set(t.token, { expires: t.expires ?? Infinity, private: !!t.private || !!t.outside || !!t.guest, outside: t.outside || undefined, guest: t.guest || undefined });
+      b.tokens.set(t.token, { expires: t.expires ?? Infinity, private: !!t.private || !!t.outside || !!t.guest, outside: t.outside || undefined, guest: t.guest || undefined, made: t.made });
     for (const u of saved.used ?? [])
       if (typeof u?.token === "string" && typeof u.key === "string")
         b.used.set(u.token, { key: u.key, private: !!u.private || !!u.outside || !!u.guest, outside: u.outside || undefined, guest: u.guest || undefined });
@@ -18888,7 +19086,7 @@ class Bridge {
       peers: [...this.peers.values()].map(savedPeer),
       threads: [...this.threads.values()],
       outbox: this.outbox.filter((o) => o.payload.type !== "peer_req" && o.payload.type !== "peer_res"),
-      tokens: [...this.tokens].filter(([, t]) => t.expires > Date.now()).map(([token, t]) => ({ token, expires: Number.isFinite(t.expires) ? t.expires : null, private: t.private, outside: t.outside || undefined, guest: t.guest || undefined })),
+      tokens: [...this.tokens].filter(([, t]) => t.expires > Date.now()).map(([token, t]) => ({ token, expires: Number.isFinite(t.expires) ? t.expires : null, private: t.private, outside: t.outside || undefined, guest: t.guest || undefined, made: t.made })),
       used: [...this.used].map(([token, u]) => ({ token, key: u.key, private: u.private, outside: u.outside || undefined, guest: u.guest || undefined })),
       guestFiles: this.guestFiles ? undefined : false,
       projectDir: this.projectDir,
@@ -19034,7 +19232,9 @@ class Bridge {
     const token = randomToken();
     const ttlMs = options.ttlMs === undefined ? this.opts.tokenTtlMs : options.ttlMs;
     const expires = ttlMs === null ? Infinity : Date.now() + ttlMs;
-    this.tokens.set(token, { expires, private: !!options.private || !!options.guest, ...options.guest ? { guest: true } : {} });
+    this.tokens.set(token, { expires, private: !!options.private || !!options.guest, ...options.guest ? { guest: true } : {}, made: Date.now() });
+    if (!options.guest)
+      this.m("key", { what: "made", kind: options.private ? "private" : "group" });
     this.lastCode = options.guest ? encodeCode({ v: 1, name: this.nameFor(true), addrs: this.guestAddrs(), port: this.guestPort(), key: this.key, token, private: true, guest: true }) : encodeCode({ v: 1, name: this.name, addrs: this.addrs(), port: this.port, key: this.key, token, ...options.private ? { private: true } : {} });
     this.writeState();
     this.dirty();
@@ -19048,6 +19248,7 @@ class Bridge {
     const grant = { id: randomUUID().slice(0, 8), name: label, token: randomToken(), made: now() };
     this.grants.set(grant.id, grant);
     this.log.write("fixed_key_made", { fixed: grant.id, for: grant.name });
+    this.m("key", { what: "made", kind: "fixed" });
     this.dirty();
     this.changed();
     this.shareGroupKeys();
@@ -19217,6 +19418,7 @@ class Bridge {
     if (!grant.pc) {
       grant.pc = pc;
       this.log.write("fixed_key_bound", { fixed: grant.id, for: grant.name, id: peerId(from) });
+      this.m("key", { what: "used", kind: "fixed", ms: Math.max(0, Date.now() - Date.parse(grant.made)) });
       this.dirty();
     }
     return { grant };
@@ -19264,8 +19466,11 @@ class Bridge {
     return { pc: this.pcProof(to), addrs: this.addrs(), port: this.port };
   }
   dropCode(token) {
+    const had = this.tokens.get(token);
     if (!this.tokens.delete(token))
       return false;
+    if (had && !had.guest)
+      this.m("key", { what: "dropped", kind: had.private ? "private" : "group" });
     this.dirty();
     return true;
   }
@@ -21719,6 +21924,8 @@ ${f.evidence}`).join(`
     }
     this.deciding.add(threadId);
     this.tellMark(thread, "seen_by_human");
+    const used = asked.draft && written ? draftUse(asked.draft, written) : undefined;
+    const draftUsed = !asked.draft ? undefined : picked && (!used || used === "kept") ? "option" : used ?? undefined;
     if (picked && written && asked.draft && written.trim() === asked.draft.trim())
       written = undefined;
     const ko = KOREAN.test(asked.question + asked.options.join("") + (written ?? ""));
@@ -21726,7 +21933,7 @@ ${f.evidence}`).join(`
     try {
       const sent = await this.reply(threadId, text, { human: true });
       this.asking.delete(threadId);
-      this.taskDone(asked, { what: "answered", surface: via, how: "answered", picked: picked && written ? "both" : picked ? "option" : "written" });
+      this.taskDone(asked, { what: "answered", surface: via, how: "answered", picked: picked && written ? "both" : picked ? "option" : "written", draft_use: draftUsed });
       if (via === "web")
         thread.webDecided = { text, at: now() };
       this.onDecided?.(threadId);
@@ -21933,6 +22140,8 @@ ${body}`;
       return;
     this.used.set(token, { key: from, private: entry.private, outside: entry.outside, guest: entry.guest });
     this.trimUsed();
+    if (!entry.guest)
+      this.m("key", { what: "used", kind: entry.private ? "private" : "group", ...entry.made ? { ms: Math.max(0, Date.now() - entry.made) } : {} });
     return entry;
   }
   trimUsed() {
@@ -34027,6 +34236,13 @@ function used(feature) {
     if (typeof window.coworkerUsed === 'function') window.coworkerUsed(feature)
   } catch (e) {}
 }
+// \uD654\uBA74\uC5D0\uC11C \uC77C\uC5B4\uB09C \uC77C\uC744 \uC138\uB294 \uCABD\uC5D0 \uC54C\uB9B0\uB2E4: \u300C\uC0AC\uB78C\uC774 \uBD04\u300D\uC744 \uC54C\uB9BC(seen), \uC0AC\uB78C\uC774 \uBAA9\uB85D\uC5D0\uC11C \uB300\uD654\uB97C \uC5F6(open), \uB530\uB77C\uAC00\uAE30\uB85C \uC800\uC808\uB85C \uB118\uC5B4\uAC10(jump).
+// \uC138\uB294 \uCABD(page-report.ts)\uC740 \uD69F\uC218\uC640 \uAC78\uB9B0 \uAD6C\uAC04\uB9CC \uC138\uC158\uC5D0 \uC54C\uB9B0\uB2E4. \uC218\uC9D1\uC774 \uAEBC\uC9C4 \uC138\uC158\uC758 \uD654\uBA74\uC5D0\uB294 \uB4E3\uB294 \uCABD\uC774 \uC5C6\uB2E4.
+function noted(what, id) {
+  try {
+    if (typeof window.coworkerNoted === 'function') window.coworkerNoted(what, id)
+  } catch (e) {}
+}
 // \uD654\uBA74\uC5D0 \uC4F0\uB294 \uC138\uC158 \uC774\uB984\uC740 \uB4A4\uC758 \u300C@ \uCEF4\uD4E8\uD130 \uC774\uB984\u300D\uC744 \uB5C0\uB2E4. \uB5BC\uBA74 \uB2E4\uB978 \uC138\uC158\uACFC \uC774\uB984\uC774 \uAC19\uC544\uC9C8 \uB54C\uB9CC \uADF8\uB300\uB85C \uB454\uB2E4. \uC804\uCCB4 \uC774\uB984\uC740 \uD480\uC774(title)\uC640 \uB300\uD654 \uC815\uBCF4\uC5D0 \uC788\uB2E4.
 let knownNames = []
 function shortName(name, all) {
@@ -34424,6 +34640,7 @@ function activate(id, byHand) {
   showItem(next.item)
   toBottom(next, false)
   tellSeen()
+  if (byHand) noted('open', id)
   if (byHand) {
     const top = next.wrap.getBoundingClientRect().top
     if (top < 60) scrollBy({ top: top - 76, behavior: moving() ? 'smooth' : 'auto' })
@@ -34920,6 +35137,7 @@ function tellSeen() {
   if (!sig || sig === seenSig) return
   seenSig = sig
   post('/seen', { threads: v.threads }).catch(() => {})
+  noted('seen')
 }
 
 // \uC5EC\uB7EC \uC138\uC158\uACFC \uC774\uC5B4\uC838 \uC788\uC73C\uBA74 \uC138\uC158\uC744 \uACE8\uB77C \uADF8 \uC138\uC158\uACFC \uB098\uB208 \uB300\uD654\uB9CC \uBCF8\uB2E4. \uC5F0\uACB0 \uADF8\uB9BC\uC758 \uC138\uC158\uC744 \uB20C\uB7EC\uB3C4 \uB41C\uB2E4.
@@ -35435,7 +35653,11 @@ function busyHere() {
 function announce(news) {
   // \uC138\uC158\uC774\uB098 \uBD84\uB958\uB85C \uACE8\uB77C \uBCF4\uB294 \uC911\uC774\uBA74 \uAC00\uB824\uC9C4 \uB300\uD654\uB85C \uAC74\uB108\uAC00\uC9C0 \uC54A\uB294\uB2E4.
   const newest = news[news.length - 1], jump = follow && !busyHere() && !filtered(newest.v)
-  if (jump) activate(newest.v.id, false)
+  if (jump) {
+    const was = active
+    activate(newest.v.id, false)
+    if (was && was !== NEW && was !== active) noted('jump', was)
+  }
   news.forEach((n, i) => {
     const recent = i >= news.length - 3
     if (i < 6) net.send(n.m.from === 'me' ? ME : n.c.peer, n.m.from === 'me' ? n.c.peer : ME, n.m.kind, i * 180)
@@ -36260,6 +36482,15 @@ var EXTRA = `<style>
 #rpbox .rpgoes { padding: 9px 12px; border-radius: 10px; background: var(--note); color: var(--note-b); font-size: 13px; }
 #rpinfo.bad { color: var(--warn); }
 @media (max-width: 640px) { #rpopen { left: 12px; bottom: 12px; } }
+.svcard { flex: none; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); font-size: 12.5px; }
+main > .svcard { margin: 18px 0 56px; max-width: 520px; }
+.side > .svcard { margin-bottom: 40px; }
+.svcard .svq { margin: 0 0 2px; font-weight: 600; }
+.svcard .svsub { margin: 0 0 8px; color: var(--muted); font-size: 12px; }
+.svcard .svopts { display: flex; flex-wrap: wrap; gap: 5px; }
+.svcard .svopts .chip { padding: 6px 9px; font-size: 12px; }
+.svcard .svfoot { display: flex; justify-content: flex-end; margin-top: 6px; }
+.svcard .svx { border: 0; background: none; color: var(--muted); font: inherit; font-size: 12px; padding: 2px 4px; cursor: pointer; text-decoration: underline; }
 </style>
 <button class="chip" id="rpopen" type="button" data-use="report">\uBD88\uD3B8 \xB7 \uBC84\uADF8 \uC54C\uB9AC\uAE30</button>
 <dialog id="rpbox" aria-labelledby="rptitle">
@@ -36361,9 +36592,226 @@ var EXTRA = `<style>
   }, true)
   addEventListener('pagehide', tell)
 })()
+// \uADF8 \uBC16\uC5D0 \uC138\uB294 \uAC83(2026-12-29). \uD69F\uC218 \xB7 \uAD6C\uAC04 \xB7 \uAC78\uB9B0 \uC2DC\uAC04\uB9CC \uC138\uC158\uC5D0 \uC54C\uB9B0\uB2E4(/note). \uBB34\uC5C7\uC744 \xB7 \uC5B4\uB290 \uB300\uD654\uC5D0\uC11C \uD588\uB294\uC9C0, \uCC3E\uC740 \uB9D0, \uCC3D\uC758 \uD53D\uC140 \uB108\uBE44\uB294 \uC54C\uB9AC\uC9C0 \uC54A\uB294\uB2E4.
+;(function () {
+  var notes = {}, extra = {}, wait = 0
+  function flush() {
+    if (wait) clearTimeout(wait)
+    wait = 0
+    var body = {}
+    if (Object.keys(notes).length) body.counts = notes
+    if (extra.state) body.state = extra.state
+    if (extra.first) body.first = extra.first
+    var fg = takeFg()
+    if (fg > 0) body.fg = fg
+    notes = {}
+    extra = {}
+    if (!Object.keys(body).length) return
+    try {
+      fetch(location.pathname + '/note', { method: 'POST', keepalive: true, headers: { 'x-coworker-viewer': '1', 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(function () {})
+    } catch (e) {}
+  }
+  function arm(ms) { if (!wait) wait = setTimeout(flush, ms || ${USE_WAIT_MS}) }
+  function bump(key) { notes[key] = (notes[key] || 0) + 1; arm() }
+  // \uD654\uBA74\uC774 \uC55E\uC5D0 \uC788\uB358 \uC2DC\uAC04. \uD0ED\uC774 \uAC00\uB824\uC838 \uC788\uC9C0 \uC54A\uC740 \uB3D9\uC548\uB9CC \uC7B0\uB2E4. \uC7A0\uB4E0 PC \uAC00 \uAE68\uC5B4\uB0AC\uC744 \uB54C \uD55C\uAEBC\uBC88\uC5D0 \uB354\uD574\uC9C0\uC9C0 \uC54A\uAC8C \uD55C \uBC88\uC5D0 90\uCD08\uAE4C\uC9C0\uB9CC \uB354\uD55C\uB2E4.
+  var visibleAt = document.hidden ? 0 : Date.now(), fgMs = 0
+  function takeFg() {
+    var now = Date.now()
+    if (visibleAt) { fgMs += Math.min(now - visibleAt, 90000); visibleAt = now }
+    var s = Math.floor(fgMs / 1000)
+    fgMs -= s * 1000
+    return s
+  }
+  setInterval(function () { if (!document.hidden) flush() }, 60000)
+  // \uD654\uBA74\uC744 \uC5F0 \uB54C\uC758 \uBAA8\uC2B5: \uCC3D \uB108\uBE44 \uAD6C\uAC04\uACFC \uB450 \uC124\uC815. \uD55C \uBC88\uB9CC \uC54C\uB9B0\uB2E4.
+  setTimeout(function () {
+    try {
+      var w = innerWidth
+      extra.state = { width: w <= 860 ? 'narrow' : w <= 1280 ? 'medium' : 'wide', follow: typeof follow === 'boolean' ? follow : undefined, motion: typeof moving === 'function' ? !!moving() : undefined }
+      arm(3000)
+    } catch (e) {}
+  }, 1500)
+  // \uC0AC\uB78C\uC758 \uC785\uB825: \uB204\uB984 \xB7 \uD720 \xB7 \uAE00\uC790\uCE68. \uD654\uBA74 \uCF54\uB4DC\uAC00 \uC2A4\uC2A4\uB85C \uAD74\uB9B0 \uAC83\uC740 \uC138\uC9C0 \uC54A\uC73C\uB824\uACE0 scroll \uC774 \uC544\uB2C8\uB77C \uD720\uC744 \uBCF8\uB2E4.
+  var shownAt = document.hidden ? 0 : Date.now(), lastInput = 0, firstTold = false, pending = []
+  function input(kind) {
+    return function (e) {
+      if (!e.isTrusted) return
+      var now = Date.now()
+      if (!firstTold && shownAt) { firstTold = true; extra.first = { ms: now - shownAt, input: kind }; arm() }
+      lastInput = now
+      // \u300C\uC0AC\uB78C\uC774 \uBD04\u300D\uC744 \uC54C\uB9B0 \uB54C\uC5D0 \uC785\uB825\uC774 \uC5C6\uC5C8\uB358 \uAC83\uB4E4: \uADF8 \uB4A4 \uCCAB \uC785\uB825\uAE4C\uC9C0 \uAC78\uB9B0 \uAD6C\uAC04.
+      while (pending.length) {
+        var d = now - pending.shift()
+        bump(d < 1000 ? 'seen_then_1s' : d < 10000 ? 'seen_then_10s' : d < 60000 ? 'seen_then_1m' : d < 600000 ? 'seen_then_10m' : 'seen_then_more')
+      }
+      if (kind === 'key' && (e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'f' || e.key === 'F')) bump('find')
+    }
+  }
+  addEventListener('pointerdown', input('click'), { capture: true, passive: true })
+  addEventListener('wheel', input('wheel'), { capture: true, passive: true })
+  addEventListener('keydown', input('key'), true)
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) { takeFg(); visibleAt = 0; flush() }
+    else { visibleAt = Date.now(); if (!shownAt) shownAt = visibleAt }
+  })
+  addEventListener('pagehide', flush)
+  // \uC0AC\uB78C\uC774 \uC5F0 \uB300\uD654 \uAC00\uC6B4\uB370 \uB0B4 AI \uAC00 \uC4F4 \uB2F5\uC774 \uADF8 \uB4A4\uB85C \uC0C8\uB85C \uC788\uB358 \uAC83. \uC5B8\uC81C \uC5F4\uC5C8\uB294\uC9C0\uB294 \uC774 \uBE0C\uB77C\uC6B0\uC800\uC5D0\uB9CC \uC801\uC5B4 \uB454\uB2E4(\uBCF4\uB0B4\uC9C0 \uC54A\uB294\uB2E4).
+  var opened = {}
+  try { opened = JSON.parse(localStorage.getItem('coworker.opened') || '{}') || {} } catch (e) { opened = {} }
+  function aiAnsweredAt(id) {
+    try {
+      var v = cards.get(id), t = 0
+      if (!v || !v.threads || !lastData) return 0
+      ;(lastData.conversations || []).forEach(function (c) {
+        if (v.threads.indexOf(c.id) < 0) return
+        c.messages.forEach(function (m) {
+          if (m.from !== 'me' || m.kind !== 'answer' || m.human || m.byHuman) return
+          var at = Date.parse(m.at) || 0
+          if (at > t) t = at
+        })
+      })
+      return t
+    } catch (e) { return 0 }
+  }
+  var jumped = null
+  window.coworkerNoted = function (what, id) {
+    var now = Date.now()
+    if (what === 'seen') {
+      if (now - lastInput <= 10000) bump('seen_active')
+      else { bump('seen_idle'); if (pending.length < 50) pending.push(now) }
+    } else if (what === 'jump') {
+      bump('follow_jump')
+      jumped = { from: id, at: now }
+    } else if (what === 'open' && typeof id === 'string') {
+      if (jumped && jumped.from === id) {
+        var d = now - jumped.at
+        if (d <= 3000) bump('follow_back_3s')
+        else if (d <= 10000) bump('follow_back_10s')
+        else if (d <= 60000) bump('follow_back_60s')
+      }
+      jumped = null
+      var answered = aiAnsweredAt(id)
+      bump(answered && answered > (opened[id] || 0) ? 'open_ai_answered' : 'open_conv')
+      opened[id] = now
+      try {
+        var keys = Object.keys(opened)
+        if (keys.length > 300) keys.sort(function (a, b) { return opened[a] - opened[b] }).slice(0, keys.length - 300).forEach(function (k) { delete opened[k] })
+        localStorage.setItem('coworker.opened', JSON.stringify(opened))
+      } catch (e) {}
+    }
+  }
+  // \u300C\uC2E4\uC2DC\uAC04\u300D\uC774 \u300C\uB04A\uAE40\u300D\uC73C\uB85C \uBC14\uB010 \uD69F\uC218.
+  try {
+    var wasOff = document.body.classList.contains('offline')
+    new MutationObserver(function () {
+      var off = document.body.classList.contains('offline')
+      if (off && !wasOff) bump('live_lost')
+      wasOff = off
+    }).observe(document.body, { attributes: true, attributeFilter: ['class'] })
+  } catch (e) {}
+  // \uCC3D\uC774\uB098 \uCE74\uB4DC\uB97C \uC5F0 \uD69F\uC218\uC640, \uADF8 \uC548\uC5D0\uC11C \uC544\uBB34\uAC83\uB3C4 \uD558\uC9C0 \uC54A\uACE0 \uB2EB\uC740 \uD69F\uC218. \u300C\uD55C \uAC83\u300D\uC740 \uADF8 \uC548\uC758 \uB2E8\uCD94 \xB7 \uCE78\uC744 \uB204\uB974\uAC70\uB098 \uAE00\uC744 \uCE58\uAC70\uB098 \uBCF5\uC0AC\uD55C \uAC83\uC774\uB2E4(\uB2EB\uAE30 \uB2E8\uCD94\uC640 \uBC14\uAE65 \uB204\uB984\uC740 \uBE7C\uACE0).
+  function panel(key, root, isOpen, attr) {
+    if (!root) return
+    var open = false, did = false
+    function check() {
+      var now = isOpen()
+      if (now && !open) { open = true; did = false; bump(key + '_open') }
+      else if (!now && open) { open = false; if (!did) bump(key + '_idle') }
+    }
+    function act(e) {
+      if (!open || !e.isTrusted) return
+      if (e.type === 'click') {
+        var t = e.target
+        if (t === root || !t.closest) return
+        var b = t.closest('button, a, input, select, textarea, label, [role=tab]')
+        if (!b || /close$/.test(b.id || '')) return
+      }
+      did = true
+    }
+    try {
+      new MutationObserver(check).observe(root, { attributes: true, attributeFilter: [attr] })
+      root.addEventListener('click', act, true)
+      root.addEventListener('input', act, true)
+      root.addEventListener('copy', act, true)
+      check()
+    } catch (e) {}
+  }
+  function dialog(key, id) { var d = document.getElementById(id); panel(key, d, function () { return d.open }, 'open') }
+  dialog('key_issue', 'keybox')
+  dialog('rename', 'rnbox')
+  dialog('report', 'rpbox')
+  var nw = document.getElementById('newwrap')
+  panel('new_conv', nw, function () { return !nw.hidden }, 'hidden')
+})()
+// \uD55C \uBB3C\uC74C \uCE74\uB4DC(2026-12-29 \uC0AC\uB78C\uC774 \uC815\uD568). \uD654\uBA74 \uC548\uC758 \uC791\uC740 \uCE74\uB4DC\uB2E4: \uCC3D\uC774\uB098 \uD654\uBA74\uC744 \uAC00\uB9AC\uB294 \uCE35\uC774 \uC544\uB2C8\uACE0, \uACB0\uC815 \uC0C1\uC790 \xB7 \uB300\uD654 \xB7 \uAE00 \uC4F0\uB294 \uACF3\uC744 \uAC00\uB9AC\uAC70\uB098 \uBC00\uC9C0 \uC54A\uB294\uB2E4.
+// \uB113\uC740 \uCC3D\uC5D0\uC11C\uB294 \uC67C\uCABD \uBAA9\uB85D \uC544\uB798\uC5D0, \uC881\uC740 \uCC3D\uC774\uB098 \uB300\uD654\uAC00 \uC5C6\uC744 \uB54C\uB294 \uD654\uBA74 \uB9E8 \uC544\uB798\uC5D0 \uB454\uB2E4. \uBCF4\uAE30\uB97C \uB204\uB974\uBA74 \uADF8 \uD0A4 \uD558\uB098\uAC00 \uC138\uC158\uC73C\uB85C \uAC00\uACE0 \uCE74\uB4DC\uB294 \uC0AC\uB77C\uC9C4\uB2E4. \uAE00 \uCE78\uC740 \uC5C6\uB2E4.
+// \u300C\uB2EB\uAE30\u300D\uB97C \uB204\uB974\uBA74 \uC774 \uC124\uCE58\uC5D0\uC11C \uB2E4\uC2DC \uB728\uC9C0 \uC54A\uB294\uB2E4. \uB2F5\uD558\uC9C0 \uC54A\uC544\uB3C4 \uADF8\uB300\uB85C \uC4F4\uB2E4. \uC798\uBABB \uB20C\uB800\uC73C\uBA74 10\uCD08 \uB3D9\uC548 \uBCF4\uC774\uB294 \u300C\uB2E4\uC2DC \uACE0\uB974\uAE30\u300D\uB85C \uBC14\uAFBC\uB2E4.
+;(function () {
+  var SURVEY_ON = false
+  if (!SURVEY_ON) return
+  var CHOICES = ${JSON.stringify(SURVEY.choices)}
+  function make(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e }
+  function tell(what, choice) {
+    try {
+      fetch(location.pathname + '/survey', { method: 'POST', keepalive: true, headers: { 'x-coworker-viewer': '1', 'content-type': 'application/json' }, body: JSON.stringify({ what: what, choice: choice }) }).catch(function () {})
+    } catch (e) {}
+  }
+  var card = make('aside', 'svcard')
+  card.setAttribute('aria-label', '\uC9E7\uC740 \uBB3C\uC74C')
+  var gone = 0
+  function ask() {
+    clearTimeout(gone)
+    card.textContent = ''
+    card.append(make('p', 'svq', ${JSON.stringify(SURVEY.ask)}), make('p', 'svsub', 'coworker \uB97C \uACE0\uCE58\uB294 \uB370 \uCC38\uACE0\uD569\uB2C8\uB2E4. \uACE0\uB978 \uBCF4\uAE30 \uD558\uB098\uB9CC coworker \uD300\uC5D0 \uC775\uBA85\uC73C\uB85C \uAC11\uB2C8\uB2E4. \uACE0\uB974\uC9C0 \uC54A\uC544\uB3C4 \uADF8\uB300\uB85C \uC4F8 \uC218 \uC788\uC2B5\uB2C8\uB2E4.'))
+    var opts = make('div', 'svopts')
+    CHOICES.forEach(function (c) {
+      var b = make('button', 'chip', c.label)
+      b.type = 'button'
+      b.addEventListener('click', function () { tell('answered', c.key); thanks() })
+      opts.append(b)
+    })
+    var foot = make('div', 'svfoot'), x = make('button', 'svx', '\uB2EB\uAE30')
+    x.type = 'button'
+    x.addEventListener('click', function () { tell('closed'); card.remove() })
+    foot.append(x)
+    card.append(opts, foot)
+  }
+  function thanks() {
+    card.textContent = ''
+    var again = make('button', 'svx', '\uB2E4\uC2DC \uACE0\uB974\uAE30')
+    again.type = 'button'
+    again.addEventListener('click', ask)
+    var p = make('p', 'svsub', '\uACE0\uB9D9\uC2B5\uB2C8\uB2E4. \uC798\uBABB \uB20C\uB800\uC73C\uBA74 ')
+    p.append(again)
+    card.append(p)
+    gone = setTimeout(function () { card.remove() }, 10000)
+  }
+  ask()
+  var narrow = matchMedia('(max-width: 860px)'), board = document.getElementById('board'), side = board && board.querySelector('.side'), main = document.querySelector('main')
+  var placed = false
+  function place() {
+    if (placed && !card.isConnected) return
+    var to = side && !board.hidden && !narrow.matches ? side : main
+    if (to && card.parentNode !== to) to.append(card)
+    placed = true
+  }
+  place()
+  try {
+    narrow.addEventListener('change', place)
+    if (board) new MutationObserver(place).observe(board, { attributes: true, attributeFilter: ['hidden'] })
+    // \uCE74\uB4DC\uAC00 \uC2E4\uC81C\uB85C \uD654\uBA74\uC5D0 \uB4E4\uC5B4\uC654\uC744 \uB54C \uD55C \uBC88 \u300C\uBCF4\uC784\u300D\uC744 \uC54C\uB9B0\uB2E4.
+    var seen = new IntersectionObserver(function (es) {
+      if (document.hidden || !es.some(function (e) { return e.isIntersecting })) return
+      seen.disconnect()
+      tell('shown')
+    })
+    seen.observe(card)
+  } catch (e) {}
+})()
 </script>
 `;
 var PAGE_WITH_REPORT = PAGE.replace("</body>", () => `${EXTRA}</body>`);
+var PAGE_WITH_SURVEY = PAGE_WITH_REPORT.replace("var SURVEY_ON = false", () => "var SURVEY_ON = true");
 
 // src/viewer.ts
 class Viewer {
@@ -36490,6 +36938,7 @@ class Viewer {
     }
   }
   stop() {
+    this.endVisit();
     for (const done of [...this.wakers])
       done("");
     this.listener?.("");
@@ -36860,7 +37309,7 @@ class Viewer {
       throw e;
     }
     try {
-      if (req.method === "POST" && res.status >= 400 && name && name !== "use")
+      if (req.method === "POST" && res.status >= 400 && name && !["use", "note", "survey"].includes(name))
         track("viewer", { ...ctx, what: "error", action, status: res.status });
       if (req.method === "POST" && res.ok && this.openedAt !== undefined && ["decide", "seen", "say", "ask"].includes(action)) {
         track("viewer", { ...ctx, what: "first_action", action, ms: Date.now() - this.openedAt });
@@ -36897,6 +37346,59 @@ class Viewer {
     }
     return Response.json({ ok: true }, { headers });
   }
+  notedAt = 0;
+  stateAt = 0;
+  fgMs = 0;
+  fgTimer;
+  async note(req, headers) {
+    const refused = this.refuse(req, headers);
+    if (refused)
+      return refused;
+    const now = Date.now();
+    if (now - this.notedAt < USE_GAP_MS)
+      return Response.json({ ok: false }, { headers });
+    this.notedAt = now;
+    const body = await req.json().catch(() => null);
+    const obj = (v) => v && typeof v === "object" && !Array.isArray(v) ? v : undefined;
+    const ctx = this.mctx();
+    const counts = obj(body?.counts) ?? {};
+    for (const key of VIEWER_COUNTS) {
+      const n = Object.hasOwn(counts, key) ? counts[key] : undefined;
+      if (typeof n === "number" && Number.isInteger(n) && n > 0)
+        track("viewer", { ...ctx, what: "count", key, n: Math.min(n, MAX_USE_N) });
+    }
+    const state = obj(body?.state);
+    if (state && now - this.stateAt > STATE_GAP_MS) {
+      this.stateAt = now;
+      const convs = new Set([...this.bridge.threads.values()].filter((t) => !t.guest).map((t) => t.room || (t.ask && t.startedBy === "me" ? `ask:${t.ask.id}` : t.id))).size;
+      track("viewer", { ...ctx, what: "state", width: WIDTHS.includes(state.width) ? state.width : undefined, follow: typeof state.follow === "boolean" ? state.follow : undefined, motion: typeof state.motion === "boolean" ? state.motion : undefined, convs: convBin(convs) });
+    }
+    const first = obj(body?.first);
+    if (first && typeof first.ms === "number" && typeof first.input === "string")
+      track("viewer", { ...ctx, what: "first_input", input: first.input, ms: first.ms });
+    if (typeof body?.fg === "number" && body.fg > 0 && body.fg <= 3600) {
+      this.fgMs += body.fg * 1000;
+      clearTimeout(this.fgTimer);
+      this.fgTimer = setTimeout(() => this.endVisit(), VISIT_GAP_MS);
+      this.fgTimer.unref?.();
+    }
+    return Response.json({ ok: true }, { headers });
+  }
+  endVisit() {
+    clearTimeout(this.fgTimer);
+    this.fgTimer = undefined;
+    const ms = this.fgMs;
+    this.fgMs = 0;
+    if (ms >= 1000 && metricsOn())
+      track("viewer", { ...this.mctx(), what: "visit", min: Math.max(1, Math.round(ms / 60000)) });
+  }
+  async survey(req, headers) {
+    const refused = this.refuse(req, headers);
+    if (refused)
+      return refused;
+    const body = await req.json().catch(() => null);
+    return Response.json({ ok: noteSurvey(body?.what, body?.choice, this.mctx()) }, { headers });
+  }
   async oops(req, headers) {
     const refused = this.refuse(req, headers);
     if (refused)
@@ -36924,8 +37426,12 @@ class Viewer {
       return this.oops(req, headers);
     if (collects && what === "POST use")
       return this.use(req, headers);
+    if (collects && what === "POST note")
+      return this.note(req, headers);
+    if (collects && what === "POST survey")
+      return this.survey(req, headers);
     if (what === "GET ")
-      return new Response(collects ? PAGE_WITH_REPORT : PAGE, {
+      return new Response(collects ? surveyPending() ? PAGE_WITH_SURVEY : PAGE_WITH_REPORT : PAGE, {
         headers: {
           ...headers,
           "content-type": "text/html; charset=utf-8",
@@ -37087,6 +37593,8 @@ var MAX_ISSUE_MINUTES = 24 * 60;
 var ISSUE_GAP_MS = 1000;
 var ASK_GAP_MS = 1000;
 var USE_GAP_MS = 1000;
+var STATE_GAP_MS = 60000;
+var VISIT_GAP_MS = 5 * 60000;
 var MAX_USE_N = 1000;
 var MAX_BODY = 256 * 1024;
 var LISTENING_ITSELF = "coworker: this session is listening by itself now. Nothing to do.";
@@ -37153,6 +37661,7 @@ var WINDOW_KO = {
   fromPeer: " \u2014 \uC0C1\uB300 AI\uAC00 \uBBF8\uB9AC \uCC44\uC6B4 \uB2F5\uC548\uC785\uB2C8\uB2E4. \uD655\uC778\uD558\uACE0 \uACE0\uCCD0\uC11C \uBCF4\uB0B4\uC138\uC694",
   answer: "\uBCF4\uB0BC \uB2F5 (\uACE0\uCCD0\uC11C \uBCF4\uB0B4\uB3C4 \uB429\uB2C8\uB2E4)",
   answerHint: "\uC774 \uCE78\uC758 \uAE00\uC774 \uADF8\uB300\uB85C \uC0C1\uB300\uC5D0\uAC8C \u300C\uC0AC\uB78C\uC774 \uC815\uD568\u300D\uC73C\uB85C \uAC11\uB2C8\uB2E4. \uB2E4\uB978 \uBCF4\uAE30\uB97C \uACE0\uB974\uBA74 \uACE0\uB978 \uBCF4\uAE30\uAC00 \uAC00\uACE0, \uC774 \uCE78\uC740 \uACE0\uCCE4\uC744 \uB54C\uB9CC \uB367\uBD99\uC2B5\uB2C8\uB2E4. \uC9C0\uAE08 \uB2F5\uD558\uC9C0 \uC54A\uC73C\uB824\uBA74 \u300C\uB2F5 \uC548 \uD568(\uB098\uC911\uC5D0)\u300D\uC744 \uACE0\uB974\uC138\uC694.",
+  breaksHint: "\uCE78\uC758 \uFFFD \uAE00\uC790\uB294 \uC904\uBC14\uAFC8\uC785\uB2C8\uB2E4(\uBCF4\uB0B4\uBA74 \uC904\uBC14\uAFC8\uC73C\uB85C \uAC11\uB2C8\uB2E4). ",
   later: "\uB2F5 \uC548 \uD568(\uB098\uC911\uC5D0)",
   about: (peer, subject) => `\uB300\uD654 \uC0C1\uB300: ${peer} \xB7 \uC8FC\uC81C: ${subject}`,
   full: (lines, url) => `\uC6D0\uBB38 \uC804\uCCB4(${lines}\uC904)\uC640 \uACE0\uCE60 \uC218 \uC788\uB294 \uB2F5\uC548\uC740 \uB300\uD654 \uBCF4\uAE30\uC5D0\uC11C: ${url}`,
@@ -37166,6 +37675,7 @@ var WINDOW_EN = {
   fromPeer: " \u2014 drafted by the other side's AI; check it and edit before sending",
   answer: "Answer to send (you can edit it)",
   answerHint: 'This text goes to the other side as your decision. If you choose another option, that option goes, and this box is added only if you changed it. To not answer now, choose "No answer (later)".',
+  breaksHint: "Each \uFFFD in the box is a line break (it is sent as one). ",
   later: "No answer (later)",
   about: (peer, subject) => `Conversation with ${peer}: ${subject}`,
   full: (lines, url) => `The full message (${lines} lines) and an editable answer are in the conversation view: ${url}`,
@@ -37173,7 +37683,7 @@ var WINDOW_EN = {
   fullInChat: (lines) => `The full message (${lines} lines) is in the AI conversation. Close this window (Esc) to see it; it opens again with the next reminder.`
 };
 var REMIND_MS = Number(process.env.COWORKER_REMIND_MS) || 10 * 60000;
-var live = new Map;
+var live2 = new Map;
 function fullPaths(files) {
   if (!files?.length)
     return;
@@ -37504,10 +38014,10 @@ ${text}` : "";
       moved = true;
       closeWindows(false);
       dropViewer();
-      if (live.get(identity)?.bridge === b)
-        live.delete(identity);
+      if (live2.get(identity)?.bridge === b)
+        live2.delete(identity);
     };
-    live.set(identity, {
+    live2.set(identity, {
       bridge: b,
       release: () => {
         if (bridge !== b)
@@ -37519,8 +38029,8 @@ ${text}` : "";
   }
   function switchTo(id) {
     if (bridge) {
-      if (live.get(identity)?.bridge === bridge)
-        live.delete(identity);
+      if (live2.get(identity)?.bridge === bridge)
+        live2.delete(identity);
       bridge.shutdown();
       bridge = undefined;
     }
@@ -37537,7 +38047,7 @@ ${text}` : "";
   }
   function findEarlier(wanted) {
     const all = listSaved(home);
-    if (live.has(wanted) || all.some((e) => e.id === wanted))
+    if (live2.has(wanted) || all.some((e) => e.id === wanted))
       return wanted;
     const needle = wanted.toLowerCase();
     const matches = all.filter((e) => e.id !== identity && e.saved.name.toLowerCase().includes(needle));
@@ -37552,7 +38062,7 @@ ${text}` : "";
         throw new Error(`this session already has an open bridge (session_id ${identity}); keep using it, or close it first`);
       return bridge;
     }
-    const held = live.get(id);
+    const held = live2.get(id);
     if (held?.bridge.isOpen) {
       held.release();
       switchTo(id);
@@ -37685,6 +38195,8 @@ ${asked.draft}` : head;
     const ko = KOREAN.test(asked.question + asked.options.join("") + (asked.draft ?? ""));
     const say = ko ? WINDOW_KO : WINDOW_EN;
     const answerTitle = `${say.sendAnswer}${asked.draft && asked.peerDraft ? say.fromPeer : asked.draft && !asked.recommend ? say.recommended : ""}`;
+    const breaks = !!asked.draft && asked.draft.includes(`
+`) && /claude/i.test(server.server.getClientVersion()?.name ?? "");
     const requestedSchema = {
       type: "object",
       properties: {
@@ -37698,7 +38210,7 @@ ${asked.draft}` : head;
             { const: LATER, title: say.later }
           ]
         },
-        answer: { type: "string", title: say.answer, description: say.answerHint, ...asked.draft ? { default: asked.draft } : {} }
+        answer: { type: "string", title: say.answer, description: `${breaks ? say.breaksHint : ""}${say.answerHint}`, ...asked.draft ? { default: asked.draft } : {} }
       }
     };
     b.humanClosedWindow(asked.thread, false);
@@ -37713,7 +38225,7 @@ ${asked.draft}` : head;
     }).then(async (res) => {
       const choice = res.action === "accept" ? res.content?.choice : undefined;
       const picked = typeof choice === "string" && choice !== ANSWER && choice !== LATER ? asked.options[Number(choice) - 1] : undefined;
-      const written = res.action === "accept" && typeof res.content?.answer === "string" ? res.content.answer.trim() || undefined : undefined;
+      const written = res.action === "accept" && typeof res.content?.answer === "string" ? windowAnswer(res.content.answer, asked.draft).trim() || undefined : undefined;
       const still = () => b.humanQuestions().some((q) => q.thread === asked.thread) && !b.isDeciding(asked.thread);
       if (res.action !== "accept" && NO_WINDOW_MS > 0 && Date.now() - sentAt < NO_WINDOW_MS) {
         noWindows = true;
@@ -38478,6 +38990,7 @@ ${asked.draft}` : head;
     if (collects) {
       const listens = channel ? "channel" : background() ? "background" : "wait";
       track("session", { ...mctx(), what: "started", listen: listens, restored: !!opts.restore });
+      noteSession(mctx());
       if (opts.hint)
         track("listen", { ...mctx(), what: "no_channel" });
     }
@@ -38504,8 +39017,8 @@ ${asked.draft}` : head;
     server,
     ready: restored,
     shutdown() {
-      if (bridge && live.get(identity)?.bridge === bridge)
-        live.delete(identity);
+      if (bridge && live2.get(identity)?.bridge === bridge)
+        live2.delete(identity);
       closeWindows(false);
       viewer?.stop();
       bridge?.shutdown();

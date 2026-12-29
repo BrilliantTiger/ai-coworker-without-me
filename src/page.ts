@@ -794,6 +794,13 @@ function used(feature) {
     if (typeof window.coworkerUsed === 'function') window.coworkerUsed(feature)
   } catch (e) {}
 }
+// 화면에서 일어난 일을 세는 쪽에 알린다: 「사람이 봄」을 알림(seen), 사람이 목록에서 대화를 엶(open), 따라가기로 저절로 넘어감(jump).
+// 세는 쪽(page-report.ts)은 횟수와 걸린 구간만 세션에 알린다. 수집이 꺼진 세션의 화면에는 듣는 쪽이 없다.
+function noted(what, id) {
+  try {
+    if (typeof window.coworkerNoted === 'function') window.coworkerNoted(what, id)
+  } catch (e) {}
+}
 // 화면에 쓰는 세션 이름은 뒤의 「@ 컴퓨터 이름」을 뗀다. 떼면 다른 세션과 이름이 같아질 때만 그대로 둔다. 전체 이름은 풀이(title)와 대화 정보에 있다.
 let knownNames = []
 function shortName(name, all) {
@@ -1191,6 +1198,7 @@ function activate(id, byHand) {
   showItem(next.item)
   toBottom(next, false)
   tellSeen()
+  if (byHand) noted('open', id)
   if (byHand) {
     const top = next.wrap.getBoundingClientRect().top
     if (top < 60) scrollBy({ top: top - 76, behavior: moving() ? 'smooth' : 'auto' })
@@ -1687,6 +1695,7 @@ function tellSeen() {
   if (!sig || sig === seenSig) return
   seenSig = sig
   post('/seen', { threads: v.threads }).catch(() => {})
+  noted('seen')
 }
 
 // 여러 세션과 이어져 있으면 세션을 골라 그 세션과 나눈 대화만 본다. 연결 그림의 세션을 눌러도 된다.
@@ -2202,7 +2211,11 @@ function busyHere() {
 function announce(news) {
   // 세션이나 분류로 골라 보는 중이면 가려진 대화로 건너가지 않는다.
   const newest = news[news.length - 1], jump = follow && !busyHere() && !filtered(newest.v)
-  if (jump) activate(newest.v.id, false)
+  if (jump) {
+    const was = active
+    activate(newest.v.id, false)
+    if (was && was !== NEW && was !== active) noted('jump', was)
+  }
   news.forEach((n, i) => {
     const recent = i >= news.length - 3
     if (i < 6) net.send(n.m.from === 'me' ? ME : n.c.peer, n.m.from === 'me' ? n.c.peer : ME, n.m.kind, i * 180)

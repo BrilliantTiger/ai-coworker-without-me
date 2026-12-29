@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, statS
 import { join } from 'node:path'
 import { version } from '../package.json'
 import { findComputerInfo } from './guest'
-import { APPS, cleanEvent, effortName, langOf, modelName, MAX_ERROR_MSG, MAX_REPORT, MAX_STACK, REPORT_KINDS, type MetricFields } from './metrics-schema'
+import { APPS, cleanEvent, effortName, langOf, modelName, MAX_ERROR_MSG, MAX_REPORT, MAX_STACK, REPORT_KINDS, SURVEY, SURVEY_KEYS, type MetricFields } from './metrics-schema'
 import { findSecrets } from './secrets'
 
 // 사용 · 불편 · 오류 수집(2026-12-23, 사람이 정함). 늘 켜져 있고, 오픈소스 판에는 끄는 설정이 없다.
@@ -111,6 +111,7 @@ export function stopMetrics() {
   const s = state
   state = undefined
   if (!s) return
+  dropLive()
   clearTimeout(s.timer)
   clearInterval(s.adopter)
   for (const b of s.bursts.values()) clearTimeout(b.timer)
@@ -148,6 +149,131 @@ function aboutModel(raw: unknown): string | undefined {
     return s && !findComputerInfo({ about: String(raw) }).length && !findSecrets({ about: String(raw) }).length ? s : undefined
   } catch {
     return undefined
+  }
+}
+
+// ── 이 설치에서 지금 켜 둔 AI 세션 수 ──
+// 세션마다 ~/.coworker/metrics/live/ 에 표시 파일 하나를 두고 10분마다 새로 쓴다(내용은 AI 도구의 갈래 한 낱말뿐). 끝날 때 지운다.
+// 한 시간에 한 번, 켜진 세션 가운데 먼저 본 하나가 새로 쓰인 지 25분이 안 된 표시를 세어 사건 하나로 보낸다.
+// 죽어서 지우지 못한 표시는 세지 않고, 하루가 지난 것은 지운다(세션이나 대화가 아니라 이 표시 파일만이다).
+const LIVE_BEAT_MS = 10 * 60_000
+const LIVE_FRESH_MS = 25 * 60_000
+const LIVE_SAMPLE_MS = 60 * 60_000
+const LIVE_SLOTS = ['claude', 'codex', 'antigravity', 'gemini', 'other'] as const
+const liveSlot = (app: string | undefined) => (app === 'Claude Code' ? 'claude' : app === 'Codex' ? 'codex' : app === 'Antigravity' ? 'antigravity' : app === 'Gemini CLI' ? 'gemini' : 'other')
+let live: { file: string; timer: ReturnType<typeof setInterval> } | undefined
+let liveExit = false
+function dropLive() {
+  const l = live
+  live = undefined
+  if (!l) return
+  clearInterval(l.timer)
+  try {
+    unlinkSync(l.file)
+  } catch {}
+}
+// AI 도구와 이어진 세션이 한 번 부른다. ctx: 그 세션의 공통 칸(sid, app …).
+export function noteSession(ctx: MetricFields = {}, now: () => number = Date.now): void {
+  const s = state
+  if (!s) return
+  try {
+    dropLive()
+    const dir = join(s.dir, 'live')
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    const file = join(dir, `${process.pid}-${randomBytes(3).toString('hex')}`)
+    const slot = liveSlot(typeof ctx.app === 'string' ? ctx.app : undefined)
+    const beat = () => {
+      try {
+        writeFileSync(file, slot, { mode: 0o600 })
+        sampleSessions(dir, ctx, now())
+      } catch {}
+    }
+    const timer = setInterval(beat, LIVE_BEAT_MS)
+    timer.unref?.()
+    live = { file, timer }
+    beat()
+    if (!liveExit) {
+      liveExit = true
+      process.on('exit', dropLive)
+    }
+  } catch {}
+}
+function sampleSessions(dir: string, ctx: MetricFields, at: number) {
+  const mark = `.hour-${Math.floor(at / LIVE_SAMPLE_MS)}`
+  try {
+    writeFileSync(join(dir, mark), '', { flag: 'wx', mode: 0o600 })
+  } catch {
+    return
+  }
+  const counts: Record<string, number> = {}
+  let sessions = 0
+  for (const name of readdirSync(dir)) {
+    const path = join(dir, name)
+    try {
+      if (name.startsWith('.hour-')) {
+        if (name !== mark) unlinkSync(path)
+        continue
+      }
+      const age = at - statSync(path).mtimeMs
+      if (age > 24 * 60 * 60_000) unlinkSync(path)
+      if (age > LIVE_FRESH_MS) continue
+      const slot = readFileSync(path, 'utf8').trim()
+      const key = (LIVE_SLOTS as readonly string[]).includes(slot) ? slot : 'other'
+      counts[key] = (counts[key] ?? 0) + 1
+      sessions++
+    } catch {}
+  }
+  track('install', { ...ctx, what: 'sessions', sessions, ...counts })
+}
+
+// ── 화면 안 카드의 한 물음 ──
+// 한 설치에 한 번이다. 보였는지 · 답했는지 · 닫았는지를 ~/.coworker/metrics/survey.json 에 적어, 다른 세션의 화면에서도 다시 뜨지 않게 한다.
+// 답은 정해진 보기의 키 하나뿐이다. 잘못 눌렀을 때를 위해 답한 뒤 1분 안에는 다시 고를 수 있고(사건이 하나 더 간다. 대시보드는 설치의 마지막 답을 센다), 그 뒤에는 받지 않는다.
+const SURVEY_REPICK_MS = 60_000
+type SurveyState = { shown?: string; answered?: string; choice?: string; closed?: string }
+function readSurvey(s: State): SurveyState {
+  try {
+    const v = JSON.parse(readFileSync(join(s.dir, 'survey.json'), 'utf8')) as unknown
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as SurveyState) : {}
+  } catch {
+    return {}
+  }
+}
+// 카드를 띄울 것인가: 수집이 켜져 있고, 아직 답하지도 닫지도 않았다.
+export function surveyPending(): boolean {
+  const s = state
+  if (!s) return false
+  const v = readSurvey(s)
+  return !v.answered && !v.closed
+}
+export function noteSurvey(what: unknown, choice: unknown, ctx: MetricFields = {}): boolean {
+  const s = state
+  if (!s) return false
+  try {
+    const v = readSurvey(s)
+    const at = new Date().toISOString()
+    const fields: MetricFields = { ...ctx, q: SURVEY.q }
+    if (what === 'shown') {
+      if (v.shown || v.answered || v.closed) return false
+      v.shown = at
+      fields.what = 'shown'
+    } else if (what === 'answered') {
+      if (typeof choice !== 'string' || !SURVEY_KEYS.includes(choice) || v.closed) return false
+      if (v.answered && (Date.now() - Date.parse(v.answered) > SURVEY_REPICK_MS || v.choice === choice)) return false
+      v.answered ??= at
+      v.choice = choice
+      fields.what = 'answered'
+      fields.choice = choice
+    } else if (what === 'closed') {
+      if (v.closed || v.answered) return false
+      v.closed = at
+      fields.what = 'closed'
+    } else return false
+    writeFileSync(join(s.dir, 'survey.json'), `${JSON.stringify(v)}\n`, { mode: 0o600 })
+    track('survey', fields)
+    return true
+  } catch {
+    return false
   }
 }
 

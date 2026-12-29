@@ -274,7 +274,7 @@ export const EVENT_ABOUT: Record<string, string> = {
   msg: '글(질문 · 답 · 알림 · 합의문 · 인계)이 오갔다. 글 내용은 없다',
   delay: '받은 글이 AI 에게 읽히고 사람 화면에 보이기까지 걸린 시간',
   task: '사람에게 온 할 일(결정 요청 등)이 생기고, 보이고, 답해졌다',
-  viewer: '대화 보기 화면을 열고, 첫 행동을 하고, 기능을 쓰고(use: feature 가 기능 이름, n 이 횟수), 오류를 받았다',
+  viewer: '대화 보기 화면을 열고, 첫 행동을 하고, 기능을 쓰고(use: feature 가 기능 이름, n 이 횟수), 오류를 받았다. count 는 화면에서 센 횟수(key 가 무엇을, n 이 횟수), state 는 화면의 모습(창 너비 · 따라가기 · 모션 · 대화 수 구간), first_input 은 「사람이 봄」 뒤 첫 입력, visit 은 앞에 있던 분',
   link: '연결이 끊기고, 돌아오고, 실패하고, 거절됐다',
   blocked: '보내기가 막혔다(비밀값, 게스트에게 가는 컴퓨터 정보, 대화 보기 링크)',
   tool: 'AI 의 도구 호출이 오류로 끝났거나 곧바로 다시 불렸다',
@@ -286,6 +286,9 @@ export const EVENT_ABOUT: Record<string, string> = {
   spool: '보내지 못해 버린 사건의 수',
   error: '버그 · 오류',
   report: '사람이 보낸 신고',
+  key: '접근키를 만들고(made), 그 키로 연결되고(used, ms 는 만든 뒤 걸린 시간), 거뒀다(dropped). 키 값은 없고 게스트 접근키는 세지 않는다',
+  install: '이 설치에서 같은 때에 켜 둔 세션 수(한 시간에 한 번)',
+  survey: '대화 보기 화면의 한 물음 카드가 보이고, 답해지고, 닫혔다(choice 가 고른 보기)',
 }
 
 const KIND: Record<Spec['k'], string> = { enum: '정해진 값', int: '수', bool: '참 · 거짓', id: '해시한 id', name: '코드에 적힌 이름', text: '글', lang: '언어 설정', model: '모델 이름' }

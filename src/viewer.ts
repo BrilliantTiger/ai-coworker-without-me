@@ -7,9 +7,9 @@ import { randomToken } from './crypto'
 import { hostForUrl } from './net'
 import { limitAfterCut, listenLimit } from './limits'
 import { PAGE, QUIET_AFTER_MS } from './page'
-import { PAGE_WITH_REPORT } from './page-report'
-import { langOf, VIEWER_FEATURES } from './metrics-schema'
-import { appOf, metricsOn, submitReport, track, trackError } from './metrics'
+import { PAGE_WITH_REPORT, PAGE_WITH_SURVEY } from './page-report'
+import { convBin, langOf, VIEWER_COUNTS, VIEWER_FEATURES, WIDTHS } from './metrics-schema'
+import { appOf, metricsOn, noteSurvey, submitReport, surveyPending, track, trackError } from './metrics'
 import { viewAddress, type ViewAddressDeps, type ViewAddressSetting } from './viewaddr'
 
 // 사람이 브라우저로 대화를 지켜보는 화면. 이 PC 안(127.0.0.1)에서만 열리고, 주소에 든 토큰을 알아야 볼 수 있다.
@@ -171,6 +171,7 @@ export class Viewer {
   }
 
   stop() {
+    this.endVisit()
     for (const done of [...this.wakers]) done('')
     this.listener?.('')
     this.listener = undefined
@@ -563,7 +564,7 @@ export class Viewer {
     }
     try {
       // 사용 횟수 알림(use)이 거절된 것은 오류로 세지 않는다. 화면은 그것을 다시 보내지 않고, 오류 사건이 알림을 부르는 고리도 없다.
-      if (req.method === 'POST' && res.status >= 400 && name && name !== 'use') track('viewer', { ...ctx, what: 'error', action, status: res.status })
+      if (req.method === 'POST' && res.status >= 400 && name && !['use', 'note', 'survey'].includes(name)) track('viewer', { ...ctx, what: 'error', action, status: res.status })
       if (req.method === 'POST' && res.ok && this.openedAt !== undefined && ['decide', 'seen', 'say', 'ask'].includes(action)) {
         track('viewer', { ...ctx, what: 'first_action', action, ms: Date.now() - this.openedAt })
         this.openedAt = undefined
@@ -601,6 +602,60 @@ export class Viewer {
     return Response.json({ ok: true }, { headers })
   }
 
+  // 화면이 세어 알리는 그 밖의 것(page-report.ts). 정해진 이름과 횟수 · 구간 · 걸린 시간만 받는다. 글 · 이름 · 대화 id 는 받지 않는다.
+  // counts: VIEWER_COUNTS 의 횟수. state: 화면을 연 때의 창 너비 구간과 두 설정. first: 화면이 뜬 때부터 첫 입력까지. fg: 화면이 앞에 있던 초.
+  private notedAt = 0
+  private stateAt = 0
+  private fgMs = 0
+  private fgTimer?: ReturnType<typeof setTimeout>
+  private async note(req: Request, headers: Record<string, string>): Promise<Response> {
+    const refused = this.refuse(req, headers)
+    if (refused) return refused
+    const now = Date.now()
+    if (now - this.notedAt < USE_GAP_MS) return Response.json({ ok: false }, { headers })
+    this.notedAt = now
+    const body = (await req.json().catch(() => null)) as { counts?: unknown; state?: unknown; first?: unknown; fg?: unknown } | null
+    const obj = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined)
+    const ctx = this.mctx()
+    const counts = obj(body?.counts) ?? {}
+    for (const key of VIEWER_COUNTS) {
+      const n = Object.hasOwn(counts, key) ? counts[key] : undefined
+      if (typeof n === 'number' && Number.isInteger(n) && n > 0) track('viewer', { ...ctx, what: 'count', key, n: Math.min(n, MAX_USE_N) })
+    }
+    const state = obj(body?.state)
+    if (state && now - this.stateAt > STATE_GAP_MS) {
+      this.stateAt = now
+      // 목록의 대화 수는 화면과 같게 센다(여럿에게 한 번에 보낸 질문은 하나). 게스트와의 대화는 세지 않는다.
+      const convs = new Set([...this.bridge.threads.values()].filter(t => !t.guest).map(t => t.room || (t.ask && t.startedBy === 'me' ? `ask:${t.ask.id}` : t.id))).size
+      track('viewer', { ...ctx, what: 'state', width: (WIDTHS as readonly unknown[]).includes(state.width) ? (state.width as string) : undefined, follow: typeof state.follow === 'boolean' ? state.follow : undefined, motion: typeof state.motion === 'boolean' ? state.motion : undefined, convs: convBin(convs) })
+    }
+    const first = obj(body?.first)
+    if (first && typeof first.ms === 'number' && typeof first.input === 'string') track('viewer', { ...ctx, what: 'first_input', input: first.input, ms: first.ms })
+    if (typeof body?.fg === 'number' && body.fg > 0 && body.fg <= 3600) {
+      this.fgMs += body.fg * 1000
+      clearTimeout(this.fgTimer)
+      this.fgTimer = setTimeout(() => this.endVisit(), VISIT_GAP_MS)
+      this.fgTimer.unref?.()
+    }
+    return Response.json({ ok: true }, { headers })
+  }
+  // 화면이 앞에 있던 시간을 한 번의 머묾으로 묶어 보낸다(분). 5분 넘게 소식이 없거나 화면 서버가 멈출 때다.
+  private endVisit() {
+    clearTimeout(this.fgTimer)
+    this.fgTimer = undefined
+    const ms = this.fgMs
+    this.fgMs = 0
+    if (ms >= 1000 && metricsOn()) track('viewer', { ...this.mctx(), what: 'visit', min: Math.max(1, Math.round(ms / 60_000)) })
+  }
+
+  // 화면 안 카드의 한 물음(2026-12-29 사람이 정함). 보임 · 답함(정해진 보기의 키) · 닫음만 받는다. 글은 받지 않는다. 한 설치에 한 번이다(metrics.ts noteSurvey).
+  private async survey(req: Request, headers: Record<string, string>): Promise<Response> {
+    const refused = this.refuse(req, headers)
+    if (refused) return refused
+    const body = (await req.json().catch(() => null)) as { what?: unknown; choice?: unknown } | null
+    return Response.json({ ok: noteSurvey(body?.what, body?.choice, this.mctx()) }, { headers })
+  }
+
   // 화면 스크립트가 낸 오류. 오류 이름과 줄 번호만 받는다.
   private async oops(req: Request, headers: Record<string, string>): Promise<Response> {
     const refused = this.refuse(req, headers)
@@ -628,8 +683,10 @@ export class Viewer {
     if (collects && what === 'POST report') return this.report(req, headers)
     if (collects && what === 'POST oops') return this.oops(req, headers)
     if (collects && what === 'POST use') return this.use(req, headers)
+    if (collects && what === 'POST note') return this.note(req, headers)
+    if (collects && what === 'POST survey') return this.survey(req, headers)
     if (what === 'GET ')
-      return new Response(collects ? PAGE_WITH_REPORT : PAGE, {
+      return new Response(collects ? (surveyPending() ? PAGE_WITH_SURVEY : PAGE_WITH_REPORT) : PAGE, {
         headers: {
           ...headers,
           'content-type': 'text/html; charset=utf-8',
@@ -788,6 +845,8 @@ const ISSUE_GAP_MS = 1000
 const ASK_GAP_MS = 1000
 // 사용 횟수 알림 사이의 가장 짧은 틈과, 한 번에 받는 한 기능의 가장 큰 횟수.
 const USE_GAP_MS = 1000
+const STATE_GAP_MS = 60_000
+const VISIT_GAP_MS = 5 * 60_000
 const MAX_USE_N = 1000
 // 화면이 보내는 요청 본문의 상한. 질문과 배경을 다 담고도 남는다.
 const MAX_BODY = 256 * 1024

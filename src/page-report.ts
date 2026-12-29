@@ -1,4 +1,4 @@
-import { MAX_REPORT } from './metrics-schema'
+import { MAX_REPORT, SURVEY } from './metrics-schema'
 import { PAGE } from './page'
 
 // 기능별 사용 횟수를 모으는 시간.
@@ -20,6 +20,15 @@ const EXTRA = `<style>
 #rpbox .rpgoes { padding: 9px 12px; border-radius: 10px; background: var(--note); color: var(--note-b); font-size: 13px; }
 #rpinfo.bad { color: var(--warn); }
 @media (max-width: 640px) { #rpopen { left: 12px; bottom: 12px; } }
+.svcard { flex: none; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); font-size: 12.5px; }
+main > .svcard { margin: 18px 0 56px; max-width: 520px; }
+.side > .svcard { margin-bottom: 40px; }
+.svcard .svq { margin: 0 0 2px; font-weight: 600; }
+.svcard .svsub { margin: 0 0 8px; color: var(--muted); font-size: 12px; }
+.svcard .svopts { display: flex; flex-wrap: wrap; gap: 5px; }
+.svcard .svopts .chip { padding: 6px 9px; font-size: 12px; }
+.svcard .svfoot { display: flex; justify-content: flex-end; margin-top: 6px; }
+.svcard .svx { border: 0; background: none; color: var(--muted); font: inherit; font-size: 12px; padding: 2px 4px; cursor: pointer; text-decoration: underline; }
 </style>
 <button class="chip" id="rpopen" type="button" data-use="report">불편 · 버그 알리기</button>
 <dialog id="rpbox" aria-labelledby="rptitle">
@@ -121,8 +130,226 @@ const EXTRA = `<style>
   }, true)
   addEventListener('pagehide', tell)
 })()
+// 그 밖에 세는 것(2026-12-29). 횟수 · 구간 · 걸린 시간만 세션에 알린다(/note). 무엇을 · 어느 대화에서 했는지, 찾은 말, 창의 픽셀 너비는 알리지 않는다.
+;(function () {
+  var notes = {}, extra = {}, wait = 0
+  function flush() {
+    if (wait) clearTimeout(wait)
+    wait = 0
+    var body = {}
+    if (Object.keys(notes).length) body.counts = notes
+    if (extra.state) body.state = extra.state
+    if (extra.first) body.first = extra.first
+    var fg = takeFg()
+    if (fg > 0) body.fg = fg
+    notes = {}
+    extra = {}
+    if (!Object.keys(body).length) return
+    try {
+      fetch(location.pathname + '/note', { method: 'POST', keepalive: true, headers: { 'x-coworker-viewer': '1', 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(function () {})
+    } catch (e) {}
+  }
+  function arm(ms) { if (!wait) wait = setTimeout(flush, ms || ${USE_WAIT_MS}) }
+  function bump(key) { notes[key] = (notes[key] || 0) + 1; arm() }
+  // 화면이 앞에 있던 시간. 탭이 가려져 있지 않은 동안만 잰다. 잠든 PC 가 깨어났을 때 한꺼번에 더해지지 않게 한 번에 90초까지만 더한다.
+  var visibleAt = document.hidden ? 0 : Date.now(), fgMs = 0
+  function takeFg() {
+    var now = Date.now()
+    if (visibleAt) { fgMs += Math.min(now - visibleAt, 90000); visibleAt = now }
+    var s = Math.floor(fgMs / 1000)
+    fgMs -= s * 1000
+    return s
+  }
+  setInterval(function () { if (!document.hidden) flush() }, 60000)
+  // 화면을 연 때의 모습: 창 너비 구간과 두 설정. 한 번만 알린다.
+  setTimeout(function () {
+    try {
+      var w = innerWidth
+      extra.state = { width: w <= 860 ? 'narrow' : w <= 1280 ? 'medium' : 'wide', follow: typeof follow === 'boolean' ? follow : undefined, motion: typeof moving === 'function' ? !!moving() : undefined }
+      arm(3000)
+    } catch (e) {}
+  }, 1500)
+  // 사람의 입력: 누름 · 휠 · 글자침. 화면 코드가 스스로 굴린 것은 세지 않으려고 scroll 이 아니라 휠을 본다.
+  var shownAt = document.hidden ? 0 : Date.now(), lastInput = 0, firstTold = false, pending = []
+  function input(kind) {
+    return function (e) {
+      if (!e.isTrusted) return
+      var now = Date.now()
+      if (!firstTold && shownAt) { firstTold = true; extra.first = { ms: now - shownAt, input: kind }; arm() }
+      lastInput = now
+      // 「사람이 봄」을 알린 때에 입력이 없었던 것들: 그 뒤 첫 입력까지 걸린 구간.
+      while (pending.length) {
+        var d = now - pending.shift()
+        bump(d < 1000 ? 'seen_then_1s' : d < 10000 ? 'seen_then_10s' : d < 60000 ? 'seen_then_1m' : d < 600000 ? 'seen_then_10m' : 'seen_then_more')
+      }
+      if (kind === 'key' && (e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'f' || e.key === 'F')) bump('find')
+    }
+  }
+  addEventListener('pointerdown', input('click'), { capture: true, passive: true })
+  addEventListener('wheel', input('wheel'), { capture: true, passive: true })
+  addEventListener('keydown', input('key'), true)
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) { takeFg(); visibleAt = 0; flush() }
+    else { visibleAt = Date.now(); if (!shownAt) shownAt = visibleAt }
+  })
+  addEventListener('pagehide', flush)
+  // 사람이 연 대화 가운데 내 AI 가 쓴 답이 그 뒤로 새로 있던 것. 언제 열었는지는 이 브라우저에만 적어 둔다(보내지 않는다).
+  var opened = {}
+  try { opened = JSON.parse(localStorage.getItem('coworker.opened') || '{}') || {} } catch (e) { opened = {} }
+  function aiAnsweredAt(id) {
+    try {
+      var v = cards.get(id), t = 0
+      if (!v || !v.threads || !lastData) return 0
+      ;(lastData.conversations || []).forEach(function (c) {
+        if (v.threads.indexOf(c.id) < 0) return
+        c.messages.forEach(function (m) {
+          if (m.from !== 'me' || m.kind !== 'answer' || m.human || m.byHuman) return
+          var at = Date.parse(m.at) || 0
+          if (at > t) t = at
+        })
+      })
+      return t
+    } catch (e) { return 0 }
+  }
+  var jumped = null
+  window.coworkerNoted = function (what, id) {
+    var now = Date.now()
+    if (what === 'seen') {
+      if (now - lastInput <= 10000) bump('seen_active')
+      else { bump('seen_idle'); if (pending.length < 50) pending.push(now) }
+    } else if (what === 'jump') {
+      bump('follow_jump')
+      jumped = { from: id, at: now }
+    } else if (what === 'open' && typeof id === 'string') {
+      if (jumped && jumped.from === id) {
+        var d = now - jumped.at
+        if (d <= 3000) bump('follow_back_3s')
+        else if (d <= 10000) bump('follow_back_10s')
+        else if (d <= 60000) bump('follow_back_60s')
+      }
+      jumped = null
+      var answered = aiAnsweredAt(id)
+      bump(answered && answered > (opened[id] || 0) ? 'open_ai_answered' : 'open_conv')
+      opened[id] = now
+      try {
+        var keys = Object.keys(opened)
+        if (keys.length > 300) keys.sort(function (a, b) { return opened[a] - opened[b] }).slice(0, keys.length - 300).forEach(function (k) { delete opened[k] })
+        localStorage.setItem('coworker.opened', JSON.stringify(opened))
+      } catch (e) {}
+    }
+  }
+  // 「실시간」이 「끊김」으로 바뀐 횟수.
+  try {
+    var wasOff = document.body.classList.contains('offline')
+    new MutationObserver(function () {
+      var off = document.body.classList.contains('offline')
+      if (off && !wasOff) bump('live_lost')
+      wasOff = off
+    }).observe(document.body, { attributes: true, attributeFilter: ['class'] })
+  } catch (e) {}
+  // 창이나 카드를 연 횟수와, 그 안에서 아무것도 하지 않고 닫은 횟수. 「한 것」은 그 안의 단추 · 칸을 누르거나 글을 치거나 복사한 것이다(닫기 단추와 바깥 누름은 빼고).
+  function panel(key, root, isOpen, attr) {
+    if (!root) return
+    var open = false, did = false
+    function check() {
+      var now = isOpen()
+      if (now && !open) { open = true; did = false; bump(key + '_open') }
+      else if (!now && open) { open = false; if (!did) bump(key + '_idle') }
+    }
+    function act(e) {
+      if (!open || !e.isTrusted) return
+      if (e.type === 'click') {
+        var t = e.target
+        if (t === root || !t.closest) return
+        var b = t.closest('button, a, input, select, textarea, label, [role=tab]')
+        if (!b || /close$/.test(b.id || '')) return
+      }
+      did = true
+    }
+    try {
+      new MutationObserver(check).observe(root, { attributes: true, attributeFilter: [attr] })
+      root.addEventListener('click', act, true)
+      root.addEventListener('input', act, true)
+      root.addEventListener('copy', act, true)
+      check()
+    } catch (e) {}
+  }
+  function dialog(key, id) { var d = document.getElementById(id); panel(key, d, function () { return d.open }, 'open') }
+  dialog('key_issue', 'keybox')
+  dialog('rename', 'rnbox')
+  dialog('report', 'rpbox')
+  var nw = document.getElementById('newwrap')
+  panel('new_conv', nw, function () { return !nw.hidden }, 'hidden')
+})()
+// 한 물음 카드(2026-12-29 사람이 정함). 화면 안의 작은 카드다: 창이나 화면을 가리는 층이 아니고, 결정 상자 · 대화 · 글 쓰는 곳을 가리거나 밀지 않는다.
+// 넓은 창에서는 왼쪽 목록 아래에, 좁은 창이나 대화가 없을 때는 화면 맨 아래에 둔다. 보기를 누르면 그 키 하나가 세션으로 가고 카드는 사라진다. 글 칸은 없다.
+// 「닫기」를 누르면 이 설치에서 다시 뜨지 않는다. 답하지 않아도 그대로 쓴다. 잘못 눌렀으면 10초 동안 보이는 「다시 고르기」로 바꾼다.
+;(function () {
+  var SURVEY_ON = false
+  if (!SURVEY_ON) return
+  var CHOICES = ${JSON.stringify(SURVEY.choices)}
+  function make(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e }
+  function tell(what, choice) {
+    try {
+      fetch(location.pathname + '/survey', { method: 'POST', keepalive: true, headers: { 'x-coworker-viewer': '1', 'content-type': 'application/json' }, body: JSON.stringify({ what: what, choice: choice }) }).catch(function () {})
+    } catch (e) {}
+  }
+  var card = make('aside', 'svcard')
+  card.setAttribute('aria-label', '짧은 물음')
+  var gone = 0
+  function ask() {
+    clearTimeout(gone)
+    card.textContent = ''
+    card.append(make('p', 'svq', ${JSON.stringify(SURVEY.ask)}), make('p', 'svsub', 'coworker 를 고치는 데 참고합니다. 고른 보기 하나만 coworker 팀에 익명으로 갑니다. 고르지 않아도 그대로 쓸 수 있습니다.'))
+    var opts = make('div', 'svopts')
+    CHOICES.forEach(function (c) {
+      var b = make('button', 'chip', c.label)
+      b.type = 'button'
+      b.addEventListener('click', function () { tell('answered', c.key); thanks() })
+      opts.append(b)
+    })
+    var foot = make('div', 'svfoot'), x = make('button', 'svx', '닫기')
+    x.type = 'button'
+    x.addEventListener('click', function () { tell('closed'); card.remove() })
+    foot.append(x)
+    card.append(opts, foot)
+  }
+  function thanks() {
+    card.textContent = ''
+    var again = make('button', 'svx', '다시 고르기')
+    again.type = 'button'
+    again.addEventListener('click', ask)
+    var p = make('p', 'svsub', '고맙습니다. 잘못 눌렀으면 ')
+    p.append(again)
+    card.append(p)
+    gone = setTimeout(function () { card.remove() }, 10000)
+  }
+  ask()
+  var narrow = matchMedia('(max-width: 860px)'), board = document.getElementById('board'), side = board && board.querySelector('.side'), main = document.querySelector('main')
+  var placed = false
+  function place() {
+    if (placed && !card.isConnected) return
+    var to = side && !board.hidden && !narrow.matches ? side : main
+    if (to && card.parentNode !== to) to.append(card)
+    placed = true
+  }
+  place()
+  try {
+    narrow.addEventListener('change', place)
+    if (board) new MutationObserver(place).observe(board, { attributes: true, attributeFilter: ['hidden'] })
+    // 카드가 실제로 화면에 들어왔을 때 한 번 「보임」을 알린다.
+    var seen = new IntersectionObserver(function (es) {
+      if (document.hidden || !es.some(function (e) { return e.isIntersecting })) return
+      seen.disconnect()
+      tell('shown')
+    })
+    seen.observe(card)
+  } catch (e) {}
+})()
 </script>
 `
 
 // 수집이 켜진 세션의 화면. </body> 바로 앞에 넣는다.
 export const PAGE_WITH_REPORT = PAGE.replace('</body>', () => `${EXTRA}</body>`)
+// 한 물음 카드를 아직 답하지도 닫지도 않은 설치에 내려 주는 화면. 카드를 켜는 한 줄만 다르다.
+export const PAGE_WITH_SURVEY = PAGE_WITH_REPORT.replace('var SURVEY_ON = false', () => 'var SURVEY_ON = true')

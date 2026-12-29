@@ -40,6 +40,41 @@ export const VIEWER_FEATURES = [
   'report',
 ] as const
 
+// 화면이 세어 알리는 그 밖의 횟수(viewer.count 의 key). 무엇을 · 어느 대화에서 했는지는 싣지 않는다.
+// open_*: 사람이 목록에서 대화를 골라 연 횟수(open_ai_answered: 그 대화에 내 AI 가 쓴 답이 그 뒤로 새로 있었다).
+// follow_*: 「새 글 따라가기」로 화면이 저절로 다른 대화로 넘어간 횟수와, 사람이 그 뒤 이만큼 안에 앞 대화로 돌아간 횟수.
+// live_lost: 「실시간」이 「끊김」으로 바뀐 횟수. find: 찾기 단축키(Ctrl+F · Cmd+F)를 누른 횟수(찾은 말은 모른다).
+// seen_*: 화면이 「사람이 봄」을 알린 때에 사람의 입력(누름 · 휠 · 글자침)이 10초 안에 있었는지(active/idle)와, 없었으면 그 뒤 첫 입력까지 걸린 구간.
+// *_open / *_idle: 창이나 카드를 연 횟수와, 그 안에서 아무것도 하지 않고 닫은 횟수.
+export const VIEWER_COUNTS = [
+  'open_conv', 'open_ai_answered',
+  'follow_jump', 'follow_back_3s', 'follow_back_10s', 'follow_back_60s',
+  'live_lost', 'find',
+  'seen_active', 'seen_idle', 'seen_then_1s', 'seen_then_10s', 'seen_then_1m', 'seen_then_10m', 'seen_then_more',
+  'key_issue_open', 'key_issue_idle', 'rename_open', 'rename_idle', 'new_conv_open', 'new_conv_idle', 'report_open', 'report_idle',
+] as const
+// 창 너비 구간(픽셀 값은 보내지 않는다)과 화면 목록의 대화 수 구간.
+export const WIDTHS = ['narrow', 'medium', 'wide'] as const
+export const CONV_BINS = ['0', '1-2', '3-5', '6-10', '11-20', '21-50', '51+'] as const
+export const convBin = (n: number): (typeof CONV_BINS)[number] => (n <= 0 ? '0' : n <= 2 ? '1-2' : n <= 5 ? '3-5' : n <= 10 ? '6-10' : n <= 20 ? '11-20' : n <= 50 ? '21-50' : '51+')
+// 화면 안 카드의 한 물음(2026-12-29 사람이 정함). 보기를 바꾸려면 여기만 고친다: 키는 수집 서버와 대시보드가 그대로 쓴다.
+// 이미 쌓인 답이 있는 키는 뜻을 바꾸지 말고, 새 보기는 새 키로 더한다.
+export const SURVEY = {
+  q: 'job',
+  ask: '주로 어떤 일을 하시나요?',
+  choices: [
+    { key: 'dev', label: '개발' },
+    { key: 'pm', label: '기획 · PM' },
+    { key: 'design', label: '디자인' },
+    { key: 'data', label: '데이터 분석 · 연구' },
+    { key: 'biz', label: '마케팅 · 영업 · 운영' },
+    { key: 'exec', label: '경영 · 대표' },
+    { key: 'student', label: '학생' },
+    { key: 'other', label: '그 밖' },
+  ],
+} as const
+export const SURVEY_KEYS = SURVEY.choices.map(c => c.key) as readonly string[]
+
 // 모든 사건에 붙는 칸.
 export const COMMON: Record<string, Spec> = {
   at: { k: 'text', max: 30 },
@@ -97,6 +132,9 @@ export const EVENTS: Record<string, Record<string, Spec>> = {
     surface: en('window', 'web', 'chat', 'os'),
     how: en('answered', 'declined', 'closed', 'empty', 'not_shown', 'bridge_closed'),
     picked: en('option', 'written', 'both'),
+    // 미리 채운 답안(추천 답)을 어떻게 했나: 그대로 보냄 / 고쳐서 보냄 / 지우고 새로 씀 / 다른 보기를 고름. 답안이 없던 요청과 AI 대화에서 답한 것에는 없다.
+    // 고쳤는지 새로 썼는지는 이 PC 에서 두 글의 낱말을 견줘 가른다(답안의 낱말이 절반 넘게 남았으면 고친 것). 글은 싣지 않는다.
+    draft_use: en('kept', 'edited', 'rewritten', 'option'),
     ms: int(),
     reminders: int(100_000),
     opened_source: bool,
@@ -111,7 +149,10 @@ export const EVENTS: Record<string, Record<string, Spec>> = {
   // 대화 보기 화면. first_action: 화면을 열고 첫 행동까지 걸린 시간(PRD 07절 ②의 근사치). error: 화면이 받은 오류 응답.
   // opened 의 ui_lang: 화면을 연 브라우저의 언어 설정(첫째 것, 언어-지역까지).
   // use: 화면의 기능을 사람이 쓴 횟수(n). feature 는 정해진 이름 가운데 하나다. 무엇을 눌렀는지의 글 · 이름 · 대화는 싣지 않는다.
-  viewer: { what: en('opened', 'first_action', 'error', 'script_error', 'use'), feature: en(...VIEWER_FEATURES), ui_lang: { k: 'lang' }, action: en('decide', 'seen', 'say', 'ask', 'code', 'pin', 'group', 'fixed', 'report', 'other'), ms: int(), status: int(999), name: name(40), line: int(1_000_000) },
+  // state: 화면을 연 때의 모습 — 창 너비 구간, 「새 글 따라가기」 · 모션이 켜져 있는지, 목록의 대화 수 구간.
+  // first_input: 화면이 뜬 때부터 사람의 첫 입력(누름 · 휠 · 글자침)까지. count: 화면이 센 그 밖의 횟수(VIEWER_COUNTS).
+  // visit: 화면이 앞에 있던 시간(분). 5분 넘게 소식이 없으면 한 번의 머묾으로 묶어 보낸다.
+  viewer: { what: en('opened', 'first_action', 'error', 'script_error', 'use', 'state', 'first_input', 'count', 'visit'), feature: en(...VIEWER_FEATURES), key: en(...VIEWER_COUNTS), width: en(...WIDTHS), follow: bool, motion: bool, convs: en(...CONV_BINS), input: en('click', 'wheel', 'key'), min: int(100_000), ui_lang: { k: 'lang' }, action: en('decide', 'seen', 'say', 'ask', 'code', 'pin', 'group', 'fixed', 'report', 'other'), ms: int(), status: int(999), name: name(40), line: int(1_000_000) },
   // 연결. 주소와 이름은 싣지 않는다. why: 연결을 거절한 까닭의 종류.
   link: {
     what: en('down', 'still_down', 'up', 'connect_failed', 'rejoin_failed', 'cannot_rejoin', 'rejoined', 'relay_error', 'relay_ok', 'pc_paused', 'pc_moved', 'clock_differs', 'undelivered', 'refused_in', 'refused_out', 'peer_ai_silent'),
@@ -135,6 +176,13 @@ export const EVENTS: Record<string, Record<string, Spec>> = {
   // 이름 바로 바꾸기. 이름 글자는 보내지 않는다.
   rename: { who: en('self', 'other', 'by_other'), result: en('delivered', 'queued') },
   spool: { what: en('dropped') },
+  // 접근키(연결 코드 · 고정 접근키)를 만든 것과, 그것으로 실제 연결된 것. 코드 · 키의 값이나 그 해시는 싣지 않는다.
+  // ms: 만든 때부터 쓰인 때까지. dropped: 쓰기 전에 화면에서 다시 만들어 버린 코드. 게스트 접근키는 세지 않는다.
+  key: { what: en('made', 'used', 'dropped'), kind: en('group', 'private', 'fixed'), ms: int() },
+  // 이 설치에서 지금 켜 둔 AI 세션 수. 한 시간에 한 번, 켜진 세션 가운데 하나가 세어 보낸다.
+  install: { what: en('sessions'), sessions: int(10_000), claude: int(10_000), codex: int(10_000), antigravity: int(10_000), gemini: int(10_000), other: int(10_000) },
+  // 화면 안 카드의 한 물음. 보임 / 답함(고른 보기의 키) / 닫음. 글 칸은 없다.
+  survey: { what: en('shown', 'answered', 'closed'), q: en(SURVEY.q), choice: en(...SURVEY_KEYS) },
   // 버그 · 오류. msg 는 가리기와 검사를 통과한 것만 있다. fp: 같은 오류를 묶는 지문.
   error: { name: name(60), code: name(40), where: name(60), stack: { k: 'text', max: MAX_STACK }, msg: { k: 'text', max: MAX_ERROR_MSG }, fp: id, fatal: bool },
   // 직접 남긴 신고. 쓰는 쪽이 팀에 보내려고 쓴 글이다.

@@ -13,7 +13,7 @@ import { appOf, fromLinkLog, hid, metricsOn, track } from './metrics'
 import type { MetricFields } from './metrics-schema'
 import { LinkLog, MAX_LOG_LINES, type LogEntry } from './linklog'
 import { writeOver } from './savefile'
-import { fileText } from './text'
+import { draftUse, fileText } from './text'
 import { composeHumanAsk, parseHumanAsk } from './humanask'
 import { assertNoComputerInfo, cleanGuestName, findComputerInfo, guestFileTexts, guestRelayError, relayPortOf } from './guest'
 import { checkPc, pcClaim, pcIdentity } from './identity'
@@ -882,7 +882,7 @@ export type SavedBridge = {
   peers: Peer[]
   threads: Thread[]
   outbox: Outgoing[]
-  tokens: { token: string; expires: number | null; private: boolean; outside?: boolean; guest?: boolean }[]
+  tokens: { token: string; expires: number | null; private: boolean; outside?: boolean; guest?: boolean; made?: number }[]
   // 이미 쓴 코드와 그 코드로 들어온 세션. 같은 세션이 그 코드를 다시 들고 오면 받아 준다.
   used?: { token: string; key: string; private: boolean; outside?: boolean; guest?: boolean }[]
   ended?: Ended[]
@@ -1217,7 +1217,7 @@ export class Bridge {
   // 같은 포트를 127.0.0.1 에서 따로 연 것. 모든 주소로 연 것과 함께 둘 수 있는 운영체제에서만 있다(listen 의 설명).
   private loopback?: Server<undefined>
   private timer?: ReturnType<typeof setInterval>
-  private tokens = new Map<string, { expires: number; private: boolean; outside?: boolean; guest?: boolean }>()
+  private tokens = new Map<string, { expires: number; private: boolean; outside?: boolean; guest?: boolean; made?: number }>()
   private grants = new Map<string, Grant>()
   private used = new Map<string, { key: string; private: boolean; outside?: boolean; guest?: boolean }>()
   // 게스트 세션마다 지금까지 받아 둔 양. 저장한 대화에서 다시 센다.
@@ -1453,7 +1453,7 @@ export class Bridge {
     // 글로만 답이 필요 없다고 적은 알림을 알아보기 전(0.10 이하)에 저장한 대화도 알림으로 표시한다.
     for (const t of b.threads.values()) for (const m of t.messages ?? []) if (m.kind === 'question' && !m.noAnswer && saysNoAnswer(m.text)) m.noAnswer = true
     b.outbox = saved.outbox.filter(o => b.peers.has(o.peer))
-    for (const t of saved.tokens) b.tokens.set(t.token, { expires: t.expires ?? Infinity, private: !!t.private || !!t.outside || !!t.guest, outside: t.outside || undefined, guest: t.guest || undefined })
+    for (const t of saved.tokens) b.tokens.set(t.token, { expires: t.expires ?? Infinity, private: !!t.private || !!t.outside || !!t.guest, outside: t.outside || undefined, guest: t.guest || undefined, made: t.made })
     for (const u of saved.used ?? [])
       if (typeof u?.token === 'string' && typeof u.key === 'string') b.used.set(u.token, { key: u.key, private: !!u.private || !!u.outside || !!u.guest, outside: u.outside || undefined, guest: u.guest || undefined })
     for (const g of saved.grants ?? []) if (isGrant(g)) b.grants.set(g.id, g)
@@ -1572,7 +1572,7 @@ export class Bridge {
       outbox: this.outbox.filter(o => o.payload.type !== 'peer_req' && o.payload.type !== 'peer_res'),
       tokens: [...this.tokens]
         .filter(([, t]) => t.expires > Date.now())
-        .map(([token, t]) => ({ token, expires: Number.isFinite(t.expires) ? t.expires : null, private: t.private, outside: t.outside || undefined, guest: t.guest || undefined })),
+        .map(([token, t]) => ({ token, expires: Number.isFinite(t.expires) ? t.expires : null, private: t.private, outside: t.outside || undefined, guest: t.guest || undefined, made: t.made })),
       used: [...this.used].map(([token, u]) => ({ token, key: u.key, private: u.private, outside: u.outside || undefined, guest: u.guest || undefined })),
       guestFiles: this.guestFiles ? undefined : false,
       projectDir: this.projectDir,
@@ -1744,7 +1744,9 @@ export class Bridge {
     const token = randomToken()
     const ttlMs = options.ttlMs === undefined ? this.opts.tokenTtlMs : options.ttlMs
     const expires = ttlMs === null ? Infinity : Date.now() + ttlMs
-    this.tokens.set(token, { expires, private: !!options.private || !!options.guest, ...(options.guest ? { guest: true } : {}) })
+    this.tokens.set(token, { expires, private: !!options.private || !!options.guest, ...(options.guest ? { guest: true } : {}), made: Date.now() })
+    // 수집: 접근키를 만들었다. 값은 싣지 않는다. 게스트 접근키는 세지 않는다.
+    if (!options.guest) this.m('key', { what: 'made', kind: options.private ? 'private' : 'group' })
     this.lastCode = options.guest
       ? encodeCode({ v: 1, name: this.nameFor(true), addrs: this.guestAddrs(), port: this.guestPort(), key: this.key, token, private: true, guest: true })
       : encodeCode({ v: 1, name: this.name, addrs: this.addrs(), port: this.port, key: this.key, token, ...(options.private ? { private: true } : {}) })
@@ -1761,6 +1763,7 @@ export class Bridge {
     const grant: Grant = { id: randomUUID().slice(0, 8), name: label, token: randomToken(), made: now() }
     this.grants.set(grant.id, grant)
     this.log.write('fixed_key_made', { fixed: grant.id, for: grant.name })
+    this.m('key', { what: 'made', kind: 'fixed' })
     this.dirty()
     this.changed()
     this.shareGroupKeys()
@@ -1944,6 +1947,7 @@ export class Bridge {
     if (!grant.pc) {
       grant.pc = pc
       this.log.write('fixed_key_bound', { fixed: grant.id, for: grant.name, id: peerId(from) })
+      this.m('key', { what: 'used', kind: 'fixed', ms: Math.max(0, Date.now() - Date.parse(grant.made)) })
       this.dirty()
     }
     return { grant }
@@ -1995,7 +1999,9 @@ export class Bridge {
 
   // 아직 아무도 쓰지 않은 코드를 무효로 한다. 화면에서 시간을 바꿔 다시 만들 때, 복사하기 전의 앞 코드를 지운다.
   dropCode(token: string) {
+    const had = this.tokens.get(token)
     if (!this.tokens.delete(token)) return false
+    if (had && !had.guest) this.m('key', { what: 'dropped', kind: had.private ? 'private' : 'group' })
     this.dirty()
     return true
   }
@@ -4624,13 +4630,16 @@ export class Bridge {
     // 사람이 정했다면 그 대화를 봤다.
     this.tellMark(thread, 'seen_by_human')
     // 다른 보기를 골랐는데 「보낼 답」 칸이 미리 채운 그대로면 그 칸은 보내지 않는다. 고른 보기와 맞지 않는 답안이 덧붙지 않게 한다.
+    // 수집: 미리 채운 답안을 어떻게 했나(갈래만).
+    const used = asked.draft && written ? draftUse(asked.draft, written) : undefined
+    const draftUsed = !asked.draft ? undefined : picked && (!used || used === 'kept') ? 'option' : (used ?? undefined)
     if (picked && written && asked.draft && written.trim() === asked.draft.trim()) written = undefined
     const ko = KOREAN.test(asked.question + asked.options.join('') + (written ?? ''))
     const text = decisionText(picked, written, ko)
     try {
       const sent = await this.reply(threadId, text, { human: true })
       this.asking.delete(threadId)
-      this.taskDone(asked, { what: 'answered', surface: via, how: 'answered', picked: picked && written ? 'both' : picked ? 'option' : 'written' })
+      this.taskDone(asked, { what: 'answered', surface: via, how: 'answered', picked: picked && written ? 'both' : picked ? 'option' : 'written', draft_use: draftUsed })
       if (via === 'web') thread.webDecided = { text, at: now() }
       this.onDecided?.(threadId)
       this.emit({ type: 'decision', thread: threadId, peer: thread.peerName, choice: picked, text: written, delivery: sent.delivery, via, at: now() })
@@ -4849,6 +4858,7 @@ export class Bridge {
     if (!entry || entry.expires <= Date.now()) return undefined
     this.used.set(token, { key: from, private: entry.private, outside: entry.outside, guest: entry.guest })
     this.trimUsed()
+    if (!entry.guest) this.m('key', { what: 'used', kind: entry.private ? 'private' : 'group', ...(entry.made ? { ms: Math.max(0, Date.now() - entry.made) } : {}) })
     return entry
   }
 

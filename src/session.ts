@@ -18,7 +18,7 @@ import { listSaved, readSaved, savedPath, stillRunning, waitUntilStopped } from 
 import { firstCheckMs, newer, selfUpdate, UPDATE_EVERY_MS } from './update'
 import { viewAddress } from './viewaddr'
 import { Viewer } from './viewer'
-import { appOf, metricsOn, track, trackError, whyOf } from './metrics'
+import { appOf, metricsOn, noteSession, track, trackError, whyOf } from './metrics'
 import { cleanSummary, composeHumanAsk, isBareAck, MAX_DRAFT, MAX_SUMMARY, MAX_SUMMARY_LINES } from './humanask'
 
 // 연결 코드를 쓸 수 있는 시간(분). 0 을 주면 시간 제한 없이 브릿지를 닫을 때까지 쓴다. 어느 쪽이든 한 번만 쓴다.
@@ -1873,6 +1873,7 @@ export function createSession(opts: SessionOptions) {
     if (collects) {
       const listens = channel ? 'channel' : background() ? 'background' : 'wait'
       track('session', { ...mctx(), what: 'started', listen: listens, restored: !!opts.restore })
+      noteSession(mctx())
       // 채널 없이 켜져 듣기 명령으로 기다리는 Claude Code 세션.
       if (opts.hint) track('listen', { ...mctx(), what: 'no_channel' })
     }

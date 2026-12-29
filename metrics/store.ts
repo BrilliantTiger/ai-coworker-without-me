@@ -36,6 +36,8 @@ export interface Store {
   first(test: boolean): Promise<string | undefined>
   // 설치마다 가장 오래된 사건의 때. 「처음 쓰는 설치」를 가르는 데 쓴다.
   firsts(test: boolean): Promise<Record<string, string>>
+  // 설치 · 날(한국 시간)마다: 사건이 있었고, 그날 「쓴」 것(글 · 화면 열기 · 결정 · 새 연결)이 있었는지. 전체 기간.
+  activity(test: boolean): Promise<{ who: string; day: string; used: boolean }[]>
   raw(q: RawQuery): Promise<RawRow[]>
   errors(test: boolean): Promise<ErrorGroup[]>
   lastId(): Promise<number>
@@ -75,6 +77,20 @@ export class MemoryStore implements Store {
   }
   async rows(since: string, test: boolean, until?: string, cap = ROWS_CAP) {
     return this.events.filter(e => e.at >= since && (!until || e.at < until) && e.test === test).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.id - b.id)).slice(-(cap + 1))
+  }
+  async activity(test: boolean) {
+    const out = new Map<string, { who: string; day: string; used: boolean }>()
+    for (const e of this.events) {
+      if (e.test !== test) continue
+      const day = new Date(Date.parse(e.at) + 9 * 60 * 60_000).toISOString().slice(0, 10)
+      const f = e.fields as Record<string, unknown>
+      const used = e.type === 'msg' || (e.type === 'viewer' && f.what === 'opened') || (e.type === 'task' && f.what === 'answered') || (e.type === 'peer' && f.what === 'connected')
+      const k = `${e.who}:${day}`
+      const a = out.get(k) ?? { who: e.who, day, used: false }
+      out.set(k, a)
+      a.used ||= used
+    }
+    return [...out.values()]
   }
   async firsts(test: boolean) {
     const out: Record<string, string> = {}
@@ -172,6 +188,13 @@ export class PgStore implements Store {
   async first(test: boolean) {
     const rows = (await this.ro`select min(at) as at from coworker_metrics.events where test = ${test}`) as { at: Date | string | null }[]
     return rows[0]?.at ? new Date(rows[0].at).toISOString() : undefined
+  }
+  async activity(test: boolean) {
+    const rows = (await this.ro`
+      select iid, to_char(at at time zone 'Asia/Seoul', 'YYYY-MM-DD') as day,
+        bool_or(type = 'msg' or (type = 'viewer' and fields->>'what' = 'opened') or (type = 'task' and fields->>'what' = 'answered') or (type = 'peer' and fields->>'what' = 'connected')) as used
+      from coworker_metrics.events where test = ${test} group by 1, 2`) as { iid: string | null; day: string; used: boolean }[]
+    return rows.map(r => ({ who: whoOf(r.iid), day: r.day, used: !!r.used }))
   }
   async firsts(test: boolean) {
     const rows = (await this.ro`select iid, min(at) as at from coworker_metrics.events where test = ${test} group by iid`) as { iid: string | null; at: Date | string }[]

@@ -33,3 +33,22 @@ export function windowAnswer(raw: string, draft?: string): string {
   const text = raw.replace(/\r\n?|\u2028|\u2029/g, '\n')
   return draft?.includes('\uFFFD') ? text : text.replace(/\uFFFD/g, '\n')
 }
+
+// 사람이 미리 채운 답안을 어떻게 했는지 가른다(수집의 task.draft_use). 글은 어디에도 남기지 않고 갈래만 돌려준다.
+// 같으면 kept. 다르면 답안의 낱말(공백으로 나눈 것)이 절반 넘게 남아 있으면 edited, 아니면 rewritten.
+export function draftUse(draft: string, written: string): 'kept' | 'edited' | 'rewritten' {
+  const words = (s: string) => s.split(/\s+/).filter(Boolean)
+  const a = words(draft), b = words(written)
+  if (a.join(' ') === b.join(' ')) return 'kept'
+  const left = new Map<string, number>()
+  for (const w of b) left.set(w, (left.get(w) ?? 0) + 1)
+  let kept = 0
+  for (const w of a) {
+    const n = left.get(w) ?? 0
+    if (n > 0) {
+      kept++
+      left.set(w, n - 1)
+    }
+  }
+  return a.length > 0 && kept * 2 > a.length ? 'edited' : 'rewritten'
+}
