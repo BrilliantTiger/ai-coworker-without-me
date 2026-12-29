@@ -34,6 +34,8 @@ export interface Store {
   rows(since: string, test: boolean, until?: string, cap?: number): Promise<Row[]>
   // 가장 오래된 사건의 때. 없으면 undefined.
   first(test: boolean): Promise<string | undefined>
+  // 설치마다 가장 오래된 사건의 때. 「처음 쓰는 설치」를 가르는 데 쓴다.
+  firsts(test: boolean): Promise<Record<string, string>>
   raw(q: RawQuery): Promise<RawRow[]>
   errors(test: boolean): Promise<ErrorGroup[]>
   lastId(): Promise<number>
@@ -73,6 +75,11 @@ export class MemoryStore implements Store {
   }
   async rows(since: string, test: boolean, until?: string, cap = ROWS_CAP) {
     return this.events.filter(e => e.at >= since && (!until || e.at < until) && e.test === test).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.id - b.id)).slice(-(cap + 1))
+  }
+  async firsts(test: boolean) {
+    const out: Record<string, string> = {}
+    for (const e of this.events) if (e.test === test && (out[e.who] === undefined || e.at < out[e.who]!)) out[e.who] = e.at
+    return out
   }
   async first(test: boolean) {
     return this.events.filter(e => e.test === test).reduce<string | undefined>((m, e) => (m === undefined || e.at < m ? e.at : m), undefined)
@@ -165,6 +172,10 @@ export class PgStore implements Store {
   async first(test: boolean) {
     const rows = (await this.ro`select min(at) as at from coworker_metrics.events where test = ${test}`) as { at: Date | string | null }[]
     return rows[0]?.at ? new Date(rows[0].at).toISOString() : undefined
+  }
+  async firsts(test: boolean) {
+    const rows = (await this.ro`select iid, min(at) as at from coworker_metrics.events where test = ${test} group by iid`) as { iid: string | null; at: Date | string }[]
+    return Object.fromEntries(rows.map(r => [whoOf(r.iid), new Date(r.at).toISOString()]))
   }
   async rows(since: string, test: boolean, until?: string, cap = ROWS_CAP) {
     // 새것 쪽을 남긴다. 상한을 넘었는지 알 수 있게 하나 더 읽는다.
