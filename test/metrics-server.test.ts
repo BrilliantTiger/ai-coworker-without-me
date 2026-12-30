@@ -1,8 +1,10 @@
 import { expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { ANON, createCollector, ROWS_MAX } from '../metrics/server'
 import { MemoryStore, PgStore, type RawRow, type Store } from '../metrics/store'
 import { summarize, type Summary } from '../metrics/summary'
+import { versionsSeen } from '../metrics/installs'
 import { FEATURES, TIERS } from '../metrics/features'
 import { VIEWER_FEATURES } from '../src/metrics-schema'
 
@@ -107,7 +109,7 @@ test('every write is taken under its install id with the same limits, and the ad
   // 설치 수와 판별 분포가 나온다. 사람을 가리는 칸은 없다.
   clock.now = NOW
   const all = await summary()
-  expect(all.installs).toEqual({ n: 3, byVersion: { '0.27.0': 3 } })
+  expect(all.installs).toMatchObject({ n: 3, byVersion: { '0.27.0': 3 }, total: 3, used: 3, new: 3, upgraded: { installs: 0, n: 0 } })
   expect(Object.keys(all)).not.toContain('people')
   expect(Object.keys(all)).not.toContain('named')
   // 예전의 who= 는 아무것도 가르지 않는다.
@@ -418,3 +420,102 @@ test.skipIf(!DB)('with PostgreSQL: the schema files, the two roles, the same num
     await admin.close()
   }
 })
+
+{
+  // ── 요약의 「설치」 묶음(metrics/installs.ts) ── 수집 서버를 거쳐: 저장소가 전체 기간의 「설치 × 판」을 주고, 시험 표시가 붙은 사건은 따로 센다.
+  const at = (day: string, hour = 3) => `2026-12-${day}T${String(hour).padStart(2, '0')}:00:00.000Z`
+  const A = 'install-id-0000a', B = 'install-id-0000b', C = 'install-id-0000c', D = 'install-id-0000d'
+  const NOW = Date.parse('2026-12-30T03:00:00.000Z') // 한국 12-30 12:00
+  const ev = (iid: string, when: string, v: string, more: Record<string, unknown> = {}) => ({ t: 'session', what: 'started', at: when, iid, sid: 's1', v, app: 'Claude Code', os: 'darwin', ...more })
+  const BATCHES = [
+    [ev(A, at('20'), '0.27.0'), ev(A, at('25'), '0.28.0'), ev(A, at('26'), '0.27.0'), ev(A, at('27'), '0.27.0'), ev(A, at('29'), '0.30.0'), { t: 'update', what: 'installed', at: at('29', 4), iid: A, sid: 's1', v: '0.30.0' }],
+    [ev(B, at('26'), '0.9.0'), ev(B, at('27', 2), '0.10.0'), ev(B, at('28', 1), '0.9.5')],
+    [ev(D, at('15'), '0.30.0')],
+  ]
+  // 시험으로 넣은 것: 다른 설치 하나가 판을 올렸다.
+  const TEST_BATCH = [ev(C, at('27'), '0.29.0', { test: true }), ev(C, at('28'), '0.30.0', { test: true })]
+  async function through(store: Store) {
+    const handle = createCollector(store, { log: () => {}, now: () => NOW })
+    const post = async (events: unknown[]) => expect(await (await handle(new Request('http://x/v1/events', { method: 'POST', body: JSON.stringify({ events }) }))).json()).toMatchObject({ accepted: events.length })
+    const summary = async (q: string) => ((await (await handle(new Request(`http://x/v1/summary?${q}`, { headers: { authorization: `Bearer ${READ}` } }))).json()) as Summary).installs
+    for (const b of BATCHES) await post(b)
+    return { post, summary }
+  }
+  const EXPECTED = {
+    total: 3, used: 2, new: 1, upgraded: { installs: 2, n: 3 }, downgraded: { installs: 1, n: 1 }, unknown: { installs: 0, events: 0, versions: [] }, no_iid: 0, latest: '0.30.0', behind: { installs: 1, recent: 1 }, lingering: 1,
+    update_events: { installed: { n: 1, installs: 1 }, rejected: { n: 0, installs: 0 }, install_failed: { n: 0, installs: 0 } },
+  }
+  const sorted = <T extends { who: string; v: string }>(xs: T[]) => [...xs].sort((a, b) => (a.who + a.v < b.who + b.v ? -1 : 1))
+
+  test('through the collector: the summary reads every version each install ever sent, and test events are counted apart', async () => {
+    const store = new MemoryStore()
+    store.tokens.set(sha(READ), { id: 1, name: 'board', kind: 'read' })
+    const { post, summary } = await through(store)
+    expect(await summary('days=7')).toMatchObject(EXPECTED)
+    // 기간이 하루여도 기간 앞의 판 이력을 본다: 12-29 의 A 는 신규가 아니고 0.28.0 에서 올라온 것이다.
+    const day = await summary('from=2026-12-29&to=2026-12-29')
+    expect(day).toMatchObject({ total: 3, used: 1, new: 0, upgraded: { installs: 1, n: 1 } })
+    expect(day.paths.map(p => [p.from, p.to, p.n, p.total])).toEqual([['0.28.0', '0.30.0', 1, 1], ['0.27.0', '0.28.0', 0, 1], ['0.9.0', '0.10.0', 0, 1]])
+    await post(TEST_BATCH)
+    expect(await summary('days=7')).toMatchObject(EXPECTED)
+    expect(await summary('days=7&test=1')).toMatchObject({ total: 1, used: 1, new: 1, upgraded: { installs: 1, n: 1 }, latest: '0.30.0' })
+    expect(sorted(await store.versions(true))).toEqual([{ who: C, v: '0.29.0', first: at('27'), last: at('27'), n: 1 }, { who: C, v: '0.30.0', first: at('28'), last: at('28'), n: 1 }])
+    expect(sorted(await store.versions(false))).toEqual(sorted(versionsSeen(store.events.filter(e => !e.test))))
+  })
+
+  // 분석 화면의 예시 조회 둘. 현황 화면과 같은 숫자가 나와야 한다.
+  const example = (name: string) => {
+    const line = readFileSync(new URL('../metrics/dashboard/analysis.js', import.meta.url), 'utf8').split('\n').find(l => l.trim().startsWith(`[${JSON.stringify(name)},`))
+    if (!line) throw new Error(`no example named ${name}`)
+    return (JSON.parse(line.trim().replace(/,$/, '')) as [string, string])[1]
+  }
+  test('the analysis screen has the two examples', () => {
+    expect(example('신규 설치와 업데이트: 날마다')).toContain('신규_설치')
+    expect(example('판 올림 경로: 어느 판에서 어느 판으로')).toContain('경로')
+  })
+
+  test.skipIf(!DB)('with PostgreSQL: the same install numbers as in memory, and the two analysis examples agree with them', async () => {
+    const { SQL } = await import('bun')
+    const admin = new SQL({ url: DB!, max: 1 })
+    const file = async (name: string) => await Bun.file(new URL(`../metrics/migrations/${name}`, import.meta.url)).text()
+    await admin.unsafe('drop schema if exists coworker_metrics cascade')
+    for (const name of ['001_init.sql', '002_anonymous.sql', '003_common.sql', '006_who.sql']) await admin.unsafe(await file(name))
+    await admin.unsafe(`
+      do $$ begin
+        if not exists (select from pg_roles where rolname = 'cm_test_writer') then create role cm_test_writer login password 'writer-pw'; end if;
+        if not exists (select from pg_roles where rolname = 'cm_test_reader') then create role cm_test_reader login password 'reader-pw'; end if;
+      end $$;`)
+    await admin.unsafe((await file('grants.sql')).replaceAll(':writer', 'cm_test_writer').replaceAll(':reader', 'cm_test_reader'))
+    await admin`insert into coworker_metrics.tokens (name, kind, hash) values ('board', 'read', ${sha(READ)})`
+    const as = (user: string, pw: string) => {
+      const u = new URL(DB!)
+      u.username = user
+      u.password = pw
+      return u.href
+    }
+    const store = new PgStore(as('cm_test_writer', 'writer-pw'), as('cm_test_reader', 'reader-pw'), false)
+    try {
+      const memory = new MemoryStore()
+      memory.tokens.set(sha(READ), { id: 1, name: 'board', kind: 'read' })
+      const mem = await through(memory)
+      const { post, summary } = await through(store)
+      expect(sorted(await store.versions(false))).toEqual(sorted(await memory.versions(false)))
+      for (const q of ['days=7', 'from=2026-12-29&to=2026-12-29', 'all=1']) expect([q, await summary(q)]).toEqual([q, await mem.summary(q)])
+      expect(await summary('days=7')).toMatchObject(EXPECTED)
+      // 분석 화면의 예시를 같은 자료에 돌린다(분석 역할은 표 이름을 스키마 없이 쓰고, 날은 한국 시간이다).
+      await admin.unsafe("set search_path to coworker_metrics, public; set timezone to 'Asia/Seoul'")
+      const daily = [...(await admin.unsafe(example('신규 설치와 업데이트: 날마다')))].map(r => [new Date(Date.parse(String(r['날'])) + 9 * 3600_000).toISOString().slice(0, 10), Number(r['쓴_설치']), Number(r['신규_설치']), Number(r['업데이트한_설치']), Number(r['업데이트_횟수'])])
+      const all = await summary('all=1')
+      expect(daily).toEqual(Object.entries(all.daily).filter(([, x]) => x.used).map(([day, x]) => [day, x.used, x.new, x.upgraded, x.upgrades]))
+      const paths = [...(await admin.unsafe(example('판 올림 경로: 어느 판에서 어느 판으로')))].map(r => [r['경로'], Number(r['설치'])])
+      expect(paths).toEqual([['0.9.0 → 0.10.0', 1], ['0.27.0 → 0.28.0', 1], ['0.28.0 → 0.30.0', 1]])
+      await post(TEST_BATCH)
+      expect(await summary('days=7')).toMatchObject(EXPECTED)
+      expect(await summary('days=7&test=1')).toMatchObject({ total: 1, used: 1, new: 1, upgraded: { installs: 1, n: 1 } })
+    } finally {
+      await store.close()
+      await admin.unsafe('drop schema if exists coworker_metrics cascade')
+      await admin.close()
+    }
+  })
+}
