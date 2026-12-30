@@ -27,6 +27,8 @@
 
   // 지표마다 어떻게 셌는지 한 줄. 서버의 metrics/summary.ts 가 이대로 센다.
   var DEFS = {
+    installs: '설치 = 컴퓨터 계정 하나에 한 번 만드는 무작위 설치 id 입니다(그 계정의 coworker 홈 ~/.coworker 에 둡니다). 사람 수가 아닙니다: 한 사람이 PC 두 대를 쓰면 둘입니다. 같은 계정에서 쓰는 Claude Code · Codex · Antigravity 플러그인과 저장소에서 직접 돌리는 coworker 는 같은 홈을 써서 하나로 셉니다(COWORKER_HOME 을 따로 준 것만 따로 셉니다). 전체 설치 = 수집을 시작한 뒤 지금까지 한 번이라도 사건을 보낸 설치(고른 기간과 상관없음). 쓴 설치 = 고른 기간 안에 사건이 하나라도 온 설치. 신규 설치 = 그 설치의 첫 사건이 고른 기간 안에 온 것. 수집은 0.27.0(2026-12-23)부터라, 그 전부터 쓰던 곳은 0.27.0 이상으로 올린 뒤 처음 켠 날에 「신규」로 보입니다. 진짜 새로 깐 곳과 가를 수 없습니다. 설치 id 파일이나 coworker 홈을 지우면 새 설치로 보입니다. 업데이트 = 그 설치가 전에 보낸 어느 판보다도 높은 판의 사건을 처음 보낸 때(올린 뒤 세션을 다시 켠 때)입니다. 올리고 아직 켜지 않은 곳은 보이지 않습니다. 옛 판 세션이 남아 두 판의 사건이 번갈아 와도 한 번만 세고, 설치의 첫 판은 신규이지 업데이트가 아닙니다. 판은 숫자로 견줍니다(0.9.0 은 0.10.0 보다 낮음). 쓰는 곳이 아직 적으니 비율이 아니라 설치 수와 횟수를 그대로 봅니다.',
+    installVersions: '「지금 이 판」 = 그 설치가 지금까지 보낸 가장 높은 판입니다(옛 판 세션이 남아 옛 판 사건을 계속 보내도 깔린 것은 가장 높은 판입니다). 예전의 이 표는 「기간 안에 마지막으로 보낸 판」이었습니다. 같은 계정의 다른 AI 도구에 옛 판 플러그인이 남아 있어도 그 설치는 가장 높은 판으로 셉니다. 「지금 이 판」과 「최근 7일」은 고른 기간과 상관없이 지금을 기준으로 하고(최근 7일 = 지금부터 7일 안에 사건이 옴), 「처음 보인」과 「올라온」은 전체와 고른 기간 안의 수를 함께 적습니다.',
     draftUse: '질문 창이나 대화 보기 화면에서 사람이 답한 결정 요청(「답 안 함」 제외)을, 미리 채운 답안(추천 답)을 어떻게 했는지로 나눈 것. 0.30.0 부터 모은다. 그대로 = 답안과 같은 글(띄어쓰기 · 줄바꿈 차이는 같은 것으로 본다). 고쳐서 / 새로 씀 = 그 PC 에서 두 글의 낱말을 견줘, 답안의 낱말이 절반 넘게 남았으면 고친 것, 아니면 새로 쓴 것으로 가른다(기준은 하나의 어림이다). 다른 보기 = 보기를 고르고 답안은 그대로 두었거나 비웠다. 모름 = 답안이 있었지만 0.30.0 보다 옛 판이라 갈래가 없다. AI 대화에서 글로 답한 것은 무엇을 보고 답했는지 알 수 없어 여기에 없다. 글 자체는 모으지 않는다. 「처음 쓰는 설치」는 그 설치의 첫 사건부터 7일 안에 답한 것이다.',
     seenInput: '대화 보기 화면이 「사람이 봄」을 알린 때에 사람의 입력(누름 · 휠 · 글자침)이 있었는지. 0.30.0 부터 모은다. 화면은 탭이 가려져 있지 않고 그 대화가 열려 있으면 새 글이 오는 대로 곧바로 「사람이 봄」을 알린다(누르지 않아도). 「입력이 있던 때」 = 알리기 앞 10초 안에 입력이 있었다. 「입력이 없던 때」는 그 뒤 첫 입력까지 걸린 구간으로 나눴다. 입력이 끝내 없던 것은 화면을 그대로 닫았거나 아직 켜 둔 것이다. 알 수 없는 것: 입력이 없었다고 안 본 것은 아니다(읽기만 했을 수 있다). 질문 창은 AI 도구가 그리는 창이라 그 안의 누름 · 스크롤은 알 길이 없다: 창은 「띄운 때」와 「닫히거나 답이 돌아온 때」만 안다(위 「질문 창이 뜬 뒤 닫히기까지」).',
     aiOpened: '사람이 대화 보기 화면의 목록에서 대화를 골라 연 횟수와, 그 가운데 내 AI가 스스로 쓴 답이 지난번 연 뒤로 새로 있던 대화를 연 횟수. 0.30.0 부터 모은다. 「새 글 따라가기」로 저절로 열린 것은 세지 않는다. 알 수 없는 것: 이미 열어 둔 대화에 AI의 답이 올라와 그대로 본 것은 「열어 본」 횟수에 없다. 그 뒤 사람이 직접 다시 답한 횟수는 위 「AI가 스스로 답한 뒤 사람이 직접 다시 답함」에 있다. 세션 수는 그 설치가 그날 쓴 세션 수다.',
@@ -407,6 +409,48 @@
     return out
   }
 
+  // ── 설치: 전체 · 쓴 설치 · 신규 설치 · 업데이트 ── (서버의 metrics/installs.ts 가 이대로 센다)
+  var vname = function (v) { return v || '알 수 없는 판' }
+  function drawInstalls(d) {
+    var x = d.installs, count = function (v) { return String(Math.round(v)) }
+    var sec = section('설치: 신규 설치와 업데이트', DEFS.installs, '신규 설치와 업데이트: 날마다')
+    // 숫자를 풀이보다 먼저 보인다(한눈에 보는 자리다).
+    sec.insertBefore(h('p', 'lead', '전체 설치 ' + num(x.total) + '곳 · 기간 안에 쓴 설치 ' + num(x.used) + '곳 · 신규 설치 ' + num(x.new) + '곳 · 업데이트한 설치 ' + num(x.upgraded.installs) + '곳(' + num(x.upgraded.n) + '번)'), sec.children[1])
+    var label = function (day) { var t = x.daily[day]; return ['신규 설치 ' + t.new + '곳', '업데이트한 설치 ' + t.upgraded + '곳 (' + t.upgrades + '번)', '쓴 설치 ' + t.used + '곳'] }
+    var grid = h('div', 'two')
+    grid.appendChild(h('div', '', null, sub(binEnd ? '주마다 신규 설치와 업데이트한 설치' : '날마다 신규 설치와 업데이트한 설치'),
+      h('p', 'legend', null, h('span', 'key navy', ''), h('span', '', '신규 설치 ' + num(x.new) + '곳'), h('span', 'key coral', ''), h('span', '', '업데이트한 설치 ' + num(x.upgraded.installs) + '곳')),
+      chart(d.days.map(function (day) { var t = x.daily[day]; return { day: day, value: t.new, second: t.upgraded, label: label(day) } }), { fmt: count, pick: {}, title: '신규 설치와 업데이트한 설치의 흐름' })))
+    grid.appendChild(h('div', '', null, sub(binEnd ? '주마다 쓴 설치' : '날마다 쓴 설치'),
+      h('p', 'legend', null, h('span', 'key navy', ''), h('span', '', '그 칸에 사건이 하나라도 온 설치')),
+      chart(d.days.map(function (day) { return { day: day, value: x.daily[day].used, label: label(day) } }), { fmt: count, pick: {}, title: '쓴 설치의 흐름' })))
+    sec.appendChild(grid)
+    sec.appendChild(sub('판마다'))
+    sec.appendChild(h('p', 'note', DEFS.installVersions))
+    var most = x.versions.reduce(function (m, v) { return Math.max(m, v.now) }, 1)
+    var both = function (all, inside) { return num(all) + '곳 (기간 안 ' + num(inside) + '곳)' }
+    sec.appendChild(table(['coworker 판', '이 판으로 처음 보인 설치 (신규)', '이 판으로 올라온 설치 (업데이트)', '지금 이 판인 설치', '그 가운데 최근 7일 안에 보인 설치', '', ''], x.versions.map(function (v) {
+      return [vname(v.v), both(v.new, v.new_in), both(v.up, v.up_in), num(v.now) + '곳', num(v.recent) + '곳', bar(v.now / most, vname(v.v) + ' ' + v.now + '곳'), v.v ? rawLink(v.v + ' 판', { v: v.v }) : '']
+    })))
+    if (x.latest) sec.appendChild(h('p', 'note', '가장 높은 판 ' + x.latest + ' 보다 낮은 판에 머문 설치 ' + num(x.behind.installs) + '곳 · 그 가운데 최근 7일 안에 보인 설치 ' + num(x.behind.recent) + '곳'))
+    sec.appendChild(sub('판 올림 경로: 어느 판에서 어느 판으로'))
+    if (!x.paths.length) sec.appendChild(h('p', 'none', '○ 아직 없음'))
+    else sec.appendChild(table(['어느 판에서', '어느 판으로', '기간 안', '전체', '처음 ~ 마지막', ''], x.paths.map(function (p) {
+      return [p.from, p.to, num(p.n) + '곳', num(p.total) + '곳', when(p.first) + ' ~ ' + when(p.last), rawLink(p.to + ' 판', { v: p.to })]
+    })))
+    var ue = x.update_events, ev = function (c) { return num(c.n) + '건(' + num(c.installs) + '곳)' }
+    sec.appendChild(sub('참고'))
+    sec.appendChild(table(['무엇', '수', '어떻게 셌나'], [
+      ['판을 내림', num(x.downgraded.installs) + '곳 (' + num(x.downgraded.n) + '번)', '기간 안에, 그 설치의 가장 높던 판보다 낮은 판이 처음 보인 것. 업데이트로 세지 않습니다. 같은 계정의 다른 AI 도구에 옛 판이 깔려 있어도 이렇게 보입니다.'],
+      ['알 수 없는 판', num(x.unknown.installs) + '곳 · 사건 ' + num(x.unknown.events) + '건' + (x.unknown.versions.length ? ' (' + x.unknown.versions.map(function (v) { return v || '판 없음' }).join(', ') + ')' : ''), '전체 기간. 판이 없거나 숫자.숫자.숫자 꼴이 아닌 사건. 높낮이를 견주지 않습니다.'],
+      ['설치 id 가 없는 사건', num(x.no_iid) + '건', '전체 기간. 설치로 세지 않습니다.'],
+      ['올린 뒤에도 옛 판 사건이 이어진 설치', num(x.lingering) + '곳', '어림입니다. 전체 기간. 더 높은 판의 첫 사건 뒤로 24시간 넘게 옛 판의 사건이 온 설치 = 옛 판 세션이 남아 도는 곳.'],
+      ['「새 판」 사건 (update)', '설치됨 ' + ev(ue.installed) + ' · 거절 ' + ev(ue.rejected) + ' · 설치 실패 ' + ev(ue.install_failed), '기간 안. 이 사건은 coworker 앱(파일 하나로 받은 coworker.js)이 스스로 새 판을 받아 바꿀 때만 나옵니다. 플러그인이 스스로 올린 것과 사람이나 AI 가 명령으로 올린 것에는 이 사건이 없어서, 위 업데이트 수와 다릅니다.'],
+    ]))
+    sec.appendChild(h('p', 'note', '받은 사건 ' + num(d.events) + '개(기간 안) · 만든 때 ' + when(d.generated)))
+    return sec
+  }
+
   function draw(d) {
     app.textContent = ''
     var p = d.prd
@@ -424,6 +468,10 @@
       app.appendChild(h('p', 'note period', '기간 ' + d.period.from + ' ~ ' + d.period.to + ' (' + span + '일, 끝일 포함, 한국 시간)' + (daysSel.value === 'all' ? ' · 「전체 기간」은 첫 사건이 온 날부터 오늘까지입니다.' : '') + (binEnd ? ' · 날이 많아 그래프는 주 단위(월요일부터)로 묶었습니다.' : '')))
       if (d.period.truncated) app.appendChild(h('p', 'note warn', '▲ 이 기간의 사건이 너무 많아 가장 오래된 쪽이 숫자에서 빠졌습니다(새것부터 20만 행까지만 셉니다). 기간을 좁혀 보세요.'))
     }
+    // ── 설치 ── 전체 기간으로 세는 숫자가 있어, 기간 안에 사건이 없어도 보인다. 옛 수집 서버의 요약에는 이 묶음이 없다.
+    var hasInstalls = !!(d.installs && d.installs.daily)
+    if (hasInstalls && d.installs.total) app.appendChild(drawInstalls(d))
+    fillVersions(hasInstalls ? d.installs.versions.map(function (v) { return v.v }).filter(Boolean) : Object.keys((d.installs && d.installs.byVersion) || {}).sort())
     if (!d.events) {
       app.appendChild(h('div', 'blank', null,
         h('h2', '', testBox.checked ? '시험으로 넣은 사건이 없습니다' : '아직 받은 사건이 없습니다'),
@@ -586,14 +634,6 @@
     var rc = section('할 일의 기록 (PRD 05절)', '결정 요청마다 담당 · 책임자 · 공개 범위 · 출처가 함께 기록됐는지. 담당은 사람, 책임자는 이 세션의 사람인지 상대인지, 공개 범위는 둘 · 그룹 · 방 가운데 하나, 출처는 그 대화의 알아볼 수 없는 id 입니다.', '할 일의 기록: 칸이 채워진 수')
     rc.appendChild(table(['기록', '채워진 것 / 결정 요청'], [['담당', d.records.assignee], ['책임자', d.records.owner], ['공개 범위', d.records.visibility], ['출처', d.records.source]].map(function (r) { return [r[0], r[1] + ' / ' + d.records.tasks] })))
     app.appendChild(rc)
-    // ── 설치와 판 ──
-    var ins = section('설치와 판', '설치는 컴퓨터마다 만든 무작위 id 로 셉니다(이름 · 계정 · 컴퓨터 이름과 이어지지 않습니다). 판은 그 설치가 마지막으로 보낸 사건의 coworker 판입니다.', '판 · OS 마다 설치 수')
-    var vs = Object.keys(d.installs.byVersion).sort(function (x, y) { return d.installs.byVersion[y] - d.installs.byVersion[x] || (x < y ? 1 : -1) })
-    var most = vs.reduce(function (m, v) { return Math.max(m, d.installs.byVersion[v]) }, 1)
-    ins.appendChild(table(['coworker 판', '설치', '', ''], vs.map(function (v) { return [v, num(d.installs.byVersion[v]), bar(d.installs.byVersion[v] / most, v + ' ' + d.installs.byVersion[v] + '개'), rawLink(v + ' 판', { v: v })] })))
-    ins.appendChild(h('p', 'note', '설치 ' + num(d.installs.n) + '개 · 받은 사건 ' + num(d.events) + '개 · 만든 때 ' + when(d.generated)))
-    app.appendChild(ins)
-    fillVersions(vs)
   }
   var short = function (iid) { return iid ? String(iid).slice(0, 8) : '없음' }
   // 「원본」 단추. 누르면 아래 원본 데이터 표가 그 조건으로 걸러진다.

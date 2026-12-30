@@ -1,5 +1,6 @@
 import { SQL } from 'bun'
 import type { MetricEvent } from '../src/metrics-schema'
+import { versionsSeen, type VersionSeen } from './installs'
 
 // 수집 서버가 쓰는 저장소. 실제로는 PostgreSQL(스키마 coworker_metrics)이고, 시험에서는 메모리다.
 // 토큰은 대시보드가 읽을 때만 쓴다(kind: read). 쓰는 쪽은 토큰이 없다: 모든 설치가 설치 id 하나로 똑같이 보낸다.
@@ -36,6 +37,8 @@ export interface Store {
   first(test: boolean): Promise<string | undefined>
   // 설치마다 가장 오래된 사건의 때. 「처음 쓰는 설치」를 가르는 데 쓴다.
   firsts(test: boolean): Promise<Record<string, string>>
+  // 설치 × 판마다: 그 판으로 보낸 사건의 처음과 마지막 때, 건수. 전체 기간. 신규 설치와 업데이트(판 올림)를 세는 데 쓴다(행 수 = 설치 수 × 판 수).
+  versions(test: boolean): Promise<VersionSeen[]>
   // 설치 · 날(한국 시간)마다: 사건이 있었고, 그날 「쓴」 것(글 · 화면 열기 · 결정 · 새 연결)이 있었는지. 전체 기간.
   activity(test: boolean): Promise<{ who: string; day: string; used: boolean }[]>
   // 한 물음 카드의 사건 전부(전체 기간, 오래된 것부터). 설치에 한 번뿐인 물음이라 고른 기간과 상관없이 센다.
@@ -96,6 +99,9 @@ export class MemoryStore implements Store {
       a.used ||= used
     }
     return [...out.values()]
+  }
+  async versions(test: boolean) {
+    return versionsSeen(this.events.filter(e => e.test === test))
   }
   async firsts(test: boolean) {
     const out: Record<string, string> = {}
@@ -206,6 +212,10 @@ export class PgStore implements Store {
         bool_or(type = 'msg' or (type = 'viewer' and fields->>'what' = 'opened') or (type = 'task' and fields->>'what' = 'answered') or (type = 'peer' and fields->>'what' = 'connected')) as used
       from coworker_metrics.events where test = ${test} group by 1, 2`) as { iid: string | null; day: string; used: boolean }[]
     return rows.map(r => ({ who: whoOf(r.iid), day: r.day, used: !!r.used }))
+  }
+  async versions(test: boolean) {
+    const rows = (await this.ro`select iid, v, min(at) as first, max(at) as last, count(*) as n from coworker_metrics.events where test = ${test} group by iid, v`) as { iid: string | null; v: string | null; first: Date | string; last: Date | string; n: string | number }[]
+    return rows.map(r => ({ who: whoOf(r.iid), v: r.v ?? '', first: new Date(r.first).toISOString(), last: new Date(r.last).toISOString(), n: Number(r.n) }))
   }
   async firsts(test: boolean) {
     const rows = (await this.ro`select iid, min(at) as at from coworker_metrics.events where test = ${test} group by iid`) as { iid: string | null; at: Date | string }[]

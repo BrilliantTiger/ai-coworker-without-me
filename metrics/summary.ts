@@ -2,6 +2,7 @@ import { FEATURES } from './features'
 import type { ErrorGroup, Row } from './store'
 import { why } from './why'
 import { more, type Activity } from './more'
+import { installs as countInstalls, versionsSeen, type VersionSeen } from './installs'
 
 // 대시보드가 그리는 집계. 사건 행에서 그때그때 센다. 사람을 가리는 이름은 없다: 묶는 단위는 설치(무작위 설치 id)다.
 // 지표마다 어떻게 셌는지는 대시보드(metrics/dashboard/app.js 의 DEFS)에 한 줄씩 적혀 있고, 여기의 계산이 그 정의다.
@@ -48,7 +49,7 @@ const weekOf = (day: string) => {
 }
 
 // 기간: days(오늘까지 며칠) 또는 from ~ to(둘 다 그날을 포함한다. 한국 시간의 날).
-export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days?: number; from?: string; to?: string; now?: number; lastId?: number; truncated?: boolean; firsts?: Record<string, string>; activity?: Activity[]; surveys?: Row[] }) {
+export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days?: number; from?: string; to?: string; now?: number; lastId?: number; truncated?: boolean; firsts?: Record<string, string>; activity?: Activity[]; surveys?: Row[]; versions?: VersionSeen[] }) {
   const now = opts.now ?? Date.now()
   const to = opts.to ?? dayOf(now)
   const asked = opts.from ?? dayOf(dayStart(to) - ((opts.days ?? 14) - 1) * DAY)
@@ -65,11 +66,12 @@ export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days?: numb
   const all = rows
   rows = all.filter(r => inDays.has(dayOf(r.at)))
   const installs = [...new Set(rows.map(r => r.who))].sort()
-  // 설치 수와 판별 분포: 설치마다 마지막으로 보낸 판 하나.
-  const lastV = new Map<string, string>()
-  for (const r of rows) if (typeof r.fields.v === 'string') lastV.set(r.who, r.fields.v)
-  const installsByVersion: Record<string, number> = {}
-  for (const v of lastV.values()) bump(installsByVersion, v)
+  // 「설치」 묶음(metrics/installs.ts): 전체 기간의 「설치 × 판」과 「설치 · 날」로 센다. 둘이 없으면(시험) 받은 행에서 만든다.
+  const activityOf = () => [...new Map(all.map(r => [`${r.who}:${dayOf(r.at)}`, { who: r.who, day: dayOf(r.at), used: false }])).values()]
+  const counted = countInstalls(opts.versions ?? versionsSeen(all), opts.activity ?? activityOf(), { now, days, inPeriod: day => inDays.has(day), binOf, dayOf })
+  // 참고: 「새 판」 사건(coworker 앱이 스스로 새 판을 받아 바꿀 때만 나온다). 기간 안의 건수와 설치.
+  const updateEvents = { installed: new Set<string>(), rejected: new Set<string>(), install_failed: new Set<string>() }
+  const updateCounts = { installed: 0, rejected: 0, install_failed: 0 }
   const perDay = <T>(make: () => T) => Object.fromEntries(days.map(d => [d, make()])) as Record<string, T>
 
   // ── 할 일(사람 결정 요청) ──
@@ -155,6 +157,11 @@ export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days?: numb
     const f = r.fields
     const d = binOf(dayOf(r.at))
     const n = r.n || 1
+    if (r.type === 'update' && typeof f.what === 'string' && f.what in updateCounts) {
+      const what = f.what as keyof typeof updateCounts
+      updateCounts[what] += n
+      updateEvents[what].add(r.who)
+    }
     if (r.type === 'report') reports.push({ id: r.id, at: r.at, iid: r.iid, kind: f.kind, text: f.text, screen: f.screen, via: f.via, v: f.v, app: f.app })
     if (r.type === 'error' && typeof f.fp === 'string') {
       const g = errs.get(f.fp) ?? { n: 0, installs: new Set<string>(), versions: new Set<string>(), first: r.at, last: r.at, fatal: false }
@@ -233,7 +240,8 @@ export function summarize(rows: Row[], groups: ErrorGroup[], opts: { days?: numb
     days,
     // unit: days 의 한 칸이 하루인지 한 주(그 칸의 날부터 다음 칸 전날까지)인지. truncated: 행이 너무 많아 가장 오래된 쪽이 잘렸다.
     period: { from, to, unit: weekly ? 'week' : 'day', truncated: opts.truncated === true },
-    installs: { n: installs.length, byVersion: installsByVersion },
+    // n: 기간 안에 사건을 보낸 설치. 그 밖은 metrics/installs.ts. byVersion 은 기간 안에 쓴 설치를 그 설치가 보낸 가장 높은 판으로 나눈 것이다.
+    installs: { n: installs.length, ...counted, update_events: Object.fromEntries((['installed', 'rejected', 'install_failed'] as const).map(k => [k, { n: updateCounts[k], installs: updateEvents[k].size }])) },
     events: rows.length,
     prd: {
       stale: { value: ratio(stale.num, stale.den), target: 0.1, ...stale, installs: Object.keys(stale.byInstall).length },
